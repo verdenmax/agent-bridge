@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import shutil
 import re
+import tempfile
 
 from PIL import Image
 from playwright.async_api import async_playwright, expect
@@ -3089,6 +3090,62 @@ async def offline_history(b,link):
             await asyncio.to_thread(phone.native,{"action":"disconnect"})
 
 
+async def directory_return(page,project):
+    """Both clients must recover a deep row without replaying unchanged pages."""
+    with tempfile.TemporaryDirectory(prefix="000-",dir=project) as path:
+        folder=Path(path)
+        for i in range(1008):
+            # Jumping to the end measures these wrapped rows for the first time.
+            suffix="长目录名"*15 if 490<=i<=499 else ""
+            (folder/f"item {i:04}{suffix}").mkdir()
+        await page.evaluate("p=>fileBrowser({project:p})",str(project))
+        await page.locator(f'.fileEntry[title="{folder.name}"]').click()
+        scroll=page.locator(".fileScroll")
+        target=page.locator('.fileEntry[title="item 1004"]')
+        for first in ("0500","1000"):
+            await page.locator(".fileStatus button").wait_for()
+            await scroll.evaluate("""s=>{
+                s.querySelector(".fileStatus button").focus({preventScroll:true});
+                s.scrollTop=s.scrollHeight;
+            }""")
+            await expect(page.locator(f'.fileEntry[title="item {first}"]')).to_be_focused()
+        await expect(target).to_be_in_viewport()
+        assert await scroll.locator(".fileEntry").count()<60
+        inset="row=>row.getBoundingClientRect().top-row.closest('.fileScroll').getBoundingClientRect().top"
+        before=await target.evaluate(inset)
+        await target.press("Enter")
+        await expect(page.locator(".fileStatus")).to_have_text("此目录没有可显示的文件")
+        trace=await page.evaluate_handle("""()=>{
+          const send=rpc,reads=[];
+          rpc=async(op,args)=>{
+            const response=await send(op,args);
+            if(op==="files")reads.push([!!response.unchanged,!!response.items]);
+            return response;
+          };
+          return ()=>{rpc=send;return reads;};
+        }""")
+        try:
+            await page.locator("#dialogBack").click()
+            await expect(target).to_be_focused()
+            assert abs(await target.evaluate(inset)-before)<2
+        finally:
+            calls=await trace.evaluate("finish=>finish()")
+            await trace.dispose()
+        assert calls==[[True,False]],calls
+        # A change on page three must invalidate even an unchanged first page.
+        await target.press("Enter")
+        await expect(page.locator(".fileStatus")).to_have_text("此目录没有可显示的文件")
+        (folder/"item 1007").rename(folder/"item 1007-new")
+        size=page.viewport_size
+        await page.set_viewport_size({"width":850,"height":390})
+        await page.locator(".fileTrail button").nth(1).click()
+        await expect(target).to_be_focused()
+        await expect(target).to_be_in_viewport(ratio=.95)
+        await expect(page.locator('.fileEntry[title="item 1007-new"]')).to_be_visible()
+        await page.locator("#close").click()
+        await page.set_viewport_size(size)
+
+
 async def screens(b, link):
     errors = []
     phone = Phone()
@@ -5689,6 +5746,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(access_notice).to_have_text("电脑已关闭文件浏览权限")
         await custom_grant(True)
         await expect(access_notice).to_have_count(0)
+        for client in (pc,app):
+            await directory_return(client,b.project)
         # Withhold the upload receipt while the project file grant is revoked
         # and restored. Never send a file that has left the draft.
         before_upload=len(phone_sends)
@@ -5696,7 +5755,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("浏览项目文件",exact=True).click()
         await app.get_by_text("分页",exact=True).click()
         rows=app.locator(".filePane .fileEntry")
-        await expect(rows).to_have_count(500)
+        await expect(rows.first).to_contain_text("文件 000.md")
+        await expect(app.locator(".fileStatus button")).to_have_text("加载更多")
+        assert 0<await rows.count()<60
         # A changed sort key can bring the same name back on page two.
         moving=pages/"文件 499.md"
         with moving.open("wb") as out:out.truncate(64*1024*1024+1)
@@ -5707,10 +5768,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             s.querySelector(".fileStatus button").focus({preventScroll:true});
             s.scrollTop=s.scrollHeight;
         }""")
-        await expect(rows).to_have_count(501)
-        await expect(rows.nth(499)).to_contain_text("文件 499.md")
-        await expect(rows.nth(499)).to_contain_text("0 B")
         await expect(rows.last).to_contain_text("文件 500.md")
+        moved=app.locator('.filePane .fileEntry[title="文件 499.md"]')
+        await expect(moved).to_contain_text("0 B")
+        assert await rows.count()<60
         await expect(rows.last).to_be_focused()
         # The directory can shrink under a preview while its focus is elsewhere.
         await app.keyboard.press("Enter")
@@ -5722,7 +5783,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.set_viewport_size(portrait)
         await app.keyboard.press("Shift+Tab")
         await app.set_viewport_size({"width":844,"height":390})
-        await expect(rows.nth(499)).to_be_in_viewport(ratio=0.95)
+        await expect(moved).to_be_in_viewport(ratio=0.95)
+        await expect(moved).to_be_focused()
         await app.keyboard.press("Enter")
         await expect(viewer.locator(".fileInfo")).to_contain_text("0 B")
         await app.keyboard.press("Escape")

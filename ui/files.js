@@ -1237,6 +1237,132 @@ const messageFiles=(()=>{
     syncReferences,syncDisplay:displays.syncDisplay,reconnect:displays.reconnect,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 
+// The host cursor and the DOM window have different lifetimes. Keep measured
+// heights for wrapping names, but retain buttons only around the viewport and
+// for a live keyboard, menu or preview return target.
+function directoryWindow(scroll,list,item){
+  const estimate=66,overscan=8;
+  let data=[],index=new Map(),buttons=new Map(),offsets=[0],heights=new WeakMap();
+  let width=0,first=-1,last=-1,origin;
+  list.addEventListener("focusin",e=>{origin=e.target.fileItem?.name;});
+  function measure(){
+    offsets=[0];
+    for(const entry of data)offsets.push(offsets.at(-1)+(heights.get(entry)||estimate));
+  }
+  function position(y){
+    let lo=0,hi=data.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(offsets[mid+1]<=y)lo=mid+1;else hi=mid;
+    }
+    return lo;
+  }
+  function paint(top=scroll.scrollTop,force=false){
+    if(list.hidden||!list.isConnected)return;
+    const height=scroll.clientHeight;
+    const anchor=position(top),delta=top-offsets[anchor];
+    if(width!==scroll.clientWidth){
+      width=scroll.clientWidth;heights=new WeakMap();
+      measure();top=offsets[anchor]+delta;force=true;
+    }
+    const start=Math.max(0,position(Math.min(top,offsets.at(-1)-height))-overscan);
+    const end=Math.min(data.length,position(top+height)+1+overscan);
+    if(!force&&first===start&&last===end)return;
+    first=start;last=end;
+    // Scrolling straight to the end must still reach "load more" when
+    // previously unseen long labels wrap and grow the final rows.
+    const atEnd=!force&&top>0&&scroll.scrollHeight-top-height<1.5;
+    const focus=list.querySelector(':focus,[aria-expanded="true"]');
+    const pinned=focus?.fileItem.name??($("fileViewer").open?origin:null);
+    const pin=index.get(pinned);
+    const rows=[],gaps=[],mounted=new Map();
+    let cursor=0;
+    function gap(to){
+      if(cursor>=to)return;
+      const spacer=el("div");
+      spacer.setAttribute("aria-hidden","true");
+      // Preserve the scroll extent during measurement, especially on iOS.
+      spacer.style.height=offsets[to]-offsets[cursor]+"px";
+      gaps.push([spacer,cursor,to]);
+      rows.push(spacer);
+    }
+    function add(i){
+      gap(i);
+      const entry=data[i],prior=buttons.get(entry.name);
+      const button=prior?.record===entry?prior:item(entry,prior);
+      button.record=entry;
+      mounted.set(entry.name,button);
+      rows.push(button);cursor=i+1;
+    }
+    if(pin<start)add(pin);
+    for(let i=start;i<end;i++)add(i);
+    if(pin>=end)add(pin);
+    gap(data.length);
+    buttons=mounted;
+    updateRows(list,rows);
+    let changed=false;
+    for(const button of buttons.values()){
+      const h=button.getBoundingClientRect().height;
+      if(h&&h!==heights.get(button.record)){heights.set(button.record,h);changed=true;}
+    }
+    if(changed){
+      measure();
+      for(const [space,a,b] of gaps)space.style.height=offsets[b]-offsets[a]+"px";
+    }
+    // Keep the same pixel inside the first visible row as estimates settle.
+    const target=atEnd?scroll.scrollHeight-height:offsets[anchor]+delta;
+    if(Math.abs(scroll.scrollTop-target)>.5)scroll.scrollTop=target;
+    if(focus&&document.activeElement===document.body){
+      (buttons.get(pinned)||$("dialogTitle")).focus({preventScroll:true});
+    }
+    if(force)pickers.check();
+  }
+  function reveal(name,inset=0){
+    const i=index.get(name);
+    if(i===undefined)return;
+    // The window may have shrunk while a child was open. Mount the
+    // destination before correcting for padding and measured row heights.
+    inset=Math.max(0,Math.min(inset,scroll.clientHeight-estimate));
+    paint(offsets[i]-inset,true);
+    const button=buttons.get(name);
+    scroll.scrollTop+=button.getBoundingClientRect().top-scroll.getBoundingClientRect().top-inset;
+    button.focus({preventScroll:true});
+    button.scrollIntoView({block:"nearest"});
+  }
+  // A fast Tab sequence can reach the edge before the next scroll event.
+  list.addEventListener("keydown",e=>{
+    if(e.key!=="Tab"||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented)return;
+    const i=index.get(e.target.fileItem?.name),entry=data[i+(e.shiftKey?-1:1)];
+    if(entry&&!buttons.has(entry.name)){
+      e.preventDefault();reveal(entry.name);
+    }
+  });
+  return {paint,set(entries,top=scroll.scrollTop,target,inset){
+    data=entries;index=new Map();
+    data.forEach((entry,i)=>index.set(entry.name,i));
+    measure();
+    if(target!==undefined)reveal(target,inset);
+    else paint(top,true);
+  }};
+}
+
+// Only directory metadata from one browser visit. A hit requires a fresh
+// positive response from the host for this exact listing and grant.
+function directoryCache(){
+  const saved=new Map();
+  let count=0;
+  function drop(key){
+    const value=saved.get(key);
+    if(value){count-=value.items.length;saved.delete(key);}
+  }
+  return {get:key=>saved.get(key),drop,put(key,value){
+    drop(key);
+    if(!value.listing_revision||value.items.length>5000)return;
+    saved.set(key,value);count+=value.items.length;
+    while(count>5000||saved.size>16)drop(saved.keys().next().value);
+  }};
+}
+
 // A single read-only navigator for a task, an approved computer location and
 // the local owner's folder picker. Retain navigation positions, never file bytes.
 function fileBrowser({session,project,back,choose}={}){
@@ -1288,6 +1414,7 @@ function fileBrowser({session,project,back,choose}={}){
       entry.scrollIntoView({block:"nearest"});
     }
   }
+  const cache=directoryCache();
   let locationVisit;
   async function locations(){
     start();parentPage(back);
@@ -1367,8 +1494,10 @@ function fileBrowser({session,project,back,choose}={}){
     });
     const layout=new ResizeObserver((changes,observer)=>{
       if(!trail.isConnected){observer.disconnect();return;}
-      if(changes.some(change=>change.target===scroll))
+      if(changes.some(change=>change.target===scroll)){
+        viewport.paint();
         scroll.querySelector(":focus-visible")?.scrollIntoView({block:"nearest"});
+      }
       if(changes.some(change=>change.target===trail))
         revealCrumb(trail.querySelector(":focus")||trail.lastElementChild);
     });
@@ -1376,7 +1505,9 @@ function fileBrowser({session,project,back,choose}={}){
     foot.setAttribute("role","status");
     let seq=0,timer,loading=false,next,visit=state.visit;
     const progress="正在读取目录…";
-    let byName=new Map();
+    const viewport=directoryWindow(scroll,list,item);
+    const byName=new Map();
+    let revision;
     // On return, first-page rows must not appear under the pointer while
     // the next page containing the original folder is still on its way.
     list.hidden=!!visit;
@@ -1398,21 +1529,13 @@ function fileBrowser({session,project,back,choose}={}){
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
-        state.visit={top:scroll.scrollTop,name:entry.name,count:list.childElementCount};
+        state.visit={top:scroll.scrollTop,name:entry.name,count:byName.size,
+          inset:open.getBoundingClientRect().top-scroll.getBoundingClientRect().top};
         directory({folder:path,location,parent:state,sort:sort.value});
       });
       open.fileItem=file;
       if(!entry.directory)messageFiles.bindMenu(open,file,live);
-      if(entry.directory&&entry.name===visit?.name)visit.focus=open;
       return open;
-    }
-    function firstPage(rows){
-      // A selected row or the anchor of its open menu can disappear.
-      const anchor=list.querySelector(':focus,[aria-expanded="true"]');
-      updateRows(list,rows);
-      pickers.check();
-      if(anchor&&!anchor.isConnected&&document.activeElement===document.body)
-        $("dialogTitle").focus({preventScroll:true});
     }
     const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
     async function load(after){
@@ -1424,10 +1547,13 @@ function fileBrowser({session,project,back,choose}={}){
         ++sheetPage;
         trigger.setAttribute("aria-disabled","true");trigger.textContent=progress;
       }else foot.replaceChildren(el("p",progress));
+      const filters=filtersAvailable?{sort:sort.value,query:search.value.trim()}:{};
+      const grant=catalog,key=json([grant?.grant_revision,selector,folder,filters]);
+      const saved=!after&&cache.get(key);
+      const read=()=>rpc("files",{...selector,folder,after,...filters,
+        ...(saved&&{listing_base:saved.listing_revision})});
       let checked=false;
       try{
-        const filters=filtersAvailable?{sort:sort.value,query:search.value.trim()}:{};
-        const grant=catalog,read=()=>rpc("files",{...selector,folder,after,...filters});
         let page;
         try{page=await read();}
         catch(e){
@@ -1444,6 +1570,10 @@ function fileBrowser({session,project,back,choose}={}){
           page=await read();
         }
         if(!live()||request!==seq)return;
+        if(page.unchanged){
+          if(!saved||saved.listing_revision!==page.listing_revision)throw Error("BAD_FRAME");
+          page=saved;
+        }
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
         // A parent listing can be stale. Only a successful read confirms this folder.
         if(pick)pick.disabled=!folder&&location.volume;
@@ -1458,33 +1588,28 @@ function fileBrowser({session,project,back,choose}={}){
         // A size or time change can move a name past the cursor. Keep one
         // row, with the latest metadata and actions in the new sort position.
         // The next cursor still belongs to the unfiltered host page.
-        const advance=atTrigger(),rows=[],previous=byName;
-        if(!after)byName=new Map();
-        let firstNew,refocus,reveal;
+        const advance=atTrigger(),anchor=list.querySelector(':focus-visible,[aria-expanded="true"]');
+        let firstNew,reveal;
+        if(!after)byName.clear();
         for(const entry of entries){
-          const prior=previous.get(entry.name),button=item(entry,prior);
-          if(prior){
-            // A changed size can invalidate the menu's preview and export actions.
-            if(prior.getAttribute("aria-expanded")==="true")pickers.check();
-            if(prior===document.activeElement)refocus=button;
-            if(prior.matches(':focus-visible,[aria-expanded="true"]')){
-              const rect=prior.getBoundingClientRect(),bounds=scroll.getBoundingClientRect();
-              if(rect.bottom>bounds.top&&rect.top<bounds.bottom)reveal=button;
+          if(byName.delete(entry.name)){
+            if(anchor?.fileItem.name===entry.name){
+              const r=anchor.getBoundingClientRect(),bounds=scroll.getBoundingClientRect();
+              if(r.bottom>bounds.top&&r.top<bounds.bottom)reveal=entry.name;
             }
-            if(prior!==button&&after)prior.remove();
-          }else firstNew??=button;
-          byName.set(entry.name,button);
-          rows.push(button);
+          }else firstNew??=entry.name;
+          byName.set(entry.name,entry);
         }
-        if(after)list.append(...rows);
-        else firstPage(rows);
-        if(refocus)refocus.focus({preventScroll:true});
-        reveal?.scrollIntoView({block:"nearest"});
-        next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
-        if(next&&visit&&!visit.focus){
-          if(list.childElementCount<visit.count)return load(next);
-          // A sort in flight can move the selected folder past the old
-          // boundary. Check one more page, stopping at the first file.
+        next=entries.length===page.items.length?page.next:null;
+        // A cross-page change makes this a mixed listing. Keep it browsable,
+        // but do not validate the old prefix with the newest page's revision.
+        revision=after&&revision!==page.listing_revision?null:page.listing_revision;
+        const items=[...byName.values()];
+        cache.put(key,{items,next,listing_revision:revision});
+        foot.replaceChildren();
+        const found=visit&&byName.get(visit.name)?.directory;
+        if(next&&visit&&!found){
+          if(byName.size<visit.count)return load(next);
           if(!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
             visit.extended=true;return load(next);
           }
@@ -1492,14 +1617,24 @@ function fileBrowser({session,project,back,choose}={}){
         list.hidden=false;
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
-        else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
-        if(advance)(firstNew||foot.querySelector("button")||list.lastElementChild)?.focus();
-        else restore(scroll,visit,visit?.focus);
+        else if(!items.length)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
+        const resume=visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop;
+        if(resume&&found)viewport.set(items,visit.top,visit.name,visit.inset);
+        else if(advance&&!visit){
+          viewport.set(items,scroll.scrollTop,firstNew);
+          if(!firstNew)(foot.querySelector("button")||list.querySelector(".fileEntry:last-of-type"))?.focus();
+        }else{
+          viewport.set(items,resume?visit.top:scroll.scrollTop);
+          if(reveal)anchor.scrollIntoView({block:"nearest"});
+        }
         visit=null;
       }catch(e){
         if(!live()||request!==seq)return;
-        if(!after){firstPage([]);byName.clear();}
+        if(!after||e.message==="DENIED"){
+          cache.drop(key);byName.clear();revision=null;
+        }
         list.hidden=false;
+        viewport.set([...byName.values()]);
         if(pick&&["DENIED","PROJECT_UNAVAILABLE"].includes(e.message))pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
         error(foot,e,()=>load(after),checked);
@@ -1512,11 +1647,12 @@ function fileBrowser({session,project,back,choose}={}){
       // Keep only matches from the displayed directory until its new first
       // page arrives. Never revive a partial return or its pagination cursor.
       const term=search.value.trim().toLowerCase();
-      for(const [name,row] of byName){
-        if(list.hidden||!name.toLowerCase().includes(term)){row.remove();byName.delete(name);}
+      for(const name of byName.keys()){
+        if(list.hidden||!name.toLowerCase().includes(term))byName.delete(name);
       }
       list.hidden=false;
-      foot.replaceChildren(el("p",progress));scroll.scrollTop=0;
+      foot.replaceChildren(el("p",progress));
+      viewport.set([...byName.values()],0);
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
     search.oninput=()=>filter(true);
@@ -1527,6 +1663,7 @@ function fileBrowser({session,project,back,choose}={}){
     sort.onchange=()=>filter(false);
     scroll.onscroll=()=>{
       if(!live())return;
+      viewport.paint();
       if(next&&!loading&&nearEnd())load(next);
     };
     load();
