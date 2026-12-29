@@ -336,6 +336,24 @@ class Device:
             await page.locator(selector).click()
         await tap("task","#commands")
         await expect(page.locator("#choicePanel")).to_be_visible()
+        # Back leaves the menu open. Enter must never operate an offscreen row.
+        size=page.viewport_size
+        await page.set_viewport_size({"width":640,"height":180})
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
+        await page.wait_for_function("""()=>{
+          const menu=$("choicePanel");
+          return menu.clientHeight>0&&menu.scrollHeight>menu.clientHeight;
+        }""")
+        await page.evaluate('()=>{$("choicePanel").scrollTop=$("choicePanel").scrollHeight;}')
+        assert await page.evaluate("bridgeBack()")
+        await expect(page.locator("#choicePanel button:focus")).to_be_in_viewport(ratio=.9)
+        assert await page.evaluate("bridgeBack()")
+        await page.set_viewport_size(size)
+        await page.locator("#switcher").click()
+        await page.locator("#disconnect").click()
+        await page.locator("#replayTour").click()
+        await tap("task","#commands")
+        await expect(page.locator("#choicePanel #tour")).to_be_visible()
         # Two watches can invalidate the menu and restore the same actions
         # within a single layout frame. Rebuild the step without navigating.
         await page.evaluate("""()=>{

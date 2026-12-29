@@ -317,7 +317,9 @@ function attachmentId(file){
   if(!attachmentIds.has(file))attachmentIds.set(file,++nextAttachmentId);
   return attachmentIds.get(file);
 }
-function composerCommand(button){
+function pressCommand(button){
+  // One button serves both manual pairing and cancelling the current request.
+  if(button?.id==="paste")return json([button.id,pairGeneration,!!pairingRequest]);
   // The same plus button can switch between a picker and direct browsing.
   if(button?.id==="attach")return json([version,button.id,button.onclick===attachmentOptions]);
   // Follow-up answers can stay mounted as the same turn becomes idle
@@ -331,20 +333,25 @@ function composerCommand(button){
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape")lastSurfaceTap=null;
-  if(e.key===" "&&!e.repeat)spaceCommand=composerCommand(e.target);
+  if(e.key===" "&&!e.repeat)spaceCommand=pressCommand(e.target);
 },true);
 // Native buttons activate on Space release. A watch can advance the turn
 // without moving focus or replacing the button.
 document.addEventListener("keyup",e=>{
   if(e.key!==" ")return;
-  if(spaceCommand&&composerCommand(e.target)!==spaceCommand)e.preventDefault();
+  if(spaceCommand&&pressCommand(e.target)!==spaceCommand)e.preventDefault();
   spaceCommand=null;
 },true);
+// A pending pairing replaces Scan and reuses Paste for Cancel. Distinguish
+// the two screens even though neither opens a dialog.
+function inputLayer(target){
+  return target.closest?.("dialog")?.id||(pairingRequest&&target.closest?.("#welcome")?"pairing":undefined);
+}
 document.addEventListener("pointerdown",event=>{
   if(!event.isTrusted)return;
   const button=event.target.closest?.("button");
-  pressedSurface={layer:event.target.closest?.("dialog")?.id,page:sheetPage,mouse:event.pointerType==="mouse",
-    touch:event.pointerType==="touch",command:composerCommand(button)};
+  pressedSurface={layer:inputLayer(event.target),page:sheetPage,mouse:event.pointerType==="mouse",
+    touch:event.pointerType==="touch",command:pressCommand(button)};
   if(event.isPrimary&&button&&!button.matches(":disabled")&&!button.closest('[aria-disabled="true"]'))
     pressedButtons.set(button,pressedSurface);
   if(lastSurfaceTap)lastSurfaceTap.held=repeatTap(lastSurfaceTap,event);
@@ -365,7 +372,7 @@ document.addEventListener("click",event=>{
   if(!event.detail){if(event.isTrusted)lastSurfaceTap=null;return;}
   const pressed=event.isTrusted&&pressedSurface;
   if(event.isTrusted)pressedSurface=null;
-  const dialog=event.target.closest?.("dialog"),layer=dialog?.id;
+  const dialog=event.target.closest?.("dialog"),layer=inputLayer(event.target);
   const control=event.target.closest?.("button");
   // A rejected tap or double-click can still focus the task that moved
   // under the pointer. Enter must not open that task.
@@ -374,7 +381,7 @@ document.addEventListener("click",event=>{
     if($("dialogBody").contains(control))$("dialogTitle").focus({preventScroll:true});
     else if($("sessionPane").contains(control))$("sessionPane").focus({preventScroll:true});
   }
-  if(pressed&&(pressed.command!==composerCommand(control)||
+  if(pressed&&(pressed.command!==pressCommand(control)||
       pressed.touch&&(pressed.cancelled||control&&pressedButtons.get(control)!==pressed))){
     if(pressed.touch)resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
@@ -416,14 +423,17 @@ document.addEventListener("click",event=>{
   const pageRow=last?.paging&&control?.matches(".entry[data-session]");
   // Removing one attachment can put another under the same finger.
   const removing=control?.matches("#attachments .chip button.quiet");
+  // A fast rejection can put the same submission back under the finger.
+  // Editing its field already clears lastSurfaceTap.
+  const submission=mobile&&control?.matches("#startTask,[data-control]");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
-     pageRow||repeatCommand||deciding&&last.decision||removing&&last.removing)&&
+     pageRow||repeatCommand||submission&&last.submission||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
     resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
-    composer,back,removing,paging:control?.matches(".results .more"),decision:!!control?.closest(".decision"),
+    composer,back,removing,submission,paging:control?.matches(".results .more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
 let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
@@ -4849,6 +4859,7 @@ function commandMenu(chosen,arg="",draft=""){
       dismiss();
       await refresh();
     });
+    confirm.dataset.control=chosen;
     function resolved(record){
       if(!inDialog(confirm))return;
       dismiss();

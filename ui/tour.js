@@ -299,8 +299,17 @@ const tour=(()=>{
       resize.disconnect();changes.disconnect();cancelAnimationFrame(frame);layer.remove();
       if(anchor.id==="choicePanel"){anchor.style.height="";anchor.style.marginTop="";}
       if(restoreFocus){
-        const target=anchor.id==="choicePanel"?anchor.querySelector("button:enabled"):step.waiting?$("dialogTitle"):anchor;
-        if(shown(target))target.focus({preventScroll:true});
+        if(anchor.id==="choicePanel"){
+          // The reader may have scrolled past Pin. Restore a visible action
+          // so that Enter cannot activate one hidden above the menu.
+          const actions=[...anchor.querySelectorAll("button:enabled")];
+          const target=actions.find(b=>b.offsetTop>=anchor.scrollTop)||actions.at(-1);
+          target?.focus({preventScroll:true});
+          target?.scrollIntoView({block:"nearest"});
+        }else{
+          const target=step.waiting?$("dialogTitle"):anchor;
+          if(shown(target))target.focus({preventScroll:true});
+        }
       }
     };
   }

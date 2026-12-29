@@ -3186,6 +3186,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("bridgeNotice()")
         assert store.pop("inbox",None)=="previous-grant"
         await expect(app.get_by_text("取消配对",exact=True)).to_be_enabled()
+        # The same button becomes manual pairing while Space is held.
+        await app.locator("#paste").focus()
+        await app.keyboard.down("Space")
         assert await app.evaluate("bridgeBack() && bridgeBack()")
         try:
             await asyncio.wait_for(resetting.wait(),5)
@@ -3194,6 +3197,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_reset.set()
         await expect(app.locator("#scan")).to_be_visible()
+        await expect(app.locator("#paste")).to_be_enabled()
+        await app.locator("#paste").focus()
+        await app.keyboard.up("Space")
+        await expect(app.locator("#modal")).to_be_hidden()
         await expect(pc.locator("#dialogBody")).to_contain_text("手机已取消")
         await expect(pc.locator(".digits")).to_have_count(0)
         assert "target" not in store
