@@ -8027,7 +8027,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await more.press("Enter")
         expected=sorted(["分页任务 00a","分页任务 61a"]+[f"分页任务 {i:02d}" for i in range(63) if i not in (59,60)])
         await expect(links.locator("b")).to_have_text(expected)
-        next_row=links.filter(has=pc.get_by_text("分页任务 61",exact=True))
+        # A title may contain the whole preceding title in its shared prefix.
+        next_row=links.filter(has=pc.locator("b").filter(has_text=re.compile("^分页任务 61$")))
         await expect(next_row).to_be_focused()
         await expect(next_row).to_be_in_viewport()
         assert await next_row.evaluate("""row=>{
@@ -8157,7 +8158,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody .entry.selected")).to_be_in_viewport(ratio=1)
         # While settings covers the drawer, another client promotes a row
         # below the reader. Restore the same task, not just the old scrollTop.
-        reading=pc.locator("#dialogBody .log").filter(has=pc.get_by_text("分页任务 30",exact=True))
+        reading=pc.locator("#dialogBody .log").filter(has=pc.locator("b").filter(has_text=re.compile("^分页任务 30$")))
         await reading.evaluate('row=>row.scrollIntoView({block:"center"})')
         offset=await reading.evaluate("row=>row.getBoundingClientRect().top")
         await pc.locator("#disconnect").click()
