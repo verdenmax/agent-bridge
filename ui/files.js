@@ -105,6 +105,15 @@ const messageFiles=(()=>{
   const title=/[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))/;
   const titleEnd=new RegExp(title.source+"$");
   const drive=/^[a-z]:\\/i;
+  // Preserve native directory segments such as \(admin)\ and \[id]\.
+  // Escaped parentheses in a Markdown filename still use normal link rules.
+  const word=String.raw`\p{L}\p{M}\p{N}\p{So}_+%`;
+  const segment=String.raw`(?:\([${word}.-]+\)|\[[${word}.-]+\])(?=\\)`;
+  const groupPath=new RegExp(String.raw`\\${segment}`,"uy");
+  function groupAt(text,i){
+    groupPath.lastIndex=i;
+    return groupPath.test(text);
+  }
   function closing(text,start){
     const open=text[start],label=open==="[",close=label?"]":")";
     // Quoted titles, code spans and <destinations> can themselves contain
@@ -115,7 +124,7 @@ const messageFiles=(()=>{
     for(let i=start+1;i<text.length&&(!label||i-start<=2049);i++){
       literal.lastIndex=i;
       if(literal.test(text)){i=literal.lastIndex-1;continue;}
-      if(text[i]==="\\"&&!windows){i++;continue;}
+      if(text[i]==="\\"&&!windows&&(label||!groupAt(text,i))){i++;continue;}
       if(text[i]===open)depth++;
       if(text[i]===close&&--depth===0)return i;
     }
@@ -132,7 +141,7 @@ const messageFiles=(()=>{
   function destination(raw){
     const target=raw.trim().replace(titleEnd,"");
     const path=target.startsWith("<")&&target.endsWith(">")?target.slice(1,-1):target;
-    return drive.test(path)?path:path.replace(/\\([()])/g,"$1");
+    return drive.test(path)?path:path.replace(/\\([()])/g,(raw,c,i)=>groupAt(path,i)?raw:c);
   }
   // Message nodes can outlive an individual file grant. Update only their
   // host-path controls, leaving embedded files, text selections and tool state alone.
@@ -157,9 +166,8 @@ const messageFiles=(()=>{
   }
   // Keep absolute and explicitly relative paths together across spaces:
   // the tail of "./初稿 A/file.txt" could name another file. Stop at the first filename.
-  const word=String.raw`\p{L}\p{M}\p{N}\p{So}_+%`;
-  const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)[${word}./\\ -]+?`;
-  const relative=String.raw`[${word}-]+[\\/][${word}./\\-]+`;
+  const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)(?:[${word}./\\ -]|${segment})+?`;
+  const relative=String.raw`[${word}-]+[\\/](?:[${word}./\\-]|${segment})+`;
   const standalone=String.raw`(?:${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
   // Inline code may contain an entire command or a glob. Offer ambiguous
@@ -218,7 +226,7 @@ const messageFiles=(()=>{
       if(pos<s.length)node.append(s.slice(pos));
     }
     const parts=/\\[\\$(\[]|\$\$?|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*(?!\*)/g;
-    let pos=0,match;
+    let pos=0,match,pathsInLine,path;
     while((match=parts.exec(text))){
       let [token]=match;
       if(token==="**"){
@@ -228,6 +236,16 @@ const messageFiles=(()=>{
         parts.lastIndex=end;
       }
       if(token.startsWith("\\")||token.startsWith("$")){
+        // Only suppress a math delimiter inside a complete standalone
+        // filename. Scan lazily and in order, including app\[id]\page.tsx.
+        if(groupAt(text,match.index)){
+          pathsInLine??=text.matchAll(paths);
+          while(!path||path.index+path[0].length<=match.index){
+            path=pathsInLine.next().value;
+            if(!path)break;
+          }
+          if(path?.[1]&&path.index<match.index)continue;
+        }
         const math=replyMath.inline(text,match.index,token);
         // A partial TeX span may contain a Markdown-looking path. Keep it
         // literal until its closing delimiter arrives, just like a link label.
