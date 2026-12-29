@@ -2020,11 +2020,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#policy").click()
         await pc.locator("#choicePanel .fullAccess").click()
         await pc.get_by_text("下一轮使用",exact=True).click()
-        await pc.locator("#attach").click()
-        async with pc.expect_file_chooser() as choose:
-            await pc.get_by_text("添加图片或文件",exact=True).click()
-        await (await choose.value).set_files({"name":"one.txt","mimeType":"text/plain","buffer":b"once"})
-        await expect(pc.locator("#attachments .chip")).to_have_count(1)
+        async def attach_note(name):
+            await pc.locator("#attach").click()
+            async with pc.expect_file_chooser() as choose:
+                await pc.get_by_text("添加图片或文件",exact=True).click()
+            await (await choose.value).set_files({"name":name,"mimeType":"text/plain","buffer":b"once"})
+            await expect(pc.locator("#attachments .chip")).to_contain_text(name)
+        await attach_note("one.txt")
         await pc.locator("#text").fill("只用一次")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("查询状态")
@@ -2044,6 +2046,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # Even without text, the next attachment is a separate draft. A late
         # rejection cannot silently combine it with a previous instruction.
+        await attach_note("previous.txt")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("查询状态")
         await pc.locator("#attach").click()
@@ -2052,6 +2055,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Reconcile while the system file chooser still owns the next attachment.
         await pc.locator("#receipt").get_by_text("查询状态").click()
         await expect(pc.locator("#receipt")).to_contain_text("上次发送时会话正忙，消息未发送")
+        await expect(pc.locator("#receipt")).to_contain_text("原消息的 1 个附件未保留")
         local_draft=b.project/"next.txt"
         local_draft.write_text("next")
         await (await choose.value).set_files(str(local_draft))
@@ -2084,6 +2088,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await pc.locator("#receipt").get_by_text("查询状态").click()
                 await pc.locator("#dialogBody").get_by_text("查询状态").click()
                 await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
+                await expect(pc.locator("#dialogBody")).to_contain_text("原消息的 1 个附件未保留")
                 await pc.locator("#close").click()
                 await expect(pc.locator("#text")).to_have_value("继续原会话")
             await pc.locator("#commands").click()
@@ -2141,6 +2146,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.abort()
         await pc.route("**/rpc",delay_binding)
         try:
+            await attach_note("resume.txt")
             await pc.locator("#send").click()
             await asyncio.wait_for(bound.wait(),10)
             await links.filter(has_text="Start 1").click()
@@ -3793,16 +3799,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         # The old receipt must not tell the user to replace the new local files.
         await expect(app.locator("#receipt")).to_contain_text(re.compile("上次发送.*项目文件权限.*消息未发送"))
-        # Re-granting write access during local file preparation must not
-        # restart a Send authorized by an earlier grant.
-        await app.evaluate("""async()=>{
-          const saved=catalog,delivery=submit("send");
-          try{applyScope({...saved,write:false});}
-          finally{applyScope(saved,true);}
+        # A file-only draft needs read-only guidance. Hidden files in a
+        # pending message do not. Restoring write access must not resume Send.
+        assert await app.evaluate("""async()=>{
+          const saved=catalog;
+          function checkHint(){
+            try{
+              applyScope({...saved,write:false});
+              return !$("draftError").hidden&&$("draftError").textContent.includes("草稿已保留");
+            }finally{applyScope(saved,true);}
+          }
+          const draft=!$("text").value&&checkHint();
+          const delivery=submit("send"),pending=checkHint();
           await delivery;
+          return draft&&!pending;
         }""")
         assert len(phone_sends)==before_upload
         await expect(app.locator("#receipt")).to_contain_text("写入权限已变更")
+        await expect(app.locator("#receipt")).not_to_contain_text("附件未保留")
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         # A rejected pick must leave the existing upload queue intact.
         await app.locator("#attach").click()

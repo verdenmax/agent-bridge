@@ -1337,7 +1337,7 @@ function controls(){
     $("text").placeholder=taskOffline()?"会话已离线":!ready?"等待连接…":syncingTurn?"发送消息…":
       draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
       active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
-    if(ready&&mobile&&catalog?.write===false&&!sendable&&$("text").value)
+    if(ready&&mobile&&catalog?.write===false&&!sendable&&($("text").value||count))
       message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
   }
   if(typingOffline===version)$("text").placeholder="正在重连，可继续写草稿…";
@@ -1389,7 +1389,8 @@ function receipt(){
   // A watch tick must not replace a focused button, even mid-click.
   // A manual query can finish before watch. Show its result immediately.
   const shown=r?.outgoing&&!r.check&&!r.accepted?null:r;
-  const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
+  const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,shown?.missingAttachments,
+    r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
   showReceipt(out,shown);
@@ -1510,7 +1511,10 @@ function showReceipt(out,r,onSettled){
   }
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
   const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
-  out.replaceChildren(r?.message?prefix+r.message:"");
+  const message=r?.message?prefix+r.message:"";
+  const missing=r?.missingAttachments&&!r.check?
+    "原消息的 "+r.missingAttachments+" 个附件未保留，重发前请重新选择。":"";
+  out.replaceChildren([message,missing].filter(Boolean).join(" · "));
   if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
   if(!r?.check)return;
   const query=button("查询状态","quiet",follow,{keepFocus:inCard});
@@ -2436,6 +2440,9 @@ function finishOutgoing(r,late=false){
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.
     const editing=late?editingDraft():startedNextDraft();
+    // A resume receipt can replace the status later. Keep only the count
+    // with the receipt, without retaining files or inspecting a new draft.
+    if(draft.files&&(late||editing||!here))r.missingAttachments=draft.files;
     if(r.followup){
       // The form owns its answers, even after a late rejection. Never restore into the composer.
       if(!here||!currentFollowup(r)||!activeReply?.isConnected||activeReply.answerText()!==draft.text)
