@@ -3882,7 +3882,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   }
   filters.append(project,sort);root.append(caption,filters,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="",firstRead=0;
-  let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value;
+  let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value,namesRevision;
   const pane=compact?$("sessionPane"):$("dialogBody");
   const folder=path=>labels.get(path)||folderName(path);
   const atTop=()=>compact||drawer?.panel?.root===root;
@@ -3905,7 +3905,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     const term=q.value.trim().toLowerCase();
     if(!term)return true;
     const log=aliases?namesByThread.get(threadKey(row)):null;
-    return [row.engine,names[row.engine],row.session,aliases?taskTitle(row):row.title,log?.session,log?.title,row.project]
+    // A moved log remains searchable by its separate archive title. Within
+    // one Codex project, an explicit live title supersedes the cached name.
+    const alias=row.engine==="codex"&&log?.project===row.project?null:log?.title;
+    return [row.engine,names[row.engine],row.session,aliases?taskTitle(row):row.title,log?.session,alias,row.project]
       .some(s=>s?.toLowerCase().includes(term));
   }
   function changedPins(items,previous){
@@ -4077,11 +4080,11 @@ function historyPanel(search,filtersState,initial=filtersState){
     loading=true;loadError="";
     if(!rows.length)drawRows();
     try{
-      const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total}:null);
+      const page=await libraryRange(filter,active,depth,offset?{items:rows,next:offset,total,names_revision:namesRevision}:null);
       if(!page||!active())return;
       // The rows can predate a poll that already observed a pin on another device.
       const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
-      if(pinPoll?.read>read&&(changedPins(page.items)||activityChanged(tasks,pinPoll)))
+      if(pinPoll?.read>read&&(changedPins(page.items)||activityChanged(tasks,pinPoll)||pinPoll.names!==page.names_revision))
         return load(0,page.items.length,true);
       firstRead=0;retry=null;
       groupBy=filter.sort;
@@ -4092,7 +4095,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       const fetched=offset&&page.items[0]===rows[0]?page.items.slice(rows.length):page.items;
       syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
-      rows=page.items;next=page.next;total=page.total;
+      rows=page.items;next=page.next;total=page.total;namesRevision=page.names_revision;
       syncActivity(page);rememberLogs(rows);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
       const observed=trackDesktop(page,read,!!filter.query||!!filter.project);
@@ -4147,7 +4150,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     // order while retaining native start times across all repaints.
     if(recent)activeRows=tasks;
     const previous=pinPoll;
-    pinPoll={...latestPins,tasks,active:new Set(page.desktop_active)};
+    pinPoll={...latestPins,tasks,active:new Set(page.desktop_active),names:page.names_revision};
     // The activity query can replace only the same, unfiltered first page.
     // Retire a slower request so its failure cannot cover the newer rows.
     const restored=firstRead&&latestPins.read>firstRead;
@@ -4155,13 +4158,14 @@ function historyPanel(search,filtersState,initial=filtersState){
     // A CLI rename can change search membership and title order without
     // changing the rollout timestamp. Re-query retained or filtered pages.
     const titles=new Map(page.items.map(r=>[r.session,r.title]));
-    const changed=!loading&&(changedPins(rows,previous)||
+    const changed=!loading&&(changedPins(rows,previous)||namesRevision!==page.names_revision||
+      page.names_revision==null&&!!q.value.trim()||
       rows.some(r=>titles.has(r.session)&&titles.get(r.session)!==r.title));
     if(!loading&&(retry?.depth>60||!recent&&activityChanged(activeRows,pinPoll)))return load(0,pageDepth(),true);
     if(!loading&&(restored||changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
       redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
-      groupBy="recent";retry=null;
+      groupBy="recent";retry=null;namesRevision=page.names_revision;
       rows=page.items;next=page.next;total=page.total;projects=page.projects;loadError="";
     }else if(changed)return load(0,pageDepth(),true);
     if(redraw||activeRows.length)paint(true);
@@ -4600,7 +4604,16 @@ function commandMenu(chosen,arg="",draft=""){
         rememberAction(row,name,r);
         if(!inDialog(confirm))return;
         const report=el("div",null,"problem");
-        confirm.replaceWith(report);showReceipt(report,r);
+        confirm.replaceWith(report);
+        showReceipt(report,r,record=>{
+          if(!inDialog(report))return;
+          if(record.accepted){dismiss();refresh();return;}
+          if(!record.failed)return;
+          report.replaceWith(confirm);
+          $("dialogError").textContent=record.message;
+          if(chosen==="rename"){input.readOnly=false;input.focus();}
+          else confirm.focus();
+        });
       }).finally(()=>{
         // An uncertain result replaces Confirm with the original receipt.
         if(inDialog(confirm))input.readOnly=false;

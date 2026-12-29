@@ -1125,6 +1125,15 @@ impl Library {
                 let desktop_active: Vec<_> = active.iter().map(|e| &e.key).collect();
                 let next = start + page.len();
                 let mut result = json!({"items":page,"desktop_active":desktop_active,"desktop_tasks":desktop_tasks,"projects":projects,"total":selected.len(),"next":(next<selected.len()).then_some(next)});
+                // A rename outside this page can enter an empty search or move
+                // a row across a sort boundary. Compare only names in scope,
+                // independently of the current filter, file order and messages.
+                let names = data
+                    .values()
+                    .filter(|e| allowed(e))
+                    .filter_map(|e| e.native_name.as_deref().map(|name| (&e.key, name)))
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                result["names_revision"] = json!(digest(serde_json::to_vec(&names)?));
                 if parent.is_some() {
                     result["agent_running"] = json!(
                         selected

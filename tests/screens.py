@@ -834,7 +834,7 @@ async def check_composer(page):
       }
     }""")
     # Exercise the same capability transition as an externally steered Codex turn.
-    positions=await page.evaluate("""()=>{
+    positions=await page.evaluate("""async()=>{
       const original=[current,snapshot,liveSettings,$("text").value,$("model").value,$("reviewer").value];
       const pending=new Option("Next","next-model");
       const prior=attempts.get(current.session);
@@ -897,12 +897,28 @@ async def check_composer(page):
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
       if($("dialogError").textContent)throw Error("valid name rejected");
       const confirm=$("dialogBody").querySelector(".primary");
+      const submit=confirm.onclick;
       let clicks=0;
       confirm.onclick=()=>{clicks++;};
       for(const repeat of [false,true,true])
         title.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat}));
       if(clicks!==1)throw Error("held Enter repeated rename");
-      dismiss();
+      // A pending write must stay locked until the same receipt is resolved.
+      const call=rpc,entered=title.value;
+      let request;
+      try{
+        rpc=async(op,args)=>{
+          if(op==="control"){request=args.id;return {state:"dispatching"};}
+          if(op==="status"&&request&&request===args.id)return {state:"rejected",detail:"BUSY"};
+          return call(op,args);
+        };
+        confirm.onclick=submit;
+        await submit();
+        if(!title.readOnly||confirm.isConnected)throw Error("pending rename unlocked");
+        await $("dialogBody").querySelector(".problem button").onclick();
+        if(title.readOnly||title.value!==entered||!confirm.isConnected||!$("dialogError").textContent)
+          throw Error("cannot correct rejected rename");
+      }finally{rpc=call;dismiss();}
       $("text").value="/rename one\\ntwo";resize();$("send").click();
       if($("modal").open||!$("banner").textContent.includes("换行")||$("text").value!=="/rename one\\ntwo")
         throw Error("multiline name silently changed");
@@ -1461,6 +1477,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Native renames change only the name index. No activity, user message
         # or manual refresh should be needed to replace the open history title.
         names_file=b.project/".codex"/"session_index.jsonl"
+        # A different, unopened project enters and leaves an empty search.
+        search=pc.locator("#filter")
+        await search.fill("另一端改名")
+        await expect(pc.locator("#recent")).to_contain_text("没有匹配的会话")
+        names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000001",
+                                         "thread_name":"另一端改名"})+"\n")
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links.filter(has_text="另一端改名")).to_have_count(1)
+        await expect(search).to_be_focused()
+        names_file.unlink()
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links).to_have_count(0)
+        await search.fill("")
+        await expect(links.filter(has_text="Start 1")).to_have_count(1)
         names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000000",
                                          "thread_name":"CLI 改名","updated_at":"2026-01-02T04:00:00Z"})+"\n")
         await expect(pc.locator("#sessionTitle")).to_have_text("CLI 改名",timeout=12000)

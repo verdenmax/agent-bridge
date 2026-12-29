@@ -137,6 +137,12 @@
           if(expected&&panel.root.querySelector(".results").textContent.includes("没有匹配"))
             throw Error("a live match should not show an empty search");
         }
+        if(engine==="codex"){
+          project.value="";live.project=old.project;search.value=old.title;
+          if(panel.matches(live))throw Error("previous Codex name shadowed a rename");
+          search.value=old.session;
+          if(!panel.matches(live))throw Error("rename lost archive ID");
+        }
         for(const other of [{engine:"other"},{thread_ref:"another"},{thread_ref:null}]){
           if(connected({...old,...other}))throw Error("unrelated live binding");
         }
