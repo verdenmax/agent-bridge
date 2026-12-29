@@ -50,6 +50,7 @@ const historyCache=(()=>{
     if(changed){publish(s);refresh();}
   }
   function refresh(){
+    offlineFiles.refresh();
     const items=heads(),visible=items.length>0,home=$("localHistory");
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
@@ -90,7 +91,7 @@ const historyCache=(()=>{
     if(!s.enabled||s.saving||!s.grant||!validTime(s.until)||!current||!online||document.hidden)return;
     rpc(current.state==="history"?"transcript":"watch",{session:current.session}).catch(()=>{});
   }
-  function erase(peer){
+  function erase(peer,includeFiles=false){
     uncleared.add(peer);
     const s=state?.peer===peer?state:null;
     if(s){
@@ -103,7 +104,7 @@ const historyCache=(()=>{
           s.busy=null;
           if(uncleared.has(peer))s.error="清空失败";
           refresh();
-          if(!s.error)refreshPage(s);
+          if(!s.error&&!includeFiles)refreshPage(s);
         }
       });
     }
@@ -113,7 +114,12 @@ const historyCache=(()=>{
       // pages. A partial deletion may remove the index before a page fails.
       const mark=()=>disk(peer,"write",-1,json({clear:true})).catch(()=>{});
       await mark();
-      try{await disk(peer,"clear");}
+      try{
+        const clearing=[disk(peer,"clear")];
+        if(includeFiles)clearing.push(offlineFiles.erase(peer));
+        const failure=(await Promise.allSettled(clearing)).find(r=>r.status==="rejected");
+        if(failure)throw failure.reason;
+      }
       catch(e){uncleared.add(peer);await mark();throw e;}
       uncleared.delete(peer);
     }
@@ -167,12 +173,12 @@ const historyCache=(()=>{
     detach();
     const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0,busy:"正在读取…"};
     s.ready=serial(async()=>{
-      if(uncleared.has(peer)){erase(peer).catch(()=>{});return;}
+      // A disabled computer must finish removing both stores even if the
+      // process stopped just after persisting the preference.
+      if(!s.enabled||uncleared.has(peer)){erase(peer,!s.enabled).catch(()=>{});return;}
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch||raw==null)return;
-      // Disabling is persisted before clearing. A previous run may have
-      // stopped between the two operations, even before writing the marker.
-      const book=s.enabled&&JSON.parse(raw);
+      const book=JSON.parse(raw);
       if(!book||book.clear||!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
         erase(peer).catch(()=>{});return;
@@ -181,8 +187,7 @@ const historyCache=(()=>{
       s.book=book;retire(s,[]);expire(s);
     }).catch(()=>{
       if(s!==state||s.epoch)return;
-      if(!s.enabled)erase(peer).catch(()=>{});
-      else s.error="读取失败";
+      s.error="读取失败";
     }).finally(()=>{
       if(s===state&&!s.epoch){s.busy=null;refresh();}
     });
@@ -205,13 +210,14 @@ const historyCache=(()=>{
   function policy(back){
     const s=state;
     if(!s)return;
-    const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。不下载附件和项目文件。`);
+    const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
+    const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button("","wide",async()=>{
       if(state!==s||s.busy||s.saving)return;
       s.saveError=null;
       // Automatic cleanup (e.g. a grant change) must not opt the user out.
-      if(s.error==="清空失败")return erase(s.peer).catch(()=>{});
+      if(s.error==="清空失败")return erase(s.peer,!s.enabled).catch(()=>{});
       const enable=!s.enabled;
       if(enable&&(!s.grant||!validTime(s.until)))throw Error("请先连接已更新的电脑端。");
       s.saving=enable?"正在开启…":"正在关闭…";refresh();
@@ -221,7 +227,8 @@ const historyCache=(()=>{
       if(state!==s)return;
       if(s.saveError)return refresh();
       s.enabled=enable;
-      if(!enable)return erase(s.peer).catch(()=>{});
+      offlineFiles.enabled(enable);
+      if(!enable)return erase(s.peer,true).catch(()=>{});
       refresh();refreshPage(s);
     },{keepFocus:true});
     // The same button can turn into the opposite action under a second tap.
@@ -237,7 +244,7 @@ const historyCache=(()=>{
     hint.id="cacheHint";hint.setAttribute("role","status");
     action.id="cacheAction";
     const list=shortcut(()=>policy(back));
-    settingsModal("离线阅读",intro,el("p",`最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,hint,action);
+    settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),hint,action);
     syncPolicy(s);
     parentPage(back);
   }
@@ -425,7 +432,7 @@ const historyCache=(()=>{
     settingsModal("离线历史",root);
     parentPage(back);
   }
-  function render(events,engine){
+  function render(events,{engine,session,project}){
     const root=el("div",null,"cacheItems");
     for(const event of events){
       if(event.kind==="tool"){
@@ -434,8 +441,11 @@ const historyCache=(()=>{
       if(event.role==="assistant"||event.role==="user"||event.role==="peer"){
         // No session, files or controls. Keep Markdown, math, time and copy.
         const {attachments,...message}=event;
-        if(attachments?.length)message.text=(message.text?message.text+"\n":"")+"附件需联网查看";
         root.append(messageRow(message,{engine}));
+        for(const part of attachments||[]){
+          const f=part?.path?messageFiles.projectRef(part.path,{session,project},event.cwd):{...part,session};
+          root.append(f&&!part?.unavailable?offlineFiles.attachment(f):el("small","附件未保存到本机"));
+        }
       }else if(event.text)root.append(el("p",event.text,"drawerHint"));
     }
     return root;
@@ -443,7 +453,7 @@ const historyCache=(()=>{
   function preview(row,events){
     if($("cachePreview"))return;
     const box=el("div");box.id="cachePreview";
-    box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row.engine));
+    box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row));
     $("messages").before(box);end();
   }
   async function show(first,back){
@@ -458,7 +468,7 @@ const historyCache=(()=>{
       if(!inDialog(root)||s!==state)return;
       if(!data){more.textContent="本页不可用，联网后请重新打开会话";return;}
       const body=$("dialogBody"),height=body.scrollHeight,top=body.scrollTop;
-      more.after(render(data.slice(0,take),first.engine));
+      more.after(render(data.slice(0,take),first));
       const gap=row.gap;
       row=cursor==null?null:entries().find(r=>r.before===cursor&&same(r,first));
       take=row?.take;
