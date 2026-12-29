@@ -1830,9 +1830,10 @@ function keepFirstDraft(session,text){
 // Only the client that closed a binding receives the verified history
 // destination. Offer a copy, never guess from a title.
 const closedDrafts=new Map();
-function rememberIdleDrafts(saved,remaining,read){
-  for(const {session,title,engine,managed,state} of roster){
-    if(!managed||state!=="idle"||session===closing||remaining?.has(session))continue;
+function rememberManagedDrafts(saved,remaining,read){
+  // The last observed turn may finish and disconnect between two reads.
+  for(const {session,title,engine,managed} of roster){
+    if(!managed||session===closing||remaining?.has(session))continue;
     const text=read(session);
     if(!text)continue;
     const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
@@ -1845,7 +1846,7 @@ function observeClosedDrafts(list){
   const remaining=new Set(list.map(row=>row.session));
   const before=closedDrafts.size;
   for(const key of remaining)closedDrafts.delete(key);
-  rememberIdleDrafts(closedDrafts,remaining,session=>current?.session===session?
+  rememberManagedDrafts(closedDrafts,remaining,session=>current?.session===session?
     firstDraft||$("text").value:drafts.get(session)?.text);
   if(before!==closedDrafts.size)updateTaskChecks();
   for(const [key,draft] of questionDrafts){

@@ -212,11 +212,11 @@ const computers=(()=>{
         return frozen.get(r);
       }
       const latest=new Map([...attempts].map(([k,v])=>[k,freeze(v)]));
-      // This computer may disconnect an idle task while we are away.
+      // A turn can finish and its binding can close while we are away.
       const closed=new Map(closedDrafts);
-      if(catalog?.workspace&&catalog.write)rememberIdleDrafts(closed,null,id=>text.get(id)?.text);
+      if(catalog?.workspace&&catalog.write)rememberManagedDrafts(closed,null,id=>text.get(id)?.text);
       scratch.set(book.active,{scope,drafts:text,attempts:latest,pending:[...unconfirmed].map(freeze),
-        revision:catalog?.grant_revision,answers,closed});
+        revision:catalog?.grant_revision,answerRevision,answers,closed});
     }
   }
   function suspended(interrupted){
@@ -239,8 +239,11 @@ const computers=(()=>{
     if(same)restore(previous,list);
   }
   function restore(previous,list){
-    if(catalog.write&&previous.revision&&previous.revision===catalog.grant_revision){
-      for(const [key,item] of previous.answers||[])
+    if(catalog.write&&previous.answers?.size&&previous.revision===catalog.grant_revision){
+      // The answer keys belong to this verified device. Revoking writes on
+      // another computer must not strand them under a different revision.
+      answerRevision=previous.answerRevision;
+      for(const [key,item] of previous.answers)
         if(!item.blocking||catalog.decide)questionDrafts.set(key,item);
     }
     // Same scope and write access were verified. A change to file access

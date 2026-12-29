@@ -372,6 +372,10 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 }
 @media(max-height:380px) and (min-width:490px){
   .mobile #welcome{padding-top:0}
+  /* Keep the re-pairing warning, code and Cancel together in landscape. */
+  .mobile #welcome:has(#scan[hidden]) .intro{max-width:620px}
+  .mobile #welcome:has(#scan[hidden]) #welcomeText{line-height:1.4}
+  .mobile #scan[hidden]+#paste{margin-top:9px}
   .mobile #welcome .intro:has(#scan:not([hidden])){
     display:grid;grid-template-columns:1fr 1fr;column-gap:12px;padding-block:4px
   }
