@@ -39,6 +39,8 @@ const phone=(()=>{
   }
   function stopUI(transcript){
     const ctx=dictation;
+    const restore=!ctx.covered&&!document.hidden&&$("dictation").querySelector(":focus-visible");
+    if(transcript)guardVoiceResult();
     stopMeter();
     dictation=null;
     $("composer").classList.remove("listening");$("dictation").hidden=true;
@@ -60,6 +62,7 @@ const phone=(()=>{
       ctx.draft=$("text").value="";
       ctx.start=ctx.end=0;resize();
     }else if(current)controls();
+    if(restore)$("mic").focus({preventScroll:true});
     ctx.refreshMenu?.();
   }
   function cancel(){
@@ -71,6 +74,7 @@ const phone=(()=>{
   function finish(){
     if(!dictation)return;
     stopMeter();
+    if(!dictation.covered&&$("finishVoice").matches(":focus-visible"))$("cancelVoice").focus({preventScroll:true});
     $("finishVoice").disabled=true;$("voiceState").textContent="正在转写…";
     const ctx=dictation;
     ctx.finishing=true;
@@ -122,7 +126,8 @@ const phone=(()=>{
       box.setSelectionRange(ctx.start,ctx.end);
     }
     const retry=(label,system,offline)=>button(label,"border wide",()=>{
-      returnToDraft(true);record(system,offline);
+      const keyboard=document.activeElement.matches("button:focus-visible");
+      returnToDraft(true);record(system,offline,keyboard);
     });
     if(code==="SPEECH_PERMISSION"){
       items.push(launchButton("打开应用权限设置","border wide",{action:ios?"systemSettings":"microphoneSettings"}));
@@ -147,7 +152,7 @@ const phone=(()=>{
     composerModal("语音输入",...items);
     editorAllowed=scope=>scope.write;
   }
-  async function record(system=false,offline=false){
+  async function record(system=false,offline=false,keyboard=$("mic").matches(":focus-visible")){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
@@ -157,6 +162,9 @@ const phone=(()=>{
     $("composer").classList.add("listening");$("dictation").hidden=false;
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
     box.blur();controls();
+    // Finish is disabled until the native recorder is ready. Start at
+    // Cancel so the next Tab reaches Finish without passing Stop.
+    if(keyboard)$("cancelVoice").focus({preventScroll:true});
     try{
       const result=await native({action:"dictate",token:ctx.token,...(system?{system:true}:offline?{offline:true}:{})});
       if(dictation!==ctx||ctx.id!==version)return;
@@ -371,9 +379,8 @@ const phone=(()=>{
     const sheet=previous&&e.pageEnd!=null&&activeSheet();
     if(e.record&&sheet?.source===row&&sheet.session===session&&!sheet.approval)
       recordButton($("dialogBody"),session,e);
-    row.replaceChildren(icon(view.icon),el("span",view.label));
+    syncToolLabel(row,view);
     row.className="activity "+(e.status||"unknown");
-    row.title=view.label;
     return row;
   }
   // Saved pages can copy projected fields, but never navigate or fetch records.
@@ -396,6 +403,7 @@ const phone=(()=>{
     const child=childLink(e,thread,body,source);
     if(child)parts.push(child);
     parts.push(...toolPreview(e,view,body,{linkQueries:true}));
+    if(e.status==="unreported")parts.push(el("p","本轮已中断，未收到这次调用的结果。","drawerHint"));
     if(e.record)parts.push(recordButton(body,session,e));
     else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
@@ -410,6 +418,10 @@ const phone=(()=>{
   }
   function activeSheet(){
     if($("modal").open)return sheets.get($("dialogBody").firstElementChild);
+  }
+  function readingTool(){
+    const sheet=activeSheet();
+    return !!sheet&&!sheet.approval;
   }
   function updateSheet(event,approval){
     const body=$("dialogBody"),top=body.scrollTop;
@@ -426,9 +438,11 @@ const phone=(()=>{
     const group=sheet.source.closest(".steps");
     if(group)group.open=true;
     const old=sheet.event;
-    if(old.status!=="running"||!old.id||old.pageEnd!=null)return;
+    if(!["running","unreported"].includes(old.status)||!old.id||old.pageEnd!=null)return;
     const next=events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
-    if(next&&json(next)!==json(old))updateSheet(next);
+    // The rendered call also knows whether its group ended in an interruption.
+    const shown=next?.status==="running"&&sheet.source.toolEvent?.status==="unreported"?sheet.source.toolEvent:next;
+    if(shown&&json(shown)!==json(old))updateSheet(shown);
   }
   function syncApprovalSheet(cards){
     const sheet=activeSheet();
@@ -984,5 +998,5 @@ const phone=(()=>{
       if(changed&&enabled!==undefined&&!changing)read();
     };
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,consumeRecordedDraft,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,readingTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,consumeRecordedDraft,recording:()=>!!dictation,nextTag};
 })();

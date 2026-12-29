@@ -235,6 +235,16 @@ async def check_history_reply(b,pc):
     await expect(pc.locator("#recent .taskUnread")).to_be_visible()
     await expect(query).to_be_focused()
     await expect(pc.locator("#text")).to_have_value("保留草稿")
+    # Stopping a later turn should not strand the earlier unread answer.
+    record("event_msg",type="task_started",turn_id="cancelled")
+    record("event_msg",type="turn_aborted",turn_id="cancelled")
+    await b.call("create","--resume","log-missing","--id","index-search-stopped")
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#recent .taskUnread")).to_be_visible()
+    await pc.locator("#recent .entry").click()
+    await expect(pc.locator("#messages")).to_contain_text("完成答复")
+    await expect(pc.locator("#messages")).to_contain_text("本轮已中断")
+    await expect(pc.locator("#sessionPane .taskUnread")).to_have_count(0)
 
 
 async def check_surface(page, selector, *, dark=False):
@@ -262,7 +272,11 @@ async def check_spawn_return(page):
       return mobile;
     }""")
     source=page.locator("#messages .activity" if mobile else "#messages .record>summary").first
-    await source.press("Enter")
+    # New output can arrive between pressing the call and releasing it.
+    await source.evaluate("""node=>node.addEventListener("pointerdown",()=>{
+      sampleSteps[0].output="pending worker";draw({events:sampleSteps,active_turn:"turn"});
+    },{once:true})""")
+    await source.click()
     link=page.locator("#dialogBody [data-agent-ref]" if mobile else "#messages [data-agent-ref]")
     await link.press("Enter")
     await expect(page.locator("#agentDialog")).to_contain_text("Verified by worker")
@@ -271,9 +285,29 @@ async def check_spawn_return(page):
     await page.evaluate("""async()=>{
       const original=rpc,worker=childPage.items[0],parent=current.thread_ref;
       const sibling={...worker,session:"other-child",thread_ref:"other-thread"};
-      rpc=async(op,args)=>op==="library"&&args?.parent===parent?
-        {items:[args.offset?worker:sibling],next:args.offset?null:1,total:2}:original(op,args);
-      try{childPoll=0;await subagents();}finally{rpc=original;}
+      const stopped={...worker,agent_status:"stopped",updated:worker.updated+1};
+      const group=$("agentMessages").querySelector(".steps");
+      group.open=true;
+      const summary=group.querySelector("summary");
+      summary.focus();
+      let reads=0;
+      rpc=async(op,args)=>{
+        if(op==="library"&&args?.parent===parent)
+          return {items:[args.offset?stopped:sibling],next:args.offset?null:1,total:2};
+        const page=await original(op,args);
+        if(op==="transcript"&&args.session===worker.session){
+          reads++;
+          page.events.push({kind:"tool",id:"later",name:"read",status:"running",position:"later"},
+            {role:"system",text:"本轮已中断",position:"end"});
+        }
+        return page;
+      };
+      try{
+        for(let i=0;i<2;i++){childPoll=0;await subagents();}
+        if(reads!==1||!$("agentMessages").querySelector(".steps .turnEnd"))
+          throw Error("missing or repeated child update");
+        if(!group.open||document.activeElement!==summary)throw Error("child refresh reset reading");
+      }finally{rpc=original;}
     }""")
     await page.evaluate("""()=>{
       sampleSteps[0].output="worker";sampleSteps[1].status="done";
@@ -311,17 +345,22 @@ async def check_tool_interrupt(page):
       const tool={kind:"tool",id:"first",name:"read",status:"done"};
       const stop={role:"system",text:"本轮已中断"},compact={role:"system",text:"已压缩上下文"};
       const render=(...events)=>messageNodes(events,{active_turn:"next"},{thread});
-      const [group,next,...extra]=render(tool,{...tool,id:"second",status:"failed"},compact,stop,tool);
+      const pending={...tool,id:"waiting",status:"running"};
+      const [group,next,...extra]=render(pending,{...tool,id:"second",status:"failed"},compact,stop,tool);
       if(extra.length||!group.matches(".steps:not([open])")||!next?.matches(".activityLog"))
         throw Error("interruption must end the previous group");
       const title=group.querySelector("summary").textContent;
       if(!["2 个工具步骤","1 步未成功","已中断"].every(text=>title.includes(text)))
         throw Error("incorrect interrupted summary: "+title);
       group.open=true;
+      const labels=[...group.querySelectorAll(".record>.tool,.activity")].map(n=>n.textContent);
+      if(!labels[0].includes("未返回结果")||labels[0].includes("正在")||pending.status!=="running"||
+         labels[1].split("失败").length!==2)throw Error("contradictory tool status: "+labels);
       if(group.querySelector(".compaction")?.textContent!==compact.text||
          group.querySelector(".activityLog").lastElementChild.textContent!==stop.text)
         throw Error("lost progress or interruption");
-      for(const rows of [render(stop,tool),render({...tool,turn:"a"},{...stop,turn:"b"}),
+      for(const rows of [render(stop,tool),render(tool,{...stop,turn_boundary:true}),
+                         render({...tool,turn:"a"},{...stop,turn:"b"}),
                          render(tool,{...stop,text:"需要确认"}),render(compact,stop)]){
         if(rows.length!==2||!rows.some(node=>node.matches(".note[open]")))throw Error("hidden system note");
       }
@@ -345,6 +384,9 @@ async def check_running_order(page):
         panel.pins=()=>[{...row("pin",null,1),pinned:true,state:"history"}];
         panel.observed=()=>[{...row("log",20,100),state:"history",desktop_running:true,thread_ref:"cli"}];
         const first=draw(old,cli,legacy);
+        const filter=$(mobile?"projectFilter":"sideProject");
+        if(filter.getBoundingClientRect().bottom>list.firstElementChild.getBoundingClientRect().top+1)
+          throw Error("project filter below tasks it controls");
         panel.observed=()=>[];
         const stream=draw({...legacy,updated:200},{...old,updated:300},{...cli,updated:400});
         const restart=draw(cli,{...old,turn_started_at:40},legacy);
@@ -665,6 +707,58 @@ async def check_default_save(pc):
     await pc.locator("#harness").select_option("codex")
     await pc.locator("#startTask").click()
     await expect(pc.locator("#modal")).to_be_hidden()
+
+
+async def check_creation_recovery(page):
+    # A rejection learned after closing the editor must still require detection.
+    created,checked=[],[]
+    async def refuse(route):
+        req=route.request.post_data_json
+        if req["op"]=="create":
+            created.append(req["id"])
+            data=dict(state="unknown",detail="TIMEOUT")
+        elif req["op"]=="status" and req["id"] in created:
+            checked.append(req["id"])
+            data=dict(state="rejected",detail="HARNESS_UNAVAILABLE")
+        else:return await route.fallback()
+        await route.fulfill(json=dict(ok=True,data=data))
+    await page.route("**/rpc",refuse)
+    try:
+        await page.locator("#new").click()
+        await page.locator(".taskOptions summary").click()
+        await page.locator("#taskPicker").click()
+        await page.locator('[data-model="gpt-5.5"]').click()
+        await page.locator("#effortRange").press("End")
+        await page.keyboard.press("Escape")
+        label=await page.locator("#taskPicker").get_attribute("title")
+        go=page.locator("#startTask")
+        await go.press("Enter")
+        await expect(page.locator(".taskReceipt button")).to_have_text("查询状态")
+        await page.locator("#close").click()
+        await page.locator("#taskCheck").click()
+        summary=page.locator("#dialogBody .creationSummary")
+        await expect(summary).to_contain_text("Codex · "+label)
+        await expect(summary.locator(".creationText")).to_have_text("空任务")
+        await expect(summary.locator("button")).to_have_text("查询状态")
+        await summary.locator("button").press("Enter")
+        await page.get_by_role("button",name="重新编辑").click()
+        await expect(go).to_be_disabled()
+        await expect(page.locator(".installHint")).to_contain_text("电脑未找到")
+        await page.locator("#harness").select_option("claude")
+        await expect(go).to_be_enabled()
+        await page.locator("#harness").select_option("codex")
+        await expect(go).to_be_disabled()
+        await page.get_by_role("button",name="重新检测").click()
+        await expect(go).to_be_enabled()
+        await expect(page.locator("#taskPicker")).to_have_attribute("title",label)
+        assert len(created)==1 and checked==created
+        await page.locator("#close").click()
+        await page.locator("#taskCheck").click()
+        await page.get_by_role("button",name="丢弃草稿").click()
+        await page.get_by_role("button",name="确认丢弃").click()
+        await expect(page.locator("#taskCheck")).to_be_hidden()
+    finally:
+        await page.unroute("**/rpc",refuse)
 
 
 async def check_model_labels(page):
@@ -1193,6 +1287,9 @@ async def check_composer(page):
         response={state:"unknown"};box.querySelector(".primary").click();await Promise.resolve();
         snapshot.waiting_on="approval";draw(snapshot);controls();
         if(!$("messages").querySelector(".replyCard textarea").disabled)throw Error("unlocked unconfirmed answer");
+        snapshot.events.push({role:"user",text:"answered elsewhere"});draw(snapshot);
+        if(attempts.get("card").unsent?.length)throw Error("pending answer duplicated as unsent");
+        snapshot.events.pop();
         draw({events:[]});delete snapshot.waiting_on;draw(snapshot);controls();
         response={state:"rejected",detail:"BUSY"};await checkReceipt(attempts.get("card"));
         if(calls.length!==6||calls[5].op!=="status"||calls[5].id!==calls[4].id||
@@ -1212,7 +1309,7 @@ async def check_composer(page):
         try{
           roster=[current];
           rememberManagedDrafts(detached,new Set(),()=>null);
-          if([...detached.values()].map(item=>item.text).join("|")!==savedAnswers())
+          if([...detached.values()].flatMap(item=>[...item.texts]).join("|")!==savedAnswers())
             throw Error("closed task stranded rejected replies in its old receipt");
         }finally{roster=savedRoster;}
         snapshot.events.pop();draw(snapshot);controls();
@@ -1247,6 +1344,23 @@ async def check_composer(page):
         draw(snapshot);draw(snapshot);
         if(!savedAnswers().endsWith("|「Next」peer took over")||calls.length!==beforeCalls)
           throw Error("lost the answer to a retired offscreen question");
+        // A message from another client closes the question without a replacement.
+        // Preserve only the local, unsubmitted text, including a deferred editor
+        // or a question answered while this task was in the background.
+        for(const [role,visit] of [["user","editing"],["peer","deferred"],["user","away"]]){
+          const before=savedAnswers();
+          snapshot.events.push(ask(visit));draw(snapshot);controls();
+          box.querySelector("textarea").value=visit;
+          if(visit==="deferred")box.querySelector(".deferReply").click();
+          if(visit==="away"){
+            keepAnswers();draw({events:[]});
+            if(savedAnswers()!==before)throw Error("empty transition retired the answer");
+          }
+          snapshot.events.push({role,text:"answered elsewhere"});draw(snapshot);draw(snapshot);controls();
+          if(!box.hidden||$("messages").querySelector(".replyCard")||savedAnswers()!==before+"|「Next」"+visit||
+             calls.length!==beforeCalls||$("text").value!=="original")
+            throw Error("lost or replayed a draft after a remote reply: "+visit);
+        }
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started
@@ -3374,6 +3488,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",observe_send)
         await pc.locator("#text").fill("继续原会话")
         release_close=asyncio.Event()
+        @asynccontextmanager
+        async def held_rejection(text):
+            entered,release=asyncio.Event(),asyncio.Event()
+            async def reject(route):
+                if route.request.post_data_json["op"]!="send":return await route.fallback()
+                entered.set()
+                await release.wait()
+                await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
+            await pc.route("**/rpc",reject)
+            try:
+                await pc.locator("#text").fill(text)
+                await pc.locator("#send").click()
+                await asyncio.wait_for(entered.wait(),5)
+                yield
+            finally:
+                release.set()
+                await pc.wait_for_function("()=>!busy.size")
+                await pc.unroute("**/rpc",reject)
         async def disconnect(select_binding):
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
             if select_binding:
@@ -3384,6 +3516,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(pc.locator("#dialogBody")).to_contain_text("原消息的 1 个附件未保留")
                 await pc.locator("#close").click()
                 await expect(pc.locator("#text")).to_have_value("继续原会话")
+                async with held_rejection("断开前被拒的消息"):
+                    await pc.locator("#text").fill("继续原会话")
+                await expect(pc.locator("#receipt")).to_contain_text("查看未发送的消息")
             await pc.locator("#commands").click()
             await pc.locator("#choicePanel").get_by_text("断开 Bridge 连接",exact=True).click()
             await pc.get_by_role("button",name="确认断开").click()
@@ -3413,6 +3548,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await pc.locator("#close").click()
                 await pc.get_by_role("button",name="放弃修改并退出").click()
                 await expect(pc.locator("#modal")).to_be_hidden()
+                await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+                await expect(pc.locator("#dialogBody .bubble")).to_have_text("断开前被拒的消息")
+                await pc.locator("#close").click()
             await expect(pc.locator("#text")).to_have_value(latest)
             await expect(pc.locator("#send")).to_be_enabled()
             # An old resume receipt must not send later drafts back to the closed binding.
@@ -3500,16 +3638,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#receipt")).to_contain_text("没有返回会话 ID")
         assert (b.project/"opened").read_text().splitlines()==["missing"]
         session=await pc.evaluate("current.session")
-        await b.call("close",session)
-        await pc.evaluate("refresh()")
-        await expect(pc.locator("#roster .entry")).to_have_count(0)
         # Another tab closed the binding. Its receipt cannot choose a new
-        # destination for the draft on this page.
+        # destination. Preserve rejected texts on both sides of the close.
+        async with held_rejection("先拒绝的消息"):
+            await pc.locator("#text").fill("稍后拒绝的消息")
+        async with held_rejection("稍后拒绝的消息"):
+            await pc.locator("#text").fill("首次启动草稿")
+            await b.call("close",session)
+            await pc.evaluate("refresh()")
+            await expect(pc.locator("#roster .entry")).to_have_count(0)
         await pc.get_by_role("button",name="查看已断开任务的草稿").click()
-        await expect(pc.locator("#dialogBody .bubble")).to_have_text("首次启动草稿")
-        await expect(pc.locator("#dialogBody").get_by_role("button",name="复制消息")).to_be_visible()
-        await pc.get_by_role("button",name="丢弃草稿").click()
-        await pc.get_by_role("button",name="确认丢弃").click()
+        saved=["先拒绝的消息","首次启动草稿","稍后拒绝的消息"]
+        while saved:
+            await expect(pc.locator("#dialogBody .bubble")).to_have_text(saved)
+            await expect(pc.locator("#dialogBody").get_by_role("button",name="复制消息").first).to_be_visible()
+            await pc.get_by_role("button",name="丢弃草稿").first.click()
+            await pc.get_by_role("button",name="确认丢弃").click()
+            saved.pop(0)
         await expect(pc.locator("#taskCheck")).to_be_hidden()
         assert not await pc.evaluate("key=>drafts.has(key)",session)
         await expect(pc.locator("#dialogBody")).to_be_empty()
@@ -3776,6 +3921,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
         await check_default_save(pc)
+        await check_creation_recovery(pc)
         # Zooming out can replace the drawer while its child dialog stays open.
         size=pc.viewport_size
         for opener,entry in (("#drawerQuota","aside .quotaRing"),(".drawerTools button","#new")):
@@ -4040,6 +4186,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release.set()
         await pc.locator("#taskCheck").click()
         assert await pc.locator("#dialogBody .fixedProject").inner_text()==path
+        assert await pc.locator("#dialogBody .creationText").inner_text()==full
+        await expect(pc.locator(".creationSummary")).to_contain_text("Antigravity")
         await expect(pc.locator("#dialogBody .receiptIssue")).to_contain_text("绝对路径")
         await pc.get_by_role("button",name="重新编辑").click()
         await expect(pc.locator("#prompt")).to_have_value(full)
@@ -4047,9 +4195,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#taskProject")).to_have_value("")
         await expect(pc.locator("#projectPath")).to_be_editable()
         await expect(pc.locator("#projectPath")).to_have_value(path)
+        await expect(pc.locator("#projectPath")).to_have_attribute("aria-invalid","true")
         await pc.keyboard.press("Escape")
         await pc.locator("#taskCheck").click()
         await pc.get_by_role("button",name="丢弃草稿").click()
+        assert await pc.locator("#dialogBody .fixedProject").inner_text()==path
+        assert await pc.locator("#dialogBody .creationText").inner_text()==full
         await pc.get_by_role("button",name="确认丢弃").click()
         await expect(pc.locator("#taskCheck")).to_be_hidden()
         await pc.unroute("**/rpc",delay_creation)
@@ -5390,11 +5541,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await reply_cards(page,name,capture)
             if page is app:
                 await expect(app.locator("#messages .replyFile").last).to_be_in_viewport(ratio=1)
-            # Thumbnails load only after the card has entered the viewport.
+            # A short-lived row above a long, fast reply may never have
+            # intersected the viewport. Only visible thumbnails are fetched.
             sent_photo=page.locator("#messages .me .fileCard").first
             await sent_photo.scroll_into_view_if_needed()
-            await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await expect(sent_photo).to_be_in_viewport(ratio=1)
+            await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await capture(page,name+"-attachments")
             # The link owns the hold even inside a message with its own menu.
             if page is app:
@@ -5728,6 +5880,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.message_actions(capture)
         await app.locator("#messages .activity").first.click()
         await capture(app,"tool")
+        await app.evaluate("""()=>{
+          const saved=catalog;
+          try{
+            applyScope({...saved,decide:true});
+            applyScope({...saved,decide:false});
+            if(!$("modal").open)throw Error("approval change closed ordinary tool details");
+          }finally{applyScope(saved,true);}
+        }""")
         await app.get_by_text("查看工具记录",exact=True).first.click()
         await expect(app.locator(".source")).to_contain_text("tool_call")
         assert "PRIVATE" not in await app.locator(".source").inner_text()
@@ -5937,6 +6097,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await approval.evaluate("""b=>b.addEventListener("pointerdown",()=>{
           decisions([]);decisions(snapshot.pending);
         },{once:true})""")
+        await app.touchscreen.tap(*point)
+        # A removed button can suppress the first click entirely. The same
+        # finger's second tap must not approve the newly exposed card.
+        assert await approval.evaluate("(b,xy)=>document.elementFromPoint(...xy)===b",point)
         await app.touchscreen.tap(*point)
         await expect(approval).to_be_enabled()
         for retire in (False,True):
@@ -7010,7 +7174,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(idle_dot).to_be_visible()
             # An approval still belongs to the live binding, even with a newer unread log.
             assert await idle_row.evaluate("row=>taskReplies.source({...row.task,pending_count:1}).session===row.dataset.session")
-            await idle_row.click()
+            # The newer log can show the reply while the original send is in
+            # flight. Keep editing, without starting another resume.
+            async with held_rejection("上次发言"):
+                await pc.locator("#text").fill("最初的草稿")
+                await idle_row.click()
+                await expect(pc.locator("#messages")).to_contain_text(history_line(1))
+                await expect(pc.locator("#draftError")).to_contain_text("可继续编辑草稿")
+                await expect(pc.locator("#draftError")).to_have_attribute("role","status")
+                await expect(pc.locator("#send")).to_be_disabled()
+                await expect(pc.locator("#text")).to_be_editable()
+                await pc.locator("#text").press("Enter")
         finally:
             await pc.evaluate("releaseBinding()")
         await expect(pc.locator("#messages")).to_contain_text(history_line(1))
@@ -7027,26 +7201,31 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Editing in the newer history reader replaces the original draft.
         # The same row opens the idle binding after the reply has been read.
         await pc.locator("#text").fill("等本轮结束后再发")
-        # A late rejection belongs to the receipt immediately, even if the
-        # reader clears or submits this newer draft before leaving the page.
-        recovered=await pc.evaluate("""session=>{
-            const prior=attempts.get(session);
-            const r={session,generation:cycle,outgoing:{text:"上次发言",dispatched:true}};
-            attempts.set(session,r);
-            try{
-                finishOutgoing(r,true);
-                return r.unsent.map(item=>item.text);
-            }finally{
-                if(prior)attempts.set(session,prior);else attempts.delete(session);
-            }
-        }""",idle["session"])
-        assert recovered==["上次发言"]
+        # The original refusal belongs to the receipt. A subsequent resume
+        # can return the same binding without permission to dispatch the edit.
+        assert await pc.evaluate("id=>attempts.get(id).unsent.map(item=>item.text)",idle["session"])==["上次发言"]
+        resumed_binding=[]
+        async def read_only_binding(route):
+            body=route.request.post_data_json
+            if body["op"] not in ("create","send"):return await route.fallback()
+            resumed_binding.append(body.get("resume"))
+            await route.fulfill(json={"ok":True,"data":dict(idle,actions=["history"],readonly_reason="ARCHIVED")})
+        await pc.route("**/rpc",read_only_binding)
+        try:
+            await pc.locator("#send").click()
+            await expect(pc.locator("#draftError")).to_contain_text("已归档")
+            assert resumed_binding==[origin["session"]]
+        finally:
+            await pc.unroute("**/rpc",read_only_binding)
         await pc.locator("#filter").fill("")
         await pc.get_by_text("检查项目 1 的测试结果",exact=True).click()
         await expect(pc.locator("#text")).to_have_value("")
         await idle_row.click()
         await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await expect(pc.locator("#send")).to_be_enabled()
+        await pc.locator("#receipt").get_by_text("查看未发送的消息").click()
+        await expect(pc.locator("#dialogBody .bubble")).to_have_text(["上次发言"])
+        await pc.locator("#close").click()
         await idle_row.focus()
         # A delayed sidebar page can finish after the next activity check.
         old_page,release_page,page_delivered=asyncio.Event(),asyncio.Event(),asyncio.Event()
@@ -7267,6 +7446,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # resending that row. No background poll should be necessary.
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_complete",turn_id="page-one"))
+        # An unnamed rollout moves inside page one while page two is requested.
+        # No key crosses the boundary and the native name revision stays put.
+        task(60,"分页任务 00a")
         await b.call("create","--resume","log-missing","--id","page-stopped")
         # A passive refresh must not scroll back to the focused paging button.
         assert await more.evaluate("""b=>{
@@ -7280,6 +7462,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await more.click()
         await expect(links).to_have_count(62)
         await expect(links.locator(".taskSpinner")).to_have_count(0)
+        await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(links.first).to_contain_text("分页任务 00a")
+        await expect(links).to_have_count(62)
         await search.fill("分页任务 62")
         await expect(more).to_be_hidden()
         await expect(links).to_have_count(1)
@@ -7304,7 +7489,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(more).to_be_focused()
         await expect(more).to_be_in_viewport()
         # Previously visible rows move in both directions across the boundary.
-        task(60,"分页任务 00a")
         task(59,"分页任务 61a")
         task(0)
         await b.call("create","--resume","log-missing","--id","page-insert")

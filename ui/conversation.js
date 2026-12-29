@@ -6,7 +6,7 @@
 async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   const rows=new Map(previous?.items.map(r=>[r.session,r]));
   let cursor=previous?.next??0,total=previous?.total,names=previous?.names_revision,page;
-  let revision=previous?.items_revision;
+  let revision=previous?.items_revision,mixed=false;
   do{
     page=await rpc("library",{...filter,offset:cursor});
     if(!active())return;
@@ -14,19 +14,16 @@ async function libraryRange(filter,active,depth,previous=null,rebuild=true){
       if(!rebuild)throw Error("会话列表正在变化，请重新加载。");
       return libraryRange(filter,active,Math.max(depth,cursor+page.items.length),null,false);
     }
-    // An update within an earlier page can change the ordering without
-    // changing names, totals or the next page's membership. Re-read once.
-    // Keep the first revision if activity continues during that read so the
-    // next poll can reconcile again without blocking pagination.
-    if(cursor&&rebuild&&revision!=null&&page.items_revision!==revision)
-      return libraryRange(filter,active,Math.max(depth,cursor+page.items.length),null,false);
-    revision??=page.items_revision;
+    // A reply can reorder the first page without changing its membership.
+    // Allow scrolling during streaming, but let the next poll refresh the range.
+    if(cursor&&revision!==page.items_revision)mixed=true;
+    revision=page.items_revision;
     total=page.total;names=page.names_revision;
     for(const r of page.items)rows.set(r.session,r);
     if(page.next==null||page.next<=cursor)break;
     cursor=page.next;
   }while(cursor<depth);
-  return {...page,items_revision:revision,items:[...rows.values()]};
+  return {...page,items:[...rows.values()],mixed};
 }
 function replaceTaskRows(list,nodes,priorAnchor){
   const focused=document.activeElement;
@@ -131,7 +128,9 @@ async function subagents(extend=false){
   if(!ref||!catalog?.workspace||current.engine!=="codex")return;
   if(extend?previous?.next==null:childPoll>Date.now())return;
   childPoll=Date.now()+16000;
-  const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
+  const scope=grantKey(catalog),observation=observationRevision;
+  const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous&&
+    scope===grantKey(catalog)&&observation===observationRevision;
   try{
     const depth=panel.open||selectedChild()?previous?.items.length:0;
     let page=await libraryRange({parent:ref},active,depth,extend?previous:null);
@@ -145,7 +144,8 @@ async function subagents(extend=false){
       if(!page||!active())return;
     }
     $("agentsError").textContent="";
-    if(json(page)===json(previous))return;
+    // A covered reader may have skipped the last confirmed change.
+    if(json(page)===json(previous))return childReading?.refresh();
     if(!page.total){
       clearChildren();childPoll=Date.now()+16000;return;
     }
@@ -160,6 +160,7 @@ async function subagents(extend=false){
     agentRows(list,page,childView,()=>subagents(true));
     if(restore)restore();
     syncChildLinks();
+    return childReading?.refresh();
   }catch(err){
     if(!active())return;
     if(err.message==="DENIED")clearChildren();
@@ -392,12 +393,14 @@ function childView(row,listTop,source){
     rememberReading(scroll,up,atTail(scroll));
     up.frame.hidden=true;
   }
-  const position=childReading={row,frame,up,listTop,source,load,top:0,following:true};
+  const position=childReading={row,frame,up,listTop,source,load,refresh,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
-  let cursor,loading=false,failed=false;
+  let cursor,tail,loading=false,refreshing=false,failed=false;
+  const latest=button("查看最新记录","quiet earlier",()=>refresh(true),{keepFocus:true});
+  latest.hidden=true;
   childHeader(position);
   dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
-  frame.append(more,older,body);scroll.append(frame);
+  frame.append(more,older,body,latest);scroll.append(frame);
   if(!dialog.open)presentDialog(dialog);
   else $("agentBack").focus({preventScroll:true});
   if(keyboard){
@@ -410,6 +413,63 @@ function childView(row,listTop,source){
     rememberReading(scroll,position,atTail(scroll));
     if(up&&position.top<90&&cursor!=null&&!failed)load();
   };
+  // Use the parent's ordinary list poll. A nested reader only needs its own
+  // entry from its immediate parent, never the transcripts of hidden layers.
+  async function refresh(jump=false){
+    if(!tail||loading||refreshing||!active()||!jump&&!latest.hidden)return;
+    const index=childPage,grant=grantKey(catalog),observation=observationRevision;
+    const valid=()=>active()&&index===childPage&&observation===observationRevision&&grant===grantKey(catalog);
+    const visible=()=>valid()&&online&&!document.hidden&&!document.querySelector("dialog[open]:not(#agents,#agentDialog)");
+    if(!visible())return;
+    const origin=rootReader().row;
+    const root=index?.items.find(item=>sameCodexLog(item,origin));
+    if(!root?.actions?.includes("transcript"))return;
+    refreshing=true;
+    try{
+      const next=up?(await rpc("library",{parent:up.row.thread_ref,query:row.session})).items
+        .find(item=>sameCodexLog(item,row)):root;
+      if(!visible()||loading||!next?.actions?.includes("transcript"))return;
+      if(next.title!==row.title){
+        row=position.row={...row,title:next.title};
+        $("agentTitle").title=row.title;syncPlainText($("agentTitle"),agentName(row));
+      }
+      if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status)return;
+      const page=await rpc("transcript",{session:row.session});
+      if(!visible()||loading)return;
+      const events=page.events;
+      const selection=getSelection();
+      const follow=jump||atTail(scroll)&&!frame.contains(document.activeElement)&&
+        (selection.isCollapsed||!scroll.contains(selection.anchorNode));
+      const offset=tail.length?tail.findIndex(e=>e.position===events[0]?.position):0;
+      const overlap=offset>=0&&continuesPage(tail,offset,events);
+      // Never stitch a gap or replace a page being read without a choice.
+      if(!overlap&&!jump&&(!follow||older.childElementCount)){
+        latest.hidden=false;return;
+      }
+      const anchor=!follow&&transcriptAnchor(body,scroll),interaction=readingInteraction(body);
+      if(!overlap||jump){
+        older.replaceChildren();position.rows=null;
+      }else if(offset&&(!follow||older.childElementCount)){
+        const moved=tail.slice(0,offset).map(e=>({...e,pageEnd:page.before}));
+        older.append(...messageNodes(moved,{},{thread:row,container:body,prior:position.rows}));
+      }
+      if(!older.childElementCount){cursor=page.before;more.hidden=cursor==null;}
+      row=position.row=next;tail=events;
+      updateRows(body,messageNodes(events,page,{thread:row,container:body,reader:position}));
+      if(!events.length&&!older.childElementCount&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
+      interaction?.();
+      if(jump){scroll.tabIndex=-1;scroll.focus({preventScroll:true});}
+      latest.hidden=true;
+      if(follow)scroll.scrollTop=scroll.scrollHeight;
+      else anchor?.();
+      rememberReading(scroll,position,follow);
+      $("agentError").textContent="";
+    }catch(e){
+      if(!valid())return;
+      if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
+      else if(visible())$("agentError").textContent=failure(e);
+    }finally{refreshing=false;}
+  }
   async function load(){
     if(loading||!active())return;
     loading=true;more.setAttribute("aria-disabled","true");failed=false;
@@ -423,8 +483,10 @@ function childView(row,listTop,source){
       }
       if(cursor!=null&&page.before===cursor)throw Error("BAD_CURSOR");
       const height=scroll.scrollHeight,y=scroll.scrollTop;
-      const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,{thread:row,container:body});
       const first=cursor==null;
+      if(first)tail=page.events;
+      const events=first?tail:page.events.map(e=>({...e,pageEnd:cursor}));
+      const rows=messageNodes(events,page,{thread:row,container:body,reader:first?position:null});
       const keyboard=pagingFocus(more,scroll);
       if(first)body.replaceChildren(...rows);
       else older.prepend(...rows);
@@ -1206,9 +1268,9 @@ function readingAnchor(rows,viewport=$("scroll"),tasks=false,reference=readingRe
   }
   return restore;
 }
-function transcriptAnchor(container){
+function transcriptAnchor(container,viewport){
   const rows=container.querySelectorAll(":scope > :not(.steps,.activityLog), .steps > summary, .activityLog > *");
-  return readingAnchor(container===$("messages")&&!$("flow").hidden?[...rows,...$("flow").children]:rows);
+  return readingAnchor(container===$("messages")&&!$("flow").hidden?[...rows,...$("flow").children]:rows,viewport);
 }
 // Reparenting during folding or pagination can clear focus and native selection.
 // Restore only nodes that actually survived in this transcript.
@@ -1467,10 +1529,13 @@ function draw(view,settled){
     else if(at>0)displaced=frozenRows(pages.tail.slice(0,at),view.before,container,pages.rows);
   }
   pages.tail=events;
-  const latest=latestFollowup(events);
-  // A new question, a local reply or a moving transcript window can
-  // retire this editor without an explicit visit to another task.
-  if(activeReply?.isConnected&&catalog?.write!==false)activeReply.retireFor?.(latest);
+  const last=lastReplyEvent(events),latest=last?.followup;
+  // A later question or a message from another client can retire the editor.
+  // An empty read while switching tasks says nothing about the old question.
+  if((last||view.before!=null)&&current&&!view.readFailed&&!pages.resuming&&catalog?.write!==false){
+    if(activeReply?.isConnected)activeReply.retireFor?.(latest);
+    if(questionDrafts.size)retireSavedAnswers(current,latest);
+  }
   const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
@@ -1494,10 +1559,6 @@ function draw(view,settled){
       if(draft.scope!==answerScope(current)||!sameDraftThread(draft.ref,current))continue;
       if(draft.blocking&&current.state!=="history"&&!view.pending?.some(q=>q.request===draft.request))
         questionDrafts.delete(key);
-      if(draft.reply&&!q){
-        questionDrafts.delete(key);
-        recoverAnswer(current.session,draft.reply);
-      }
     }
   }
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
@@ -1529,12 +1590,12 @@ function transcriptNote(e,previous){
   readingBlock(note.lastElementChild,note.firstElementChild.textContent);
   return note;
 }
-function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
+function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,reader=liveWindow?pages:null,prior=reader?.rows,replies}={}){
   const out=[];
   // Scope reuse to one page and one binding. Use position when available.
   // Interactive question cards have their own request-based lifecycle.
   const rows=new Map();
-  const scope=liveWindow||prior?json([thread.session,thread.engine]):null;
+  const scope=reader||prior?json([thread.session,thread.engine]):null;
   function row(event,index,content,render){
     if(!scope){
       const node=render();
@@ -1562,7 +1623,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       let turn=e.turn;
       while(activity(events[i+1])){
         const next=events[i+1];
-        if(turn&&next.turn&&turn!==next.turn)break;
+        if(next.turn_boundary||turn&&next.turn&&turn!==next.turn)break;
         turn??=next.turn;
         group.push(events[++i]);
       }
@@ -1574,13 +1635,14 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       const tail=i===events.length-1;
       // External logs can report progress without an app-server turn handle.
       const active=view.active_turn?(!turn||turn===view.active_turn):
-        liveWindow&&(view.desktop_running||thread.desktop_running||desktopBusy(thread));
+        liveWindow?(view.desktop_running||thread.desktop_running||desktopBusy(thread)):
+          reader&&thread.agent_status==="running";
       const live=tail&&active&&(thread!==current||!liveAssistant);
       const start=i-group.length+1;
       // A page boundary can split a group. Reuse its calls by their own
       // positions, independently of which step is first in the new group.
       const step=(event,offset,content,build)=>row(event,start+offset,content,old=>{
-        const revision=liveWindow&&json(event);
+        const revision=reader&&json(event);
         if(old&&old.stepRevision===revision)return old;
         const node=build(old);
         node.stepRevision=revision;
@@ -1604,7 +1666,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
     }
     if(liveWindow)echoRows.set(e,out.at(-1));
   }
-  if(liveWindow)pages.rows=rows;
+  if(reader)reader.rows=rows;
   return out;
 }
 // Only extend an unchanged message identity and text prefix. Reparse Markdown
@@ -1760,9 +1822,10 @@ function keepAnswers(){
   for(const card of document.querySelectorAll("#decisions .decision,#messages .replyCard"))
     card.keepAnswers?.();
 }
-function latestFollowup(events){
-  return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer")?.followup;
+function lastReplyEvent(events){
+  return events.findLast(e=>e.followup||e.role==="user"||e.role==="peer");
 }
+const latestFollowup=events=>lastReplyEvent(events)?.followup;
 function answerLimit(item,array){
   const limit=n=>Number.isSafeInteger(n)&&n>=0?n:null;
   const min=limit(array?item.minItems:item.minLength)||0,max=limit(array?item.maxItems:item.maxLength);
@@ -1859,13 +1922,15 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
   }
   return answers;
 }
-function followupCard(q,thread){
+function retireSavedAnswers(thread,next){
   const scope=answerScope(thread);
   for(const [key,{reply,ref}] of questionDrafts){
-    if(!reply||reply.scope!==scope||reply.id===q.id||!sameDraftThread(ref,thread))continue;
+    if(!reply||reply.scope!==scope||reply.id===next?.id||!sameDraftThread(ref,thread))continue;
     questionDrafts.delete(key);
     recoverAnswer(thread.session,reply);
   }
+}
+function followupCard(q,thread){
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
   const title=el("b","回复提问");
@@ -2163,16 +2228,21 @@ function showOutgoing(draft,status){
 function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
-const turnInterrupted=e=>e?.role==="system"&&e.text==="本轮已中断";
+const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
+  (e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
 const callKey=e=>json([e.turn,e.id,e.position]);
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
   const folded=previous?.classList.contains("steps")?previous:null;
   const stack=folded?.lastElementChild||previous||el("div",null,"activityLog"),tools=[],rows=[];
+  const interrupted=turnInterrupted(group.at(-1));
   let changed=false;
   for(let i=0;i<group.length;i++){
-    const e=group[i];
+    let e=group[i];
     if(e.role!=="system"){
+      // The archive has a call but no result. Do not infer a failed command
+      // or change the source event used for receipts and later snapshots.
+      if(interrupted&&e.status==="running")e={...e,status:"unreported"};
       tools.push(e);
       const key=callKey(e);
       rows.push(step(e,i,["tool",key],old=>{
@@ -2196,7 +2266,6 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   else if(folded&&!changed)return folded;
   if(!tools.length||group.length===1)return stack;
   const key="steps-"+callKey(tools[0]);
-  const interrupted=turnInterrupted(group.at(-1));
   // The transient stream can clear before the final snapshot. Keep the user's choice.
   if(live&&!interrupted&&!settled?.has(key))return stack;
   const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
@@ -2229,7 +2298,7 @@ function decodeTool(value){
 function describeTool(e){
   const input=decodeTool(e.input), args=decodeTool(input?.arguments)??input;
   const action=input?.action||args, name=e.name||"工具调用";
-  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已"})[e.status]||"";
+  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已",unreported:"未返回结果 · "})[e.status]||"";
   // A clipped JSON fragment is neither a shell command nor a search query.
   const fragment=e.truncated&&typeof args==="string"&&(args===e.input||args===input?.arguments);
   const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
@@ -2324,14 +2393,25 @@ function toolPreview(e,view,owner,{linkQueries=false}={}){
   }
   return parts;
 }
+// Progress often changes only the output. Preserve the pressed label and
+// icon through subsequent updates to the same tool.
+function syncToolLabel(bar,view){
+  if(bar.toolIcon!==view.icon){
+    bar.toolIcon=view.icon;
+    bar.replaceChildren(icon(view.icon),el("span"));
+  }
+  if(bar.title!==view.label)bar.title=view.label;
+  syncPlainText(bar.lastElementChild,view.label);
+}
 function toolCard(event,open,thread=current,previous){
   const session=thread.session;
   if(thread.offline)return phone.savedTool(event);
   if(mobile)return phone.tool(event,session,thread,previous);
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
   if(!previous){box.dataset.id=callKey(event);box.open=open;}
-  const description=describeTool(event);bar.title=description.label;
-  bar.replaceChildren(icon(description.icon),el("span",description.label),el("small",({running:"执行中",done:"已完成",failed:"失败",denied:"已拒绝"})[event.status]||"未知",event.status));
+  const description=describeTool(event);
+  syncToolLabel(bar,description);
+  bar.lastElementChild.className=event.status||"unknown";
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);

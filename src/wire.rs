@@ -1117,6 +1117,7 @@ pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
                                 | "status"
                                 | "position"
                                 | "turn"
+                                | "turn_boundary"
                                 | "timestamp"
                                 | "time_source"
                         )

@@ -171,7 +171,7 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 
 `actions` 是当前可显示动作。`claude_join` 只在本机列表标记后台候选项，加入时检查客户端命令与实时任务。普通前台返回 NOT_BACKGROUND，失效返回 STALE_BINDING。无对应网络 op。`send_peer` 使用 send 操作且不能指定 model。`send_with_model` 需要在 send 中带 model。`models` 仅表示可以读取目录。`steer` 和 `interrupt` 使用 history.active_turn。后者仅表示停止本轮，不关闭进程。Codex 请求受理后核对 last_turn.id 与 last_turn.status=interrupted。ACP 提交后看 stop_reason。较新的轮次可能覆盖最新状态，不能把后续轮次的结束当作旧轮次的证据。最终决定以派发时权限和目标状态为准。
 
-历史事件的 kind 为 text 或 tool。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
+历史事件的 kind 为 text 或 tool。Codex 日志的中断提示带 `notice: "turn_aborted"`，可见的工具或系统行可用 `turn_boundary: true` 表示前面存在原生轮次边界。这两个字段仅用于展示，不提供可控制的轮次标识。单会话授权只含工具摘要。有 workspace 时可用 tool_detail 读取完整工具对象。决策由独立的 pending、resolve 和 decide 权限控制。列表的 pending_count 仅向有权决策的一端展示。Claude 的 peer 事件含用于对账的 marker。当前 revision 只反映 events、active_turn 和 partial，Codex 另查 last_turn，Claude 另查 last_model 和 active_turn，读取 ACP 时还要比较 stop_reason、offline。不要用 revision 充当授权凭据或连续游标。
 
 同一 action 可用 JSON 参数 project 指定规范绝对目录，resume 从日志取得原项目，禁止与 project 混传。已加载的 Codex 或已登记的 Claude Code 会话若更换了工作目录，主机同时校验日志与当前目录的权限。以返回的 session 和 project 为准，不能用 thread_ref 派发。pair_confirm 对项目或整机要求 workspace=true，并传 project 或 machine=true。单个任务仍按票据确认。library(parent=thread_ref) 只返回同项目的直接子 Agent。时间字段 updated 为毫秒，事件 timestamp 保留原生 ISO 时间或 Unix 时间，time_source 区分 native、turn 和 received，缺失不填。
 
@@ -193,7 +193,7 @@ list 中的 state 和 actions 分别表达运行状态与可用操作。协议�
 
 `list` 和 `library` 的执行中摘要可带 `turn_started_at`，表示本轮开始的 Unix 毫秒时间。受管会话记录本轮派发时间，原生会话可提供 Codex 日志的开始事件时间或 Claude Code 的 `promptedAt`。未知或结束时省略。工具和流式输出可以推进 `updated`，不改变本轮开始时间。此字段只用于展示，不能代替 `active_turn`。
 
-可选字段 `reply_at` 为最近可确认的回复完成时间，单位为 Unix 毫秒。受管任务在 list 和最新快照提供，独立终端可从同线程的 library 摘要或最新记录观察。Codex 的 `reply_ref` 用于比对共享终端快照和稍后刷新的历史摘要，只能按同一线程比较，不能用来派发命令。缺少字段时保留既有阅读状态。阅读状态由各客户端维护，无需额外查询其他任务正文。
+可选字段 `reply_at` 为最近可确认的回复完成时间，单位为 Unix 毫秒。受管任务在 list 和最新快照提供，独立终端可从同线程的 library 摘要或最新记录观察。Codex 的 `reply_ref` 用于比对共享终端快照和稍后刷新的历史摘要，只能按同一线程比较，不能用来派发命令。Codex 中断或关闭时，最后一次可确认的回复可继续携带原时间与引用。只在既有查找窗口中取证，不越过回滚或继承边界，也不把停止时间当作回复时间。共享终端最后一轮中断或失败时，`visible_reply_refs` 可列出本页可见的较早答复引用。它只用于匹配当前线程已有的未读凭据，不产生新回执。缺少字段时保留既有阅读状态。阅读状态由各客户端维护，无需额外查询其他任务正文。
 
 顶层 library 的 items_revision 根据授权范围内所有任务的标识、更新时间、展示标题和归档状态生成。已归档的历史项额外返回 archived=true。客户端不从 can_resume=false 推断归档。比较时不受输入顺序、搜索、排序或分页影响，供已打开的历史列表在轮询时决定是否重查。它不参与翻页期间的名称一致性判断，以免运行中的任务连续追加输出时反复打断翻页。
 

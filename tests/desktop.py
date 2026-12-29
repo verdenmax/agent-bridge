@@ -362,6 +362,18 @@ async def workspace(b,root,session,other,peer,remote):
     path.write_text(data+tail*95)
     raw=(await remote("tool-detail",key,tool_id,"--raw"))["text"]
     assert '"arguments"' in raw and '"output"' in raw
+    # A page cut must not strand the interruption away from the call.
+    stop=log("event_msg",type="turn_aborted",turn_id="first")
+    path.write_text(data+stop+tail*95)
+    latest=await remote("transcript",key)
+    previous=await remote("transcript",key,"--before",str(latest["before"]))
+    call,notice=previous["events"]
+    assert len(latest["events"])==95 and call["id"]==tool_id
+    assert notice["notice"]=="turn_aborted" and not notice.get("turn_boundary")
+    # A silent turn has no visible user line to separate it from the old call.
+    path.write_text(data+log("event_msg",type="task_started",turn_id="second")+
+                    log("event_msg",type="turn_aborted",turn_id="second"))
+    assert (await remote("transcript",key))["events"][-1]["turn_boundary"]
     # Parallel calls can return out of order and reuse a previous turn's ID.
     again=log("response_item",type="function_call",call_id="z",name="read",arguments='{"path":"other"}')
     path.write_text(data+tail+again)
@@ -632,7 +644,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert child["agent_status"]=="unknown"
     tools=[e for e in (await b.call("transcript",main["session"]))["events"] if e["kind"]=="tool"]
     assert [(e["name"],e["agent_ref"]) for e in tools if "agent_ref" in e]==[("spawn_agent",child["thread_ref"])]
-    for event,state in (("task_started","running"),("task_complete","completed")):
+    for event,state in (("task_started","running"),("task_complete","completed"),("shutdown_complete","stopped")):
         with worker.open("a") as f:f.write(log("event_msg",type=event,turn_id="own"))
         await b.call("create","--resume","log-absent","--id","refresh-"+state)
         page=await b.call("library","--parent",main["thread_ref"])
@@ -746,13 +758,29 @@ async def workspace(b,root,session,other,peer,remote):
         out.write(log("event_msg",type="task_complete",turn_id="first"))
     assert not (await b.call(*older))["desktop_running"]
     assert "turn_started_at" not in await activity()
-    for terminal in ("task_complete","turn_aborted"):
-        desktop.write_text(data+started+json.dumps(dict(timestamp="2026-01-01T00:00:00.123Z",
-            type="event_msg",payload=dict(type=terminal,turn_id="first")))+"\n")
+    def marker(kind,turn,day="01",**extra):
+        return json.dumps(dict(timestamp=f"2026-01-{day}T00:00:00.123Z",
+            type="event_msg",payload=dict(type=kind,turn_id=turn,**extra)))+"\n"
+    async def receipt(records):
+        desktop.write_text(records)
         ended=await activity()
-        assert not ended["desktop_running"]
-        assert ended.get("reply_at") == (1767225600123 if terminal=="task_complete" else None)
-        assert (await b.call("transcript",ended["session"])).get("reply_at")==ended.get("reply_at")
+        assert not ended["desktop_running"] and "turn_started_at" not in ended
+        latest=await b.call("transcript",ended["session"])
+        fields=("reply_at","reply_ref")
+        result=tuple(ended.get(k) for k in fields)
+        assert result==tuple(latest.get(k) for k in fields)
+        return result
+    # A stopped turn changes activity, never the identity of an unread answer.
+    answer=data+started+log("response_item",type="message",role="assistant",content=[{"text":"First answer"}])
+    completed=answer+marker("task_complete","first")
+    first=await receipt(completed)
+    assert first[0]==1767225600123 and first[1]
+    aborted=marker("turn_started","second","02")+marker("turn_aborted","second","02")
+    assert await receipt(completed+aborted)==first
+    assert await receipt(completed+aborted+marker("shutdown_complete","second","02"))==first
+    assert await receipt(completed+marker("thread_rolled_back","first","02")+aborted)==(None,None)
+    assert await receipt(answer+marker("task_complete","first",last_agent_message=None)+aborted)==(None,None)
+    assert await receipt(answer+marker("turn_aborted","first"))==(None,None)
     # Late native refusal is a rejected write. Neither a fake user turn nor the
     # raw native error belongs in the timeline.
     binding=(await b.call("create","--resume",row["session"],"--id","late-writer"))["session"]
@@ -809,6 +837,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert not (await activity())["desktop_running"]
     fork=log("session_meta",id="10000000-0000-4000-8000-000000000006",cwd=str(root),source="vscode",thread_source="user",
              timestamp="2026-01-02T00:00:00Z",forked_from_id=parent)+log("event_msg",type="user_message",message="desktop-active")
+    assert await receipt(fork+marker("task_complete","parent")+aborted)==(None,None)
     for day,expected in (("01",False),("03",True)):
         event=json.loads(started)
         event["timestamp"]=f"2026-01-{day}T00:00:00Z"
