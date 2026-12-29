@@ -304,7 +304,7 @@ public final class MainActivity extends Activity {
         if(selected==null)throw new org.json.JSONException("No active host");
         return selected;
     }
-    private static void save(File file, byte[] data) throws IOException {
+    static void save(File file, byte[] data) throws IOException {
         File tmp = new File(file.getParentFile(), file.getName()+".tmp");
         Files.write(tmp.toPath(), data);
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -346,6 +346,19 @@ public final class MainActivity extends Activity {
             v.setPadding(i.left,i.top,i.right,i.bottom);
             return new WindowInsets.Builder(insets).setInsets(handled,android.graphics.Insets.NONE).build();
         });
+    }
+    private static String assetType(String file){
+        switch(file){
+            case "index.html":return "text/html";
+            case "style.css":case "katex.css":return "text/css";
+            case "app.js":case "phone.js":case "history-cache.js":case "devices.js":case "quota.js":case "tour.js":
+            case "relay.js":case "file-source.js":case "file-cards.js":case "files.js":
+            case "archive.js":case "html-preview.js":case "preview.js":case "pdf-reader.js":
+            case "pdf-fonts.js":case "markdown-parser.js":case "agent.js":case "conversation.js":
+            case "message-actions.js":case "pickers.js":case "katex.js":case "math.js":
+                return "text/javascript";
+            default:return null;
+        }
     }
     @Override public void onCreate(Bundle state) {
         boolean night=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
@@ -392,7 +405,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("tour.js")||file.equals("relay.js")||file.equals("file-source.js")||file.equals("file-cards.js")||file.equals("files.js")||file.equals("archive.js")||file.equals("html-preview.js")||file.equals("preview.js")||file.equals("pdf-reader.js")||file.equals("pdf-fonts.js")||file.equals("markdown-parser.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=assetType(file);
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}
@@ -460,7 +473,7 @@ public final class MainActivity extends Activity {
                 final JSONObject req=new JSONObject(raw);
                 final int id=req.getInt("id");
                 final String action=req.getString("action");
-                if(raw.length()>100000&&!("shareMessage".equals(action)&&
+                if(raw.length()>100000&&!"historyCache".equals(action)&&!("shareMessage".equals(action)&&
                     "pdf".equals(req.optString("format")))){result(id,false,"BAD_INPUT");return;}
                 ExecutorService pool=io;
                 // Keep local actions responsive even when all network workers are busy.
@@ -496,7 +509,7 @@ public final class MainActivity extends Activity {
                         // the switch. A chooser already presented belongs to the OS.
                         withPage(()->{cancelSave(null);messages.background();});
                         pool=localState;break;
-                    case "identity":case "load":case "save":case "forget":case "takeTour":pool=localState;break;
+                    case "historyCache":case "identity":case "load":case "save":case "forget":case "takeTour":pool=localState;break;
                     case "appInfo":case "releases":case "checkAsset":case "downloadUpdate":
                     case "pauseUpdate":case "updateProgress":
                     case "installUpdate":case "openLink":updates.handle(id,req);return;
@@ -509,6 +522,8 @@ public final class MainActivity extends Activity {
                 pool.execute(()->{
                     try {
                         switch(action){
+                            case "historyCache":
+                                result(id,true,HistoryCache.perform(getNoBackupFilesDir(),req));break;
                             case "takeTour":
                                 android.content.SharedPreferences prefs=getPreferences(MODE_PRIVATE);
                                 boolean first=!prefs.getBoolean("offeredTour",false);
@@ -553,7 +568,7 @@ public final class MainActivity extends Activity {
                                 respond(id,new JSONObject(new String(data,StandardCharsets.UTF_8)));
                         }
                     } catch(Exception e){
-                        boolean storage="load".equals(action)||"save".equals(action)||"forget".equals(action);
+                        boolean storage="historyCache".equals(action)||"load".equals(action)||"save".equals(action)||"forget".equals(action);
                         result(id,false,storage?"DEVICE_STORAGE":"OFFLINE");
                     }
                 });

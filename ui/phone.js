@@ -771,14 +771,18 @@ const phone=(()=>{
       options.append(access);
       const guide=setting("使用教程","info",tour.replay);
       guide.id="replayTour";
+      const saved=el("small");saved.id="cacheStatus";
+      const offline=setting("离线阅读","document",()=>historyCache.policy(()=>settings()),saved);
+      offline.id="offlineReading";
       settingsModal("设置",
         group("入门",guide),
         group("设备与连接",computers.shortcut(),setting("连接详情","globe",()=>settings(null,true),route)),
-        group("任务与提醒",options),
+        group("任务与提醒",options,offline),
         fileDisplay.options(),
         group("应用",setting("系统权限","shield",permissions),
           setting("检查更新","refresh",()=>updates(settings),versionLabel)));
       drawerParent("#disconnect");
+      historyCache.refresh();
       // Local version only. Opening settings does not fetch releases.
       native({action:"appInfo"}).then(app=>{
         if(!active())return;

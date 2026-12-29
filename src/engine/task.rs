@@ -1223,7 +1223,9 @@ async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
     let rows = timeout(Duration::from_secs(4), async {
         match codex::options(cfg).await {
             Ok(items) => Ok(items),
-            Err(_) => standalone_models(cfg).await,
+            Err(_) => standalone_read(cfg, read_models)
+                .await
+                .map(codex::model_options),
         }
     })
     .await
@@ -1232,9 +1234,22 @@ async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
     Ok(rows)
 }
 // A missing shared daemon does not imply a missing CLI. This probe opens no thread.
-async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
+pub(super) async fn standalone_quota(cfg: &Config) -> Result<Value> {
+    standalone_read(cfg, async |w, r| {
+        stdio_call(w, r, 2, "account/rateLimits/read", json!({})).await
+    })
+    .await
+}
+
+async fn standalone_read<T>(
+    cfg: &Config,
+    read: impl AsyncFnOnce(&mut ChildStdin, &mut BufReader<ChildStdout>) -> Result<T>,
+) -> Result<T> {
     check_project(&cfg.project)?;
-    let mut child = engine_command(cfg.program("codex").await?)
+    let mut command = engine_command(cfg.program("codex").await?);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW for background reads
+    let mut child = command
         .args(["app-server", "--listen", "stdio://"])
         .current_dir(&cfg.project)
         .env_remove("BRIDGE_FORWARD_ADDR")
@@ -1248,9 +1263,14 @@ async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
         .map_err(spawn_error)?;
     let mut w = child.stdin.take().context("HARNESS_START_FAILED")?;
     let mut r = BufReader::new(child.stdout.take().context("HARNESS_START_FAILED")?);
-    let rows = match read_models(&mut w, &mut r).await {
-        Ok(rows) => rows,
-        Err(e) => return Err(open_failure(&mut child, e).await),
+    let result = async {
+        initialize(&mut w, &mut r).await?;
+        read(&mut w, &mut r).await
+    }
+    .await;
+    let result = match result {
+        Ok(data) => Ok(data),
+        Err(e) => Err(open_failure(&mut child, e).await),
     };
     drop(w);
     if timeout(Duration::from_millis(250), child.wait())
@@ -1259,10 +1279,9 @@ async fn standalone_models(cfg: &Config) -> Result<Vec<Value>> {
     {
         let _ = child.kill().await;
     }
-    Ok(codex::model_options(rows))
+    result
 }
 async fn read_models(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Result<Vec<Value>> {
-    initialize(w, r).await?;
     let mut rows = vec![];
     let mut cursor = Value::Null;
     for seq in 2..=65 {

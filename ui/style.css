@@ -171,6 +171,12 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   #decisions{max-height:38dvh}
 }
 #switcher.waiting{color:var(--accent);background:var(--pale);box-shadow:inset 0 0 0 2px var(--accent)}
+/* A wide equation scrolls locally, with both ends reachable on a phone. */
+bridge-formula{white-space:pre-wrap;overflow-wrap:anywhere}
+bridge-formula .katex{font-size:1.1em;overflow-wrap:normal}
+bridge-formula>.katex{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;padding:.1em 0}
+bridge-formula .katex-display{max-width:100%;overflow-x:auto;margin:.3em 0;padding:.25em 0}
+bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-width:100%}
 .bubble h3,.bubble h4{font-size:1.08em;line-height:1.5;margin:7px 0}
 .bubble h4{font-size:1em}
 .bubble ul{margin:3px 0;padding-left:1.4em}
@@ -1597,3 +1603,17 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .replyFile .fileOpen{column-gap:8px;padding-left:9px}
   .replyFile .fileOpen .excerptImage{margin-left:-9px}
 }
+
+/* Read-only, local pages never inherit composer or file-action controls. */
+.mobile .cachedHistory{min-height:48px}
+.mobile #empty:has(#localHistory:not([hidden])){justify-content:safe center;padding-block:12px}
+.mobile #empty:has(#localHistory:not([hidden])) .illustration{display:none}
+#localHistory{width:min(100%,440px)}
+.mobile :is(#modal,#empty) .cacheRows .settingsItem{width:100%;display:flex;align-items:center;padding:12px 4px;gap:14px;text-align:left}
+.cacheRows .settingsItem span{flex:1;min-width:0}
+.cacheRows .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cacheRows .settingsItem b{font-size:16px;font-weight:550}
+.cacheRows .settingsItem small{color:var(--secondary);margin-top:4px}
+.cacheRows .settingsItem>svg:last-child{transform:rotate(-90deg);color:var(--secondary)}
+.cacheReader .drawerHint,#cachePreview .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+.cacheItems .bubble{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}

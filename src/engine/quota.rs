@@ -57,14 +57,45 @@ impl Quotas {
 async fn probe(cfg: &Config, library: &library::Library, engine: &str, now: i64) -> Result<Value> {
     match engine {
         "codex" => {
-            if let Ok(Ok(data)) = timeout(Duration::from_secs(4), codex::quota(cfg)).await {
-                let view = codex_view(&data, now);
-                if view["status"] == "ok" {
-                    return Ok(view);
+            // The desktop package can run a private stdio server even when
+            // no shared control socket exists. Reserve time for both routes.
+            if let Ok(Ok(data)) = timeout(Duration::from_secs(2), codex::quota(cfg)).await
+                && let Some(mut view) = live_codex(&data, now)
+            {
+                view["source"] = json!("shared");
+                return Ok(view);
+            }
+            let reason = match timeout(Duration::from_secs(4), task::standalone_quota(cfg)).await {
+                Ok(Ok(data)) => {
+                    if let Some(mut view) = live_codex(&data, now) {
+                        view["source"] = json!("standalone");
+                        return Ok(view);
+                    }
+                    "empty"
+                }
+                Err(_) => "timeout",
+                Ok(Err(err)) => match err.to_string().as_str() {
+                    "CODEX_AUTH_REQUIRED" => return Ok(json!({"status":"sign_in"})),
+                    "HARNESS_UNAVAILABLE" | "HARNESS_DESKTOP_ONLY" => "missing",
+                    "HARNESS_DENIED" | "HARNESS_START_FAILED" | "CODEX_EXITED" => "launch",
+                    "UNSUPPORTED" => "unsupported",
+                    _ => "unavailable",
+                },
+            };
+            // Reserve a response even if the index is cold. Never send a path,
+            // an upstream error message or the native account response.
+            let mut view = json!({"status":"unavailable"});
+            if let Ok(Ok(Some(data))) =
+                timeout(Duration::from_millis(1500), library.codex_limits(cfg)).await
+            {
+                let sample = codex_view(&data, now);
+                if sample["status"] == "ok" {
+                    view = sample;
+                    view["source"] = json!("history");
                 }
             }
-            let data = library.codex_limits(cfg).await?.context("NO_REPORT")?;
-            Ok(codex_view(&data, now))
+            view["live_error"] = json!(reason);
+            Ok(view)
         }
         "claude" => {
             let mut c = engine_command(cfg.program("claude").await?);
@@ -211,9 +242,19 @@ impl Report {
     }
 }
 
+fn live_codex(data: &Value, now: i64) -> Option<Value> {
+    // Prefer the named bucket. Other metered products have unrelated limits.
+    [&data["rateLimitsByLimitId"]["codex"], &data["rateLimits"]]
+        .into_iter()
+        .filter(|v| v.is_object())
+        .map(|limits| codex_report(limits, None, now))
+        .find(|view| view["status"] == "ok")
+}
+
 fn codex_view(data: &Value, now: i64) -> Value {
-    let v = &data["rateLimits"];
-    let observed = data["observed"].as_i64();
+    codex_report(&data["rateLimits"], data["observed"].as_i64(), now)
+}
+fn codex_report(v: &Value, observed: Option<i64>, now: i64) -> Value {
     if observed.is_some_and(|t| t > now + 60 || now - t > 86400) {
         return json!({"status":"unavailable"});
     }

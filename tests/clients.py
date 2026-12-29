@@ -498,6 +498,8 @@ async def codex_receipts(b, _link):
                 continue
             if method == "initialize":
                 result = {"userAgent":"codex/"+version} if version else {"userAgent":None}
+            elif method=="account/rateLimits/read":
+                result={"rateLimits":{"primary":{"usedPercent":36,"windowDurationMins":300}}}
             elif method == "thread/loaded/list":
                 result = {"data":[{} if stop=="unknown-row" else thread["id"]]}
             elif method == "config/read":
@@ -572,6 +574,9 @@ async def codex_receipts(b, _link):
     await server.setup()
     try:
         await web.UnixSite(server,str(folder/"app-server-control.sock")).start()
+        (b.project/"quota-live").touch()
+        report=await b.call("quota","codex")
+        assert report["source"]=="shared" and report["windows"][0]["remaining"]==64 and not (b.project/"quota-reads").exists()
         row, = await b.call("list")
         latest="completed"
         # A shared daemon has its own cwd. Resolve the target provider without
@@ -785,11 +790,20 @@ async def codex_receipts(b, _link):
         scope=await phone.call("catalog",scope_only=True)
         assert not scope["files"] and scope["grant_revision"]==remote["grant_revision"]
         assert scope["attachment_ranges"] and "file_policy" not in scope
+        assert scope["event_cache"]["version"]==1 and scope["event_cache"]["expires"]>0
+        async def cached(base):
+            return (await phone.call("watch",session=live["session"],event_base=base))["snapshot"]
+        full=await cached("0")
+        assert full["events"] and full["grant_revision"]==scope["grant_revision"]
+        hit=await cached(full["event_version"])
+        assert hit["events"]==[] and hit["reused_events"]==len(full["events"])
         assert not (await phone.call("library"))["items"]
         await phone.call("transcript",session=old["session"],error="DENIED")
         await b.call("grant",peer,"--machine","--write")
         updated,=await phone.call("list")
         assert updated["pinned"] and updated["grant_revision"]!=remote["grant_revision"]
+        replaced=await cached(full["event_version"])
+        assert replaced["events"] and "reused_events" not in replaced
         assert updated["grant_revision"]==(await phone.call("catalog"))["grant_revision"]
         await phone.call("pin",session=live["session"],pinned=False)
         assert not (await b.call("library"))["items"][0]["pinned"]

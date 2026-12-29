@@ -202,11 +202,17 @@ public final class Probe extends Instrumentation {
             // The test APK only drives the embedded UI. Production Iroh carries the conversation.
             js("native({action:'appInfo'}).then(info=>window.checkedVersion=info.version)");
             until("window.checkedVersion?.startsWith('v')",15);
-            try (BufferedReader script = new BufferedReader(new InputStreamReader(
-                    getContext().getAssets().open("menu_contract.js"),"UTF-8"))) {
-                StringBuilder source=new StringBuilder();
-                for(String line;(line=script.readLine())!=null;)source.append(line).append('\n');
-                if(!"true".equals(js(source.toString())))throw new AssertionError("Session menu contract");
+            for(String name:new String[]{"menu_contract.js","math_contract.js","cache_contract.js"}){
+                try(BufferedReader script=new BufferedReader(new InputStreamReader(
+                        getContext().getAssets().open(name),"UTF-8"))){
+                    StringBuilder source=new StringBuilder();
+                    for(String line;(line=script.readLine())!=null;)source.append(line).append('\n');
+                    js("window.probeResult=null;Promise.resolve(\n"+source+"\n).then("+
+                       "v=>window.probeResult=v,e=>window.probeResult=String(e));void 0");
+                    until("window.probeResult!==null",15);
+                    String value=js("window.probeResult");
+                    if(!"true".equals(value))throw new AssertionError(name+": "+value);
+                }
             }
             String engine=request("engine",read);
             boolean cx=engine.equals("codex");

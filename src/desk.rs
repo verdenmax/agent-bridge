@@ -210,8 +210,8 @@ fn manifest() -> Value {
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
         "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
-        "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before]",
-        "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",
+        "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before event_base]",
+        "tool_detail":"session call [offset before raw]","watch":"session [since settled event_base]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
         "upload":"session name data [offset token finish]","file_roots":"","files":"[session root project folder after sort query]","read_file":"path [session root project]",
@@ -443,6 +443,18 @@ impl Console {
                 "text/html; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/index.html")),
             ),
+            (&Method::GET, "/katex.css") => (
+                "text/css",
+                Bytes::from_static(include_bytes!("../ui/katex.css")),
+            ),
+            (&Method::GET, "/katex.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/katex.js")),
+            ),
+            (&Method::GET, "/math.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/math.js")),
+            ),
             (&Method::GET, "/style.css") => (
                 "text/css",
                 Bytes::from_static(include_bytes!("../ui/style.css")),
@@ -506,6 +518,10 @@ impl Console {
             (&Method::GET, "/tour.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/tour.js")),
+            ),
+            (&Method::GET, "/history-cache.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/history-cache.js")),
             ),
             (&Method::GET, "/devices.js") => (
                 "text/javascript; charset=utf-8",

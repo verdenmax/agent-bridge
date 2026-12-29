@@ -227,6 +227,8 @@ function changeRoute(destination){
 async function rpc(op,{session,...args}={}){
   if(!agentClient)throw Error("OFFLINE");
   const agent=session===undefined?agentClient:agentClient.session(session);
+  if(mobile&&session&&(op==="transcript"||op==="watch"))
+    return historyCache.request(op,{session,...args},({session:_,...page})=>agent.call(op,page));
   return agent.call(op,args);
 }
 function badge(engine){
@@ -567,7 +569,7 @@ function dismiss(){
   pickers.close();
   phoneAccess.cancel();
   closeReaderDialog($("modal"));
-  if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")){
+  if(dialogSession!==null||$("pairInput")||$("modal").classList.contains("fileBrowser")||$("dialogBody").querySelector(".cacheReader")){
     parentPage(null);
     dialogSession=null;
     $("dialogBody").replaceChildren();
@@ -889,13 +891,13 @@ function settleReplies(view,waiting){
     if(!record&&!ended&&!fallback.length){r.turn??=view.active_turn;continue;}
     const key=json(["assistant",id]),row=$("flow").firstElementChild;
     // A managed watch may extend one matching partial while stream reconnects.
-    // Keep the same plain-text row without treating the partial as a receipt.
+    // Keep the same reply row without treating the partial as a receipt.
     if(!record&&partial&&r.waiting&&part.turn&&part.turn===view.active_turn&&
        (!partial.turn||partial.turn===part.turn)&&(!partial.message_ref||partial.message_ref===part.message_ref)&&
        partial.role==="assistant"&&partial.text?.startsWith(part.text)&&row?.partKey===key){
       const follow=nearEnd();
       r.part={...part,text:partial.text};
-      syncPlainText(row.lastElementChild,partial.text);
+      syncAssistantStream(row.lastElementChild,partial.text);
       if(follow)end();
       continue;
     }
@@ -953,7 +955,8 @@ function renderFlow(parts,trackReplies=false){
     const item=visible[i];
     const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
     syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
-    syncPlainText(row.lastElementChild,item.text);
+    if(item.role==="assistant")syncAssistantStream(row.lastElementChild,item.text);
+    else syncPlainText(row.lastElementChild,item.text);
   });
   updateRows(pane,rows);
   if(held)held();
@@ -1248,6 +1251,7 @@ function controls(){
     $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
       readOnly?"从任务菜单选择对话，当前设备仅可查看。":
       mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"从会话列表选择历史记录，发送下一条消息时会自动连接原任务。";
+    if(mobile)historyCache.refresh();
     status(online?"":isConnecting()?"同步中":"离线",online?"":"off");return;
   }
   const active=!!snapshot?.active_turn;
@@ -1713,6 +1717,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   awaitingSettings=null;
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
+  $("cachePreview")?.remove();
   current=row;snapshot=null;watchError="";modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
@@ -1949,6 +1954,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(request.pins)applyRosterPins(list,request.pins);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
+    quota.tick();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
@@ -2974,6 +2980,7 @@ function pairingControls(disconnecting){
   $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
 }
 function landing(error=""){
+  historyCache.detach();
   tour.stop();
   pairingRequest=null;
   if(mobile)phone.cancel();
@@ -3045,6 +3052,7 @@ window.bridgeNotice=async()=>{
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
+  if(mobile)historyCache.mount(target.to.id);
   pairingRequest=null;
   taskReplies.start();
   $("taskFolder").hidden=$("computerFiles").hidden=true;
@@ -3366,6 +3374,7 @@ function applyScope(data,full=false,request=++scopeRead){
     $("modal").open&&!!$("modal").querySelector(".filePane[data-locations]");
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   catalog=full||replaced?data:{...catalog,...data};
+  if(mobile)historyCache.scope(data);
   if(!catalog.files)delete catalog.file_policy;
   document.body.classList.toggle("noFileExport",!data.files||!!data.file_policy?.preview_only);
   if(filesChanged)messageFiles.syncReferences();
@@ -3863,6 +3872,7 @@ async function recheckGrant(){
       // A second grant edit can invalidate even this read at the host's
       // final revision check. Confirm only membership, never replay a write.
       if(!attempt&&e.message==="DENIED")continue;
+      if(e.message==="DENIED")historyCache.erase(target.to.id).catch(()=>{});
       try{computers.suspended(connectionInterrupted(e));}
       finally{await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
         "无法确认当前权限，请稍后从已配对的电脑重新连接。");}
@@ -3880,6 +3890,7 @@ function drawerParent(trigger){
 async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…","drawerHint");
   modal(mobile?computers.title(true):"会话与历史",top);
+  if(mobile)top.after(historyCache.shortcut(()=>workspaceMenu()));
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
@@ -3933,7 +3944,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,count,list);
+      body.replaceChildren(top,files,historyCache.shortcut(()=>workspaceMenu()),count,list);
       restoreTrigger();
       return;
     }
@@ -3942,7 +3953,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     const syncFiles=drawer.syncAccess;
     tools.append(panel.search,create);
     top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
-    panel.root.prepend(tools,top,files,count,list);
+    panel.root.prepend(tools,top,files,historyCache.shortcut(()=>workspaceMenu()),count,list);
     drawer.syncAccess=()=>{
       create.hidden=!catalog?.write;
       syncFiles();
@@ -4324,7 +4335,11 @@ function historyPanel(search,filtersState,initial=filtersState){
     // Retire a slower request so its failure cannot cover the newer rows.
     const restored=firstRead&&latestPins.read>firstRead;
     if(restored){++seq;firstRead=0;loading=false;redraw=true;}
-    const changed=!loading&&changedPins(rows,previous);
+    // A CLI rename can change search membership and title order without
+    // changing the rollout timestamp. Re-query retained or filtered pages.
+    const titles=new Map(page.items.map(r=>[r.session,r.title]));
+    const changed=!loading&&(changedPins(rows,previous)||
+      rows.some(r=>titles.has(r.session)&&titles.get(r.session)!==r.title));
     if(!loading&&(retry?.depth>60||!recent&&activityChanged(activeRows,pinPoll)))return load(0,pageDepth(),true);
     if(!loading&&(restored||changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
@@ -4481,6 +4496,12 @@ function historyRow(row){
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
+  if(page.name&&page.name!==row.title){
+    row.title=page.name;
+    // A selected log may be outside the recent activity page.
+    sidebar?.load(0,undefined,true);
+    drawer?.panel?.load(0,undefined,true);
+  }
   const ended=(row.desktop_running||desktopBusy(row))&&page.desktop_running===false;
   row.desktop_running=!!page.desktop_running;
   row.updated=page.updated||row.updated;

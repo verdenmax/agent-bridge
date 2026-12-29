@@ -221,6 +221,17 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await remote("create","--harness","claude","--fork",foreign["session"],"--id","wrong-fork"))["detail"]=="STALE_BINDING"
     assert foreign["can_resume"] and not foreign["same_project"] and local["same_project"]
     assert [r["title"] for r in (await remote("library","--sort","title"))["items"]]==["Find me","Foreign"]
+    # Same native UUID in another engine. Only the Codex archive adopts the name.
+    names=root/".codex"/"session_index.jsonl"
+    def name_line(title):
+        return json.dumps(dict(id=native,thread_name=title,updated_at="2026-01-01T00:00:00Z"))+"\n"
+    names.write_text(name_line("old")+name_line("Zulu")+name_line(" ")+'{"id":')
+    renamed=(await remote("library","--sort","title"))["items"]
+    assert [r["title"] for r in renamed]==["Foreign","Zulu"]
+    assert renamed[1]["session"]==local["session"] and renamed[1]["updated"]==local["updated"]
+    assert (await remote("transcript",local["session"]))["name"]=="Zulu"
+    names.unlink()
+    assert (await remote("library","--query","find"))["items"][0]["title"]=="Find me"
     ordered=(await remote("library","--sort","oldest"))["items"]
     assert ordered[0]["updated"]<=ordered[1]["updated"]
     await remote("library","--sort","bad",error="BAD_INPUT")
@@ -863,6 +874,14 @@ async def main(root):
         trap.chmod(0o700)
     env["PATH"] = ".::" + str(tools)
     async with Bridge(env,root,state,("--network","direct")) as b:
+        # No shared daemon and no history. The installed engine alone can
+        # answer both concurrent readers. Never open a thread to read a quota.
+        (root/"quota-live").touch()
+        a,c=await asyncio.gather(b.call("quota","codex"),b.call("action",stdin=b'{"op":"quota","harness":"codex"}'))
+        assert a==c and a["status"]=="ok" and a["windows"][0]["remaining"]==83,a
+        assert a["source"]=="standalone" and not a.get("observed") and "not-public" not in str(a) and not (root/"opened").exists()
+        assert (root/"quota-reads").read_text().splitlines()==["account/rateLimits/read"]
+        print("PASS QUOTA01")
         # Quota and the write path use independent commands. A successful
         # usage read cannot establish ACP protocol compatibility.
         start=root/"acp-startup"
