@@ -6409,7 +6409,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await b.call("create","--resume","log-missing","--id","index-archived")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(idle_row).to_be_visible()
-        await expect(pc.locator("#send")).to_be_enabled()
+        # The old turn no longer runs, but archiving also withdrew write
+        # access from its idle binding. Preserve the draft for restoration.
+        await expect(pc.locator("#draftError")).to_contain_text("已归档")
+        await expect(pc.locator("#send")).to_be_disabled()
+        await expect(pc.locator("#text")).to_have_value("等本轮结束后再发")
         await pc.locator("#recent").get_by_text("检查项目 1 的测试结果",exact=True).click()
         archived.rename(active_file)
         await b.call("create","--resume","log-missing","--id","index-restored")
