@@ -3259,16 +3259,28 @@ function taskText(raw){
   return text.trim()?text:"";
 }
 function commandLine(text){
-  return text.trim().match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i);
+  const line=text.trim();
+  if(line==="/"||line==="/?")return {hint:true};
+  const match=line.match(/^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*)|([:：])[\s\S]*)?$/i);
+  if(!match)return;
+  let [,name,arg="",colon]=match;
+  name=name.toLowerCase();
+  if(name==="resume")name="history";
+  // Catch a mistyped separator even when this task lacks the command.
+  // Other colons (e.g. /notes:12) can be ordinary file references.
+  if(colon&&!commandNames(true).includes(name))return;
+  return {name,arg,colon};
 }
 function localCommand(text){
   const match=commandLine(text);
   if(!match)return false;
-  let [,name,arg=""]=match;
-  name=name.toLowerCase();
-  if(name==="resume")name="history";
+  let {name,arg}=match;
   const clear=()=>{$("text").value="";resize();};
-  if(arg&&name!=="new"&&name!=="rename"){
+  if(match.hint){
+    commandMenu("help");
+  }else if(match.colon){
+    banner("命令后不能使用冒号。需要参数时，请用空格分隔。");
+  }else if(arg&&name!=="new"&&name!=="rename"){
     banner("这条命令不接受参数，请单独使用 /"+name+"。");
   }else if(name==="new"&&catalog?.workspace&&catalog.write){
     const session=current.session;
@@ -3287,7 +3299,7 @@ function localCommand(text){
     clear();$("modelPicker").click();
   }else if(name==="help"||name==="status"){
     clear();commandMenu(name);
-  }else if(["compact","review","rename","observe","detach"].includes(name)&&has(name)){
+  }else if(Object.hasOwn(controlCommands,name)&&has(name)){
     commandMenu(name,arg,text);
   }else{
     banner("当前会话未开放这条命令。使用 /help 查看可用命令。");
@@ -6377,7 +6389,22 @@ function titleError(value){
 function commandMenuState(){
   return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned]);
 }
-function commandHelp(row,commands){
+const controlCommands={
+  observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
+  detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
+  compact:["压缩上下文","让当前引擎压缩对话上下文。"],
+  review:["审查本地修改","检查未提交的变更。这会发起一次模型请求。"],
+  rename:["重命名会话","输入新的会话名称。"]
+};
+function commandNames(all=false){
+  const available=["status",...Object.keys(controlCommands).filter(k=>all||has(k))];
+  if(all)available.push("help"); // Help need not list itself.
+  if(all||catalog?.workspace&&catalog.write)available.push("new");
+  if(all||catalog?.workspace)available.push("history");
+  if(all||!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
+  return available;
+}
+function commandHelp(row){
   if(isConnecting())return "正在同步会话信息。";
   if(!online||taskOffline())return "离线，显示上次读取的会话信息。";
   if(closing===row.session)return "正在断开 Bridge 连接。";
@@ -6390,19 +6417,12 @@ function commandHelp(row,commands){
     return errors[row.readonly_reason]||(snapshot.active_turn||executing(row)||desktopBusy(row)?
       "本轮暂时无法使用输入框命令。":"当前会话仅可查看。");
   }
-  const available=["status",...Object.keys(commands).filter(has)];
-  if(catalog?.workspace){if(catalog.write)available.push("new");available.push("history");}
-  if(!$("modelPicker").hidden&&!$("modelPicker").disabled)available.push("model");
-  return available.map(k=>"/"+k).join("  ");
+  return commandNames().map(k=>"/"+k).join("  ");
 }
 function commandMenu(chosen,arg="",draft=""){
   const row=current,session=row.session;
   const canAct=()=>sessionReady()&&closing!==session;
-  const commands={observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],
-    detach:["停止接收审批","断开此终端的审批订阅，保留原会话。"],
-    compact:["压缩上下文","让当前引擎压缩对话上下文。"],
-    review:["审查本地修改","检查未提交的变更。这会发起一次模型请求。"],
-    rename:["重命名会话","输入新的会话名称。"]};
+  const commands={...controlCommands};
   if(chosen==="mode"&&snapshot?.modes?.includes(arg)&&Object.hasOwn(acpModes,arg))
     commands.mode=["切换到"+acpModes[arg][0],acpModes[arg][1]+" 确认后立即对当前会话生效。"];
   if(has(chosen)&&Object.prototype.hasOwnProperty.call(commands,chosen)){
@@ -6548,7 +6568,7 @@ function commandMenu(chosen,arg="",draft=""){
       has("receiving")?"正在接收审批 · 由发起端管理":"",modelText||"模型未确认",reviewText,permission,snapshot?.stop_reason].filter(Boolean);
     // Touch users cannot hover a clipped heading to distinguish similar names.
     syncPlainText(info,[snapshot?.name||taskTitle(row),labels.join(" · ")].filter(Boolean).join("\n"));
-    syncPlainText(help,commandHelp(row,commands));
+    syncPlainText(help,commandHelp(row));
     usage.toggleAttribute("hidden",!snapshot?.usage);
     if(snapshot?.usage)syncPlainText(usage.lastChild,JSON.stringify(snapshot.usage,null,2));
   };

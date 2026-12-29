@@ -1830,7 +1830,7 @@ async def check_composer(page):
       title.value="题".repeat(166)+"AB";title.dispatchEvent(new Event("input"));
       if($("dialogError").textContent)throw Error("valid name rejected");
       const confirm=$("dialogBody").querySelector(".primary");
-      const submit=confirm.onclick;
+      const submitRename=confirm.onclick;
       let clicks=0;
       confirm.onclick=()=>{clicks++;};
       for(const repeat of [false,true,true])
@@ -1845,8 +1845,8 @@ async def check_composer(page):
           if(op==="status"&&request&&request===args.id)return {state:"rejected",detail:"BUSY"};
           return call(op,args);
         };
-        confirm.onclick=submit;
-        await submit();
+        confirm.onclick=submitRename;
+        await submitRename();
         if(!title.readOnly||confirm.isConnected)throw Error("pending rename unlocked");
         const check=$("dialogBody").querySelector(".problem button");
         if(!check.getAttribute("aria-description")?.includes(entered))
@@ -1863,6 +1863,27 @@ async def check_composer(page):
       $("text").value="/status";resize();$("send").click();
       if(!$("modal").open||$("dialogTitle").textContent!=="会话详情"||$("text").value)throw Error("local command escaped");
       dismiss();
+      // Help shortcuts and mistyped separators must never upload a draft.
+      const filesBefore=selected,localFile=new File(["sample"],"draft.txt"),sent=[];
+      try{
+        selected=[localFile];renderFiles();
+        rpc=async op=>{sent.push(op);throw Error("OFFLINE");};
+        for(const text of ["/","/?","/RenAme：新名","/new:Task","/resume：","/review:now","/HELP:query"]){
+          $("text").value=text;resize();
+          await submit("steer");
+          if(sent.length||$("text").value!==text||selected[0]!==localFile)
+            throw Error("local command sent the draft: "+text);
+          if(text==="/"||text==="/?"){
+            if(!$("modal").open||!$("dialogBody").textContent.includes("/status"))throw Error("missing command help");
+            dismiss();
+          }else{
+            if($("modal").open||!$("banner").textContent.includes("空格"))throw Error("missing separator hint");
+            banner("");
+          }
+        }
+        for(const path of ["/tmp/a.txt:8","/review/notes","/rename.md:3","/notes:10","//server/share"])
+          if(commandLine(path))throw Error("file path treated as command: "+path);
+      }finally{rpc=call;selected=filesBefore;renderFiles();banner("");}
       $("text").value="继续";
       attempts.set(current.session,{message:"正在提交…"});
       liveOptions({parts:[]});
@@ -4383,9 +4404,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         path=str(b.project/"no  such project ")
         await pc.locator("#projectPath").fill(path)
         await expect(pc.locator("#dialogError")).to_be_empty()
-        await pc.locator("#prompt").fill("/review")
-        await pc.locator("#startTask").click()
-        await expect(pc.locator("#dialogError")).to_contain_text("会话中使用命令")
+        for blocked in ("/review","/NEW：不要发送","/rename:Title","/?"):
+            await pc.locator("#prompt").fill(blocked)
+            await pc.locator("#startTask").click()
+            await expect(pc.locator("#dialogError")).to_contain_text("会话中使用命令")
+            await expect(pc.locator("#prompt")).to_have_value(blocked)
         await expect(pc.locator("#prompt")).to_be_focused()
         await expect(pc.locator("#prompt")).to_have_attribute("aria-invalid","true")
         await pc.locator("#prompt").fill("写给新任务的内容")
