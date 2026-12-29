@@ -598,7 +598,12 @@ const historyCache=(()=>{
     root.sync=(entry,items)=>{
       syncPlainText($("dialogTitle"),"离线 · "+entry.title);
       const project=projects(items).get(entry.project);
-      syncPlainText(hint,["本机只读",project,sourceLabel(entry,items),savedAt].filter(Boolean).join(" · "));
+      const label=["本机只读",project,sourceLabel(entry,items),savedAt].filter(Boolean).join(" · ");
+      if(hint.textContent===label)return;
+      // A rename can add or remove a wrapped line above the visible page.
+      const body=$("dialogBody"),top=body.scrollTop,height=hint.offsetHeight;
+      syncPlainText(hint,label);
+      if(root.offlineReader&&top>height)body.scrollTop=top+hint.offsetHeight-height;
     };
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
     root.sync(first,heads());
