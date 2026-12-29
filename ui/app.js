@@ -2727,8 +2727,9 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(lastList!==key){
       lastList=key;
       for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
-      renderList();
+      // Title markers are shared between live and archived rows.
       for(const panel of historyPanels())panel.redraw();
+      renderList();
     }
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);

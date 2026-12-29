@@ -560,10 +560,11 @@ async def check_running_order(page):
           throw Error("ambiguous project labels");
         draw(left,{...right,title:"已改名"},other);
         if(tags())throw Error("obsolete task label");
-        const common="同一个项目中多个相似任务的长标题";
-        draw({...left,title:common+"东区"},{...right,title:common+"西区"});
-        const ends=[...list.querySelectorAll(".splitTitle span:last-child")].map(el=>el.textContent);
-        if(ends.sort().join(" ")!=="东区 西区")throw Error("indistinguishable truncated task names");
+        for(const common of ["同一个项目中多个相似任务的长标题","客户订单导"]){
+          draw({...left,title:common+"东区"},{...right,title:common+"西区"});
+          const ends=[...list.querySelectorAll(".splitTitle span:last-child")].map(el=>el.textContent);
+          if(ends.sort().join(" ")!=="东区 西区")throw Error("indistinguishable truncated task names");
+        }
         // The last pin can return to an unloaded history page on either device.
         const more=pageButton("加载更多",()=>{}),focus=document.activeElement;
         more.pageOffset=60;

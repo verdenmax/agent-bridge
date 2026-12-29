@@ -156,7 +156,7 @@ async function subagents(extend=false){
     agentSummary($("agentToggle"),page);
     $("agentsTitle").textContent="子 Agent · "+page.total;
     // A scrolled list may have no focused row, especially behind a reader.
-    const list=$("agentRows");
+    const list=$("agentRows"),selected=selectedChild();
     const preserve=panel.open&&!list.contains(document.activeElement)&&(selected||list.scrollTop);
     const restore=preserve&&readingAnchor(
       selected?[...list.children].filter(n=>n.dataset.session===selected):list.children,list);
@@ -747,12 +747,13 @@ function sessionMarkers(rows,markers=new Map()){
 // is contiguous in lexical order, so only adjacent titles need comparing.
 function titleBreaks(titles){
   const cuts=new Map();
-  const names=[...new Set(titles.filter(t=>t?.length>10))].sort();
+  const names=[...new Set(titles.filter(t=>t?.length>3))].sort();
   for(let i=1;i<names.length;i++){
     const a=names[i-1],b=names[i];
     let n=0;
     while(n<a.length&&a[n]===b[n])n++;
-    if(n<10)continue;
+    // Three wide characters can already fill the narrowest pinned row.
+    if(n<3||n<10&&!/[\u3000-\u9fff\uac00-\ud7af\uff01-\uff60]/.test(a.slice(0,n)))continue;
     for(const text of [a,b])if(n<text.length)cuts.set(text,Math.max(n,cuts.get(text)||0));
   }
   return cuts;
