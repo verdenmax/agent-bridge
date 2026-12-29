@@ -6271,7 +6271,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator("#text")).to_be_editable()
         finally:
             allow_watch.set()
-            await pc.unroute("**/rpc",delay_resume)
+            await pc.unroute_all(behavior="wait")
         await pc.locator("#send").click()
         # This real watch left the host before the decision grant changed.
         # Let it reach the WebView after the newer scope response.
