@@ -117,7 +117,7 @@ const messageFiles=(()=>{
       if(i>=text.length){
         // Bound lookahead across lines even for an unclosed destination.
         if(i-start>2049)return -1;
-        text=extend();
+        text=extend?.();
         if(!text)return -1;
       }
       literal.lastIndex=i;

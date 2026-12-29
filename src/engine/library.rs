@@ -1455,6 +1455,7 @@ impl Library {
                     .map(|e| e.project.as_str())
                     .collect::<BTreeSet<_>>();
                 let q = query.as_deref().unwrap_or("").trim().to_lowercase();
+                let marker = q.strip_prefix('#').filter(|id| id.len() >= 8);
                 let mut selected = all()
                     .filter(|e| allowed(e))
                     .filter(|e| match parent {
@@ -1475,6 +1476,13 @@ impl Library {
                             .is_none_or(|p| p.is_empty() || *p == e.project)
                             && (q.is_empty()
                                 || e.key.contains(&q)
+                                || marker.is_some_and(|id| {
+                                    e.key.starts_with(id)
+                                        || e.key
+                                            .rsplit('-')
+                                            .next()
+                                            .is_some_and(|s| s.starts_with(id))
+                                })
                                 || e.engine.contains(&q)
                                 || (e.engine == "claude" && "claude code".contains(&q))
                                 || e.title().to_lowercase().contains(&q)

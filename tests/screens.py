@@ -4940,6 +4940,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 {engine:"codex",project:"C:/work"});
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行","报告.markdown","数据.tsv","图.webp"]
+            # Literal half-open intervals and a link still streaming must not swallow adjacent cells.
+            assert await page.evaluate("""()=>tableCells("| [09:00, 10:00) | [说明](src/ | 甲 |")""")==[
+                "[09:00, 10:00)","[说明](src/","甲"]
             assert await page.evaluate("""()=>{
               const text='[原件]( 报告.txt ) [前空格]( < 报告.txt> ) [后空格](<报告.txt > "标题") ![](< 图.png >) ` 样本/设计.txt`';
               const row=messageRow({role:"assistant",text},{engine:"codex",project:"/work"});

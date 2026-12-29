@@ -4532,6 +4532,10 @@ function historyPanel(search,filtersState,initial=filtersState){
     const term=q.value.trim().toLowerCase();
     if(!term)return true;
     const log=aliases?namesByThread.get(threadKey(row)):null;
+    if(term.startsWith("#")&&term.length>=9){
+      const id=term.slice(1);
+      if([row.session,log?.session].some(s=>s&&(s.startsWith(id)||s.startsWith(id,s.lastIndexOf("-")+1))))return true;
+    }
     // A moved log remains searchable by its separate archive title. Within
     // one Codex project, an explicit live title supersedes the cached name.
     const stale=row.engine==="codex"&&log&&namesRevision!=null&&aliasVersions.get(log)!==namesRevision;

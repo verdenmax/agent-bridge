@@ -87,9 +87,11 @@ const historyCache=(()=>{
       const labels=projects(items);
       for(const b of buttons)b.sync?.(items,labels);
     }
-    const reading=$("dialogBody").querySelector(".cacheReader")?.reading;
-    const entry=reading&&items.find(r=>same(r,reading));
-    if(entry)syncPlainText($("dialogTitle"),"离线 · "+entry.title);
+    const reader=$("dialogBody").querySelector(".cacheReader");
+    if(reader?.reading){
+      const entry=items.find(r=>same(r,reader.reading));
+      if(entry)reader.sync(entry,items);
+    }
     const key=showHome&&json(items.map(r=>[r.session,r.project,r.time,r.title]));
     if(key!==homeKey){
       homeKey=key;
@@ -590,10 +592,16 @@ const historyCache=(()=>{
   }
   async function show(first,back){
     const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
-    const items=heads(),project=projects(items).get(first.project);
-    root.append(el("p",["本机只读",project,sourceLabel(first,items),new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
+    const hint=el("p",null,"drawerHint"),savedAt=new Date(first.time).toLocaleString();
+    root.append(hint,more);
     root.reading=first;
+    root.sync=(entry,items)=>{
+      syncPlainText($("dialogTitle"),"离线 · "+entry.title);
+      const project=projects(items).get(entry.project);
+      syncPlainText(hint,["本机只读",project,sourceLabel(entry,items),savedAt].filter(Boolean).join(" · "));
+    };
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
+    root.sync(first,heads());
     let row=first,take=first.take;
     async function older(){
       more.disabled=true;

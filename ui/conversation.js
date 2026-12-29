@@ -757,8 +757,7 @@ function tableCells(line){
       start=tokens.lastIndex;
     }else if(token==="["){
       const last=messageFiles.referenceEnd(text,match.index);
-      if(last<0)break;
-      tokens.lastIndex=last+1;
+      if(last>=0)tokens.lastIndex=last+1;
     }else{
       const source=replyMath.sourceAt(text,match.index,token);
       if(source)tokens.lastIndex=match.index+source.length;

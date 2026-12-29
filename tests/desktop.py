@@ -252,7 +252,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert archive["total"]==2 and set(archive["projects"])=={str(root),str(elsewhere)},archive
     local=(await remote("library","--project",str(root),"--query","find"))["items"][0]
     foreign=(await remote("library","--project",str(elsewhere)))["items"][0]
-    for query in (" Claude Code ",foreign["session"]):
+    for query in (" Claude Code ",foreign["session"],"#"+foreign["session"].rsplit("-",1)[-1][:8]):
         matches=await remote("library","--query",query)
         assert [row["session"] for row in matches["items"]]==[foreign["session"]]
     assert not (await remote("library","--query","中"*256))["items"]

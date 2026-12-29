@@ -759,7 +759,7 @@ body:not(.mobile) #agents[open]{
 .mobile #latest{min-width:48px;min-height:48px;border-radius:24px;top:-52px}
 .mobile #choicePanel #effortRange{inset:-9px 0;height:48px}
 .mobile .writerActions button,.mobile .readStop{min-height:48px}
-@container(max-width:315px){
+@container(max-width:340px){
   #composer #modelPicker{padding-inline:4px;font-size:13px}
   #composer #modelPicker:has(small:not(:empty)){
     flex-direction:column;gap:0;padding:2px 4px;line-height:1.25;
