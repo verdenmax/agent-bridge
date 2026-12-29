@@ -468,7 +468,7 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 #modelPicker small:empty,.taskPicker small:empty,.mobile #policy span{display:none}
 #modelPicker[aria-expanded=true],#policy[aria-expanded=true],.taskPicker[aria-expanded=true]{background:var(--chip-hover)}
 @media(hover:hover){#policy:hover,#modelPicker:hover,.taskPicker:hover{background:var(--chip-hover)}}
-.taskPicker{max-width:66%}
+.taskPicker{max-width:66%;scroll-margin-block:4px}
 .mobile #modelPicker{font-size:13px;flex-shrink:1;min-width:0;max-width:none;padding:5px 8px}
 #choicePanel{scroll-padding-block:6px;--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:calc(var(--menu-width,100vw) - 24px);box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
 .mobile #choicePanel{max-width:calc(var(--menu-width,100vw) - var(--gutter) * 2)}
@@ -523,6 +523,10 @@ bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-widt
 @media(forced-colors:active){
   .taskUnread{background:Highlight;forced-color-adjust:none}
   .search input:focus-visible,#text:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+  /* System colors remove the custom track gradient and thumb shadow. */
+  #choicePanel #effortRange{appearance:auto}
+  #effortRange::-webkit-slider-thumb{all:revert}
+  #effortRange::-moz-range-thumb{all:revert}
 }
 .taskSpinner{
   margin-inline:3px;flex:none;width:14px;height:14px;border-radius:50%;

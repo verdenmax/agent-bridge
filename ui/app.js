@@ -484,16 +484,14 @@ function presentDialog(dialog){
       const view=origin.closest("#agentMessages");
       if(view&&childReading)rememberReading(view,childReading,atTail(view));
     });
-  }else if(!mobile&&dialog===$("modal")&&origin?.matches("aside button,#switcher")){
+  }else if(!mobile&&dialog===$("modal")&&origin?.matches("aside button,#switcher,#create")){
     // A resize can hide the opener before the browser restores focus.
     dialog.restoreMessage=()=>{
       const active=document.activeElement;
       if(active!==document.body&&!dialog.contains(active))return;
-      if(!sidebar&&origin!==$("switcher"))$("switcher").focus({preventScroll:true});
-      else if(sidebar&&origin===$("switcher")&&dialog.querySelector(".filePane[data-locations]"))
-        $("computerFiles").focus({preventScroll:true});
-      else if(sidebar&&origin===$("switcher")&&dialog.querySelector(".fileDisplayOptions"))
-        $("settings").focus({preventScroll:true});
+      const entry=!sidebar?$("switcher"):dialog.matches(".quotaPage")?document.querySelector("aside .quotaRing"):
+        dialog.matches(".taskEditor")?$("new"):dialog.querySelector(".filePane[data-locations]")?$("computerFiles"):$("settings");
+      entry.focus({preventScroll:true});
     };
   }
   if(dialog===$("fileViewer")&&action){
@@ -3643,6 +3641,15 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const preferred=()=>choices.get(h.value)||(defaults.harness===h.value?defaults:{});
     const differentProject=()=>project&&h.value==="codex"&&project.value()!==data.project;
     const chosen=()=>{choices.set(h.value,selection());unavailable=null;showAvailability();summary();};
+    // Disabling the fieldset or rebuilding its controls can drop focus onto
+    // the page. The title stays put unless the user moves on during the read.
+    function holdFocus(){
+      const heading=$("dialogTitle"),inside=form.contains(document.activeElement);
+      if(inside)heading.focus({preventScroll:true});
+      return target=>{
+        if(inside&&open()&&!document.hidden&&document.activeElement===heading)target?.focus();
+      };
+    }
     trigger.onclick=()=>{
       const key=h.value,rows=options[key];
       pickers.models(trigger,rows,m,e,null,chosen,()=>h.value===key&&rows===options[key]&&open()&&section.open&&!form.disabled);
@@ -3670,16 +3677,20 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(retry&&(!differentProject()||data.model_project)){
         installHint.append(button("重新检测","quiet",async()=>{
           $("dialogError").textContent="";
-          if(differentProject()&&project.value().trim())return syncModels(false,true);
-          form.disabled=true;
+          const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
+            if(byProject)return await syncModels(false,true);
+            form.disabled=true;
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
             data=latest;scoped=null;
             syncModels();
           }catch(e){if(open())throw e;}
-          finally{form.disabled=false;updateAction();}
-        }));
+          finally{
+            if(!byProject){form.disabled=false;updateAction();}
+            restore(installHint.querySelector("button")||(section.open&&!trigger.disabled?trigger:title));
+          }
+        },{keepFocus:true}));
       }
     };
     const setModels=saved=>{
@@ -3748,28 +3759,35 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const report=el("div",null,"problem");
     // Revalidate only feedback that originated in this form. Edits must
     // not clear errors returned by the host or an interrupted request.
-    let validation="";
-    function validate(text,path){
-      if(commandLine(text))return "请在会话中使用命令。也可以清空内容，先创建空任务。";
-      if(!fitsMessage(text))return "任务内容超过 32 KiB，请分段发送。";
-      return path.trim()?"":"请选择项目目录";
+    const projectInput=()=>form.querySelector("#projectPath:not([hidden])")||form.querySelector("#taskProject");
+    let validation="",invalid;
+    function markInvalid(field){
+      if(invalid===field)return;
+      invalid?.removeAttribute("aria-invalid");
+      invalid?.removeAttribute("aria-errormessage");
+      invalid=field;
+      field?.setAttribute("aria-invalid","true");
+      field?.setAttribute("aria-errormessage","dialogError");
     }
-    form.oninput=()=>{
-      if(validation&&$("dialogError").textContent===validation){
-        validation=validate(taskText(prompt.value),project.value());
-        $("dialogError").textContent=validation;
-      }
+    function validate(text,path){
+      const message=commandLine(text)?"请在会话中使用命令。也可以清空内容，先创建空任务。":
+        !fitsMessage(text)?"任务内容超过 32 KiB，请分段发送。":"";
+      validation=message||(!path.trim()?"请选择项目目录":"");
+      markInvalid(message?prompt:validation?projectInput():null);
+      syncPlainText($("dialogError"),validation);
+      return validation;
+    }
+    form.oninput=({target})=>{
+      if(validation&&$("dialogError").textContent===validation)validate(taskText(prompt.value),project.value());
+      else if(invalid&&(target===invalid||target.id==="taskProject"))markInvalid(null);
     };
-    async function commit(){
+    async function commit(text,path){
       const generation=cycle,spec=selection();
       if(settings){
         await saveDefaults(spec);
         if(generation===cycle&&open())dismiss();
         return;
       }
-      const text=taskText(prompt.value),path=project.value();
-      validation=validate(text,path);
-      if(validation)throw Error(validation);
       // Keep the source draft until creation is confirmed, even if the form closes.
       const revision=observationRevision;
       const attempt={id:nonce(),op:"create",creation:{text,project:path,manual:project.manual?.(),origin,spec}};
@@ -3818,20 +3836,27 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const go=button(pending.textContent,"primary wide",async()=>{
       // A known outage must not turn a local draft into an uncertain write.
       if(!online)return;
+      const text=taskText(prompt.value),path=project?.value();
+      if(!settings&&validate(text,path)){invalid?.focus();return;}
+      const restore=holdFocus();
+      let retry;
       form.disabled=true;
       report.replaceChildren();
       go.textContent=settings?"正在保存…":"正在创建任务…";
       $("dialogError").textContent="";
-      try{await commit();}
+      try{await commit(text,path);}
       catch(e){
         if(!open())return;
+        if(e.message==="PROJECT_UNAVAILABLE")markInvalid(projectInput());
         if(e.message.startsWith("HARNESS_")||["BAD_MODEL","BAD_EFFORT","AGY_MODE_CHANGED","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
           section.open=true;
           showAvailability(true);
+          retry=installHint.querySelector("button");
         }
+        retry=retry||invalid||go;
         throw e;
       }
-      finally{form.disabled=go.hidden;updateAction();}
+      finally{form.disabled=go.hidden;updateAction();restore(retry);}
     },{keepFocus:true});
     go.id="startTask";
     go.syncConnection=updateAction;

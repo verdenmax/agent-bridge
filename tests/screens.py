@@ -2387,6 +2387,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.route("**/rpc",refreshed)
         await retry_models.click()
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
+        await expect(retry_models).to_be_focused()
         await expect(pc.locator("#startTask")).to_be_disabled()
         missing=False
         await retry_models.click()
@@ -2401,6 +2402,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).to_contain_text("不支持此推理强度")
         await expect(retry_models).to_be_enabled()
+        await expect(retry_models).to_be_focused()
         await expect(pc.locator("#prompt")).to_have_value(long_draft)
         assert await pc.locator("#prompt").evaluate("e=>e.scrollTop===112&&e.selectionStart===25&&e.selectionEnd===29")
         await pc.unroute("**/rpc",refreshed)
@@ -2442,6 +2444,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
         await check_default_save(pc)
+        # Zooming out can replace the drawer while its child dialog stays open.
+        size=pc.viewport_size
+        for opener,entry in (("#drawerQuota","aside .quotaRing"),(".drawerTools button","#new")):
+            await pc.set_viewport_size({"width":640,"height":360})
+            await expect(pc.locator("#switcher")).to_be_visible()
+            await pc.locator("#switcher").press("Enter")
+            await pc.locator(opener).press("Enter")
+            await pc.set_viewport_size(size)
+            await expect(pc.locator(entry)).to_be_visible()
+            await pc.keyboard.press("Escape")
+            await expect(pc.locator(entry)).to_be_focused()
         # A slow first discovery must not block editing. Reopening a warm form
         # must not rediscover the engines or lose defaults.
         requests=[]
@@ -2493,8 +2506,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"desktop-model-list")
         await pc.locator('[data-model="sonnet"]').click()
         await check_surface(pc,"#choicePanel")
+        await pc.emulate_media(forced_colors="active")
+        await expect(pc.locator("#effortRange")).to_have_css("appearance","auto")
         await pc.locator("#effortRange").press("Home")
         await expect(pc.locator("#taskEffort")).to_have_value("low")
+        await pc.emulate_media(forced_colors="none")
         await pc.locator("#effortRange").press("End")
         await expect(pc.locator("#taskEffort")).to_have_value("high")
         await pc.locator(".pickerModel").click()
@@ -2510,7 +2526,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Comparing engines must not reset a choice or transfer it between engines.
         await pc.locator("#taskPicker").click()
         await pc.locator("#effortRange").press("End")
+        await pc.set_viewport_size({"width":320,"height":240})
+        await expect(pc.locator("#effortRange")).to_be_in_viewport(ratio=1)
         await pc.keyboard.press("Escape")
+        await expect(pc.locator("#taskPicker")).to_be_focused()
+        await expect(pc.locator("#taskPicker")).to_be_in_viewport(ratio=1)
+        await pc.set_viewport_size(size)
         await pc.locator("#harness").select_option("codex")
         await expect(pc.locator("#taskModel")).to_have_value("")
         await pc.locator("#harness").select_option("claude")
@@ -2635,9 +2656,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#taskProject").select_option("")
         size=pc.viewport_size
         await pc.set_viewport_size({"width":790,"height":340})
-        await pc.locator("#startTask").click()
+        await pc.locator("#startTask").press("Enter")
         await expect(pc.locator("#dialogError")).to_have_text("请选择项目目录")
-        for control in ("#close","#dialogError"):
+        await expect(pc.locator("#projectPath")).to_be_focused()
+        await expect(pc.locator("#projectPath")).to_have_attribute("aria-errormessage","dialogError")
+        for control in ("#close","#dialogError","#projectPath"):
             await expect(pc.locator(control)).to_be_in_viewport(ratio=1)
         await pc.set_viewport_size(size)
         # Repeated and trailing spaces can distinguish real project directories.
@@ -2647,10 +2670,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#prompt").fill("/review")
         await pc.locator("#startTask").click()
         await expect(pc.locator("#dialogError")).to_contain_text("会话中使用命令")
+        await expect(pc.locator("#prompt")).to_be_focused()
+        await expect(pc.locator("#prompt")).to_have_attribute("aria-invalid","true")
         await pc.locator("#prompt").fill("写给新任务的内容")
         await expect(pc.locator("#dialogError")).to_be_empty()
-        await pc.locator("#startTask").click()
+        await expect(pc.locator("#modal [aria-invalid=true]")).to_have_count(0)
+        await pc.locator("#startTask").press("Enter")
         await expect(pc.locator("#dialogError")).not_to_be_empty()
+        await expect(pc.locator("#projectPath")).to_be_focused()
         # A rejection after closing must recover the *edited* prompt and its
         # task options independently of the original slash command.
         full="补充的任务说明\n    check()"
@@ -2663,6 +2690,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.continue_()
         await pc.route("**/rpc",delay_creation)
         try:
+            # A late rejection cannot pull focus away from Close.
+            await pc.locator("#startTask").press("Enter")
+            await pc.locator("#close").focus()
+            release.set()
+            await expect(pc.locator("#dialogError")).not_to_be_empty()
+            await expect(pc.locator("#close")).to_be_focused()
+            release.clear()
             await pc.locator("#startTask").click()
             await pc.keyboard.press("Escape")
         finally:

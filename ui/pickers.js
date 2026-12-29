@@ -10,9 +10,9 @@ const pickers=(()=>{
     anchor.setAttribute("aria-expanded","false");
     anchor=valid=back=point=null;
     panel().close();panel().replaceChildren();
-    // A rotation can move the focused file out of the transcript while the
-    // menu covers it. Never steal focus from a follow-up dialog or editor.
-    if(origin.matches(".fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
+    // A resize can move the opener outside the editor or transcript.
+    // Never steal focus from a follow-up dialog or editor.
+    if(origin.matches("#taskPicker,.fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
       if(!panel().open&&document.activeElement===origin)
         origin.scrollIntoView({block:"nearest",inline:"nearest"});
     });
