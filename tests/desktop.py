@@ -142,7 +142,7 @@ async def workspace(b,root,session,other,peer,remote):
     await acp_options(b,remote,root)
     print("PASS DEC01 DEC02 ACT01")
 
-    records=root/".codex"/"archived_sessions"
+    records=root/".codex"/"sessions"/"2026"/"01"/"01"
     records.mkdir(parents=True)
     native="10000000-0000-4000-8000-000000000001"
     def log(kind,**p):
@@ -214,6 +214,21 @@ async def workspace(b,root,session,other,peer,remote):
     await b.call("close",outside["session"])
     key=local["session"]
     view=await remote("transcript",key)
+    # An open tab follows native archive/unarchive on the same file. Neither
+    # an old action menu nor an automation client can resume the archived row.
+    archived=root/".codex"/"archived_sessions"/path.name
+    archived.parent.mkdir(exist_ok=True)
+    path.rename(archived)
+    frozen=(await remote("watch",key,"--since",view["observation"]))["snapshot"]
+    assert frozen["events"] and frozen["resume_error"]=="ARCHIVED",frozen.keys()
+    for reader,mode in [(remote,"resume"),(b.call,"fork")]:
+        item,=(await reader("library","--query","find"))["items"]
+        assert not item["can_fork"] and not item["can_resume"]
+        denied=await reader("create","--"+mode,key,"--id","archived-"+mode)
+        assert denied["state"]=="rejected" and denied["detail"]=="ARCHIVED",denied
+    archived.rename(path)
+    restored=(await remote("watch",key,"--since",frozen["observation"]))["snapshot"]
+    assert restored["can_fork"] and restored["can_resume"] and not restored.get("resume_error")
     assert "PRIVATE" not in str(view) and "_native" not in str(view) and view["events"][0]["truncated"]
     tool_id=view["events"][0]["id"]
     assert tool_id==owner_tool
@@ -256,6 +271,20 @@ async def workspace(b,root,session,other,peer,remote):
     # A healthy preview can go stale before the first send.
     assert not view.get("resume_error")
     bound=await remote("create","--resume",key,"--id","healthy")
+    path.rename(archived)
+    idle=next(row for row in await remote("list") if row["session"]==bound["session"])
+    assert idle["readonly_reason"]=="ARCHIVED" and not {"send","fork"}&set(idle["actions"])
+    assert (await remote("send",bound["session"],"not sent","--id","late-archive"))["detail"]=="ARCHIVED"
+    archived.rename(path)
+    idle=next(row for row in await remote("list") if row["session"]==bound["session"])
+    assert {"send","fork"}<=set(idle["actions"])
+    moved=path.with_suffix(".temporary")
+    path.rename(moved)
+    path.write_text(data)
+    refused=await remote("create","--fork",bound["session"],"--id","replaced-parent")
+    assert refused["detail"]=="STALE_BINDING",refused
+    path.unlink()
+    moved.rename(path)
     with path.open("a") as f: f.write("{incomplete\n")
     assert (await remote("create","--resume",key,"--id","damaged"))["detail"]=="CORRUPT_HISTORY"
     late=await remote("send",bound["session"],"do not launch","--id","late-damage")
@@ -385,9 +414,20 @@ async def workspace(b,root,session,other,peer,remote):
     assert "Analysis finished" in str(await b.call("transcript",child["session"]))
     assert (await b.call("create","--resume",child["session"],"--id","child-write"))["detail"]=="READ_ONLY"
     assert not (await remote("library","--parent",main["thread_ref"]))["items"]
+    initial=await b.call("transcript",main["session"])
     (records/"copy.jsonl").write_text(original)
     rejected=await b.call("create","--id","ambiguous","--resume",main["session"])
     assert rejected["detail"]=="AMBIGUOUS_HISTORY",rejected
+    # No append to the selected thread. Watch must still report changes
+    # to its resume conditions and suppress unchanged snapshots.
+    blocked=await b.call("watch",main["session"],"--since",initial["observation"])
+    assert blocked["snapshot"]["resume_error"]=="AMBIGUOUS_HISTORY"
+    (records/"copy.jsonl").unlink()
+    await b.call("create","--resume","log-absent","--id","invalidate-copy")
+    restored=await b.call("watch",main["session"],"--since",blocked["cursor"])
+    assert not restored["snapshot"].get("resume_error")
+    unchanged=await b.call("watch",main["session"],"--since",restored["cursor"])
+    assert "snapshot" not in unchanged
     # Hidden entries are cached only while unchanged. A rewrite must be reclassified.
     hidden=records/"guardian.jsonl"
     hidden.write_text(log("session_meta",id="10000000-0000-4000-8000-000000000005",cwd=str(root))+
@@ -776,7 +816,10 @@ async def main(root):
         trap.write_text("#!/bin/sh\nexit 87\n")
         trap.chmod(0o700)
     env["PATH"] = ".::" + str(tools)
-    async with Bridge(env,root,state,("--network","direct")) as b:
+    moved=root/"temporary-project"
+    moved.mkdir()
+    async with Bridge(env,moved,root/"quota-state") as b:
+        moved.rmdir()
         # No shared daemon and no history. The installed engine alone can
         # answer both concurrent readers. Never open a thread to read a quota.
         (root/"quota-live").touch()
@@ -784,7 +827,15 @@ async def main(root):
         assert a==c and a["status"]=="ok" and a["windows"][0]["remaining"]==83,a
         assert a["source"]=="standalone" and not a.get("observed") and "not-public" not in str(a) and not (root/"opened").exists()
         assert (root/"quota-reads").read_text().splitlines()==["account/rateLimits/read"]
-        print("PASS QUOTA01")
+    auth=root/"quota-auth"
+    for mode,status in [("login","sign_in"),("api","no_plan")]:
+        auth.write_text(mode)
+        async with Bridge(env,root,root/"quota-state") as b:
+            report=await b.call("quota","codex")
+            assert report["status"]==status and "not-public" not in str(report),report
+    auth.unlink()
+    print("PASS QUOTA01")
+    async with Bridge(env,root,state,("--network","direct")) as b:
         # Quota and the write path use independent commands. A successful
         # usage read cannot establish ACP protocol compatibility.
         start=root/"acp-startup"

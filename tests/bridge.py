@@ -44,6 +44,9 @@ for line in sys.stdin:
         result = {} if Path("bad-handshake").exists() else {"userAgent": "catalog-fixture"}
     elif req["method"] == "account/rateLimits/read":
         from pathlib import Path
+        if Path("quota-auth").exists():
+            print(json.dumps({"id":req["id"],"error":{"code":-32600,"message":"Login required"}}),flush=True)
+            continue
         if not Path("quota-live").exists():
             print(json.dumps({"id":req["id"],"error":{"code":-32601,"message":"unsupported"}}),flush=True)
             continue
@@ -53,6 +56,9 @@ for line in sys.stdin:
             continue
         result={"rateLimitsByLimitId":{"codex":{"planType":"pro","primary":{"usedPercent":17,"windowDurationMins":300},
                 "private":"not-public"},"other":{"primary":{"usedPercent":93}}}}
+    elif req["method"] == "account/read":
+        assert req["params"] == {"refreshToken":False}
+        result={"account":None,"requiresOpenaiAuth":Path("quota-auth").read_text()=="login","userId":"not-public"}
     elif req["method"] == "thread/start":
         from pathlib import Path
         case=Path("startup").read_text()
