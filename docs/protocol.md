@@ -2,9 +2,9 @@
 
 [架构](architecture.md) · [修改影响表](impact.md)
 
-## Windows 的引擎安装信息
+## 电脑端引擎安装信息
 
-电脑端 actions 在 Windows 声明 engine_check 和 check_wsl。两者都是机主本地 action，无参数，手机无权发起。engine_check 重新读取安装位置，按引擎返回 status、selected、sources 和 path。check_wsl 返回 items 和 partial，每项包含 distribution 与 harnesses。空数组表示常用路径没有命中，null 代表发行版未检查成功。WSL 的检查可能启动发行版。
+电脑端 actions 声明 engine_check，Windows 另有 check_wsl。两者都是机主本地 action，无参数，手机无权发起。engine_check 重新读取安装位置，按引擎返回 status、selected、sources 和 path。check_wsl 返回 items 和 partial，每项包含 distribution 与 harnesses。空数组表示常用路径没有命中，null 代表发行版未检查成功。WSL 的检查可能启动发行版。
 
 允许新建任务的完整 catalog 返回 installations，省略程序路径。Windows 复用 engine_check 的诊断结构。Unix 的条目标有 platform=unix，selected 为 path、configured 或 null。轻量 scope_only 不做安装探测。status 为 found、not_found、incomplete 或 denied。Windows 的 selected 可为 native、npm、desktop、configured 或 null。wrapper 只作为来源证据。已配对设备不能指定程序路径。新建时后台独立复核，程序缺失、仅有脚本、仅有桌面应用、路径指定错误、权限不足、其他启动失败分别使用 HARNESS_UNAVAILABLE、HARNESS_WRAPPER_ONLY、HARNESS_DESKTOP_ONLY、HARNESS_BAD_PATH、HARNESS_DENIED、HARNESS_START_FAILED。
 
@@ -99,6 +99,8 @@ Codex 的 transcript 和日志 watch 快照带 writer_busy，只表示检测到�
 transcript 最新窗口及受管任务 history 的 engine_settings 可包含 model、effort、reviewer、approval_policy、sandbox、permission_mode。字段缺失或为 null 表示没有证据。stream 带有内容的帧在顶层提供 Codex 设置，优先于日志。模型目录可选 default_effort 表示该型号默认值。不得将展示值自动写回 send 或视为修改设备授权。
 
 ## 配对与界面
+
+机主本地 `about` 另返回 version（构建时的发布标签）、platform、arch 和 package（本机发布包名，未提供时为 null）。`{"op":"check_update"}` 不接受其他字段。它读取[公开发布列表](https://docs.github.com/en/rest/releases/releases#list-releases)，在构建信息上增加 latest、available、release。只有更新版本含唯一、已上传且地址匹配的本机包与 SHA256SUMS.txt，才返回 download、size（字节）和 checksums。UPDATE_NETWORK、UPDATE_LIMIT、UPDATE_SERVICE、UPDATE_INVALID 和 UPDATE_VERSION 分别表示连接失败、访问受限、服务异常、清单无效和本机版本无法比较。两项均不进入手机协议。
 
 启用 --ui 时本机输出带私有片段的控制台 URL。HTTP POST /rpc 的 Host、Origin 和 X-Bridge 必须匹配当前服务实例。专用请求为 about、devices、pair_start、pair_check、pair_confirm、pair_cancel。pair_start 必须二选一，传运行中的 session 或仅传 workspace=true。后者在 pair_confirm 时还须再次明确 workspace=true 且不传 session。about.network 可取 off、direct、relay、forward、p2p、auto。forward 沿用 v1 票据，连接地址只含外部 UDP 入口和主机公钥。p2p 和 auto 使用下文的 v2 票据。普通操作仅开放明确的白名单。手机只经 Iroh 接入，支持只接受 op 和 token 的握手请求 pair_claim、pair_poll、pair_withdraw。pair_poll 只报告本次申请是否已获确认，每次读写仍检查实时授权。新二维码不覆盖其他公钥尚在有效期内的确认回执，保留上限见[客户端](components/clients.md)。
 

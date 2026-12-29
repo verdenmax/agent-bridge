@@ -384,7 +384,6 @@ impl Host {
         };
         selection.resolve(cfg, acp.as_deref()).await
     }
-    #[cfg(windows)]
     pub async fn engine_check(&self) -> Result<Value> {
         let report = self.cfg.engine_report(true).await?;
         self.quotas.recheck_installations();

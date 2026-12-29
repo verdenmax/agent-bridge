@@ -55,7 +55,6 @@ fn current(view: &Value, now: i64) -> bool {
 impl Quotas {
     // Explicit installation discovery may repair a failed live route. Keep
     // successful observations, and never queue detection behind a slow probe.
-    #[cfg(any(windows, test))]
     pub fn recheck_installations(&self) {
         for entry in &self.0 {
             entry.recheck.store(true, Ordering::Relaxed);

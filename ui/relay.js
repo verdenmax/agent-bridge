@@ -99,7 +99,7 @@ const relayUI=(()=>{
     memberPages=[];selectedMember=null;
     const panel=el("div",null,"relayPanel");
     panel.append(loading("正在读取中继连接…"));
-    page("网络与中继",()=>$("settings").click(),panel);
+    page("网络与中继",desktopSettings,panel);
     try{
       const info=await rpc("relay_info");
       if(!active(panel))return;

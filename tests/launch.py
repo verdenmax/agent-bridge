@@ -44,6 +44,8 @@ def check(root, binary, mode, fallback=False):
             about = json.load(response)
         assert about["ok"] and about["data"]["project"] == project.name
         assert about["data"]["network"] == "direct"
+        expected = "Windows-WSL2.zip" if mode=="wsl" else f"Linux-{platform.machine()}.tar.gz"
+        assert about["data"]["package"]=="AgentBridge-"+expected
         query = urllib.request.Request(url + "rpc", headers=headers, data=b'{"op":"catalog"}')
         with urllib.request.urlopen(query, timeout=12) as response:
             models = json.load(response)["data"]["harnesses"]["codex"]

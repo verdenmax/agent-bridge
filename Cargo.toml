@@ -19,9 +19,10 @@ rusqlite = {version="0.37", features=["bundled"]}
 uuid = {version="1",features=["v4"]}
 sha2 = "0.10"
 clap = {version="4",features=["derive","env"]}
-iroh = "1"
+iroh = { version = "1", features = ["platform-verifier"] }
 qrcode = {version="0.14",default-features=false}
 
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 hyper = {version="1",features=["server","http1"]}
 hyper-util = {version="0.1",features=["tokio"]}
 http-body-util = "0.1"

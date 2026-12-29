@@ -1,5 +1,7 @@
 //! Guide: docs/components/clients.md
 //! Loopback console. Browser authority and the one-use device ticket are unrelated.
+mod updates;
+
 use crate::{host::Host, net::Route, reply, wire::*};
 use anyhow::{Context, Result, bail, ensure};
 use http_body_util::{BodyExt, Full, Limited};
@@ -206,7 +208,7 @@ struct Console {
 }
 fn manifest() -> Value {
     let mut actions = json!({
-        "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
+        "actions":"","about":"","check_update":"","engine_check":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
         "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
@@ -220,7 +222,6 @@ fn manifest() -> Value {
     });
     #[cfg(windows)]
     {
-        actions["engine_check"] = json!("");
         actions["check_wsl"] = json!("");
     }
     let relay = json!({"relay_info":"","relay_preview":"code [if_admin_revision]","relay_join":"code [if_admin_revision]","relay_leave":"[if_revision]","relay_usage":"","relay_manage":"request [if_admin_revision]"});
@@ -323,8 +324,14 @@ impl Actions {
                 }
                 return Ok(result);
             }
-            #[cfg(windows)]
-            Some("engine_check") => return self.host.engine_check().await,
+            Some("engine_check" | "check_update") => {
+                ensure!(v.as_object().is_some_and(|o| o.len() == 1), "BAD_FIELD");
+                return if v["op"] == "engine_check" {
+                    self.host.engine_check().await
+                } else {
+                    updates::check().await
+                };
+            }
             #[cfg(windows)]
             Some("check_wsl") => return crate::platform::check_wsl().await,
             Some("actions") => return Ok(manifest()),
@@ -340,9 +347,11 @@ impl Actions {
                     None if self.endpoint.is_some() => "direct",
                     None => "off",
                 };
-                return Ok(
-                    json!({"project":self.project,"network":network,"windows":cfg!(windows)}),
-                );
+                let mut info = updates::build_info();
+                info["project"] = json!(self.project);
+                info["network"] = json!(network);
+                info["windows"] = json!(cfg!(windows));
+                return Ok(info);
             }
             Some("devices") => return self.host.db.devices().await,
             Some("pair_start") => {

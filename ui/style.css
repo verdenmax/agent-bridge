@@ -1709,3 +1709,62 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .mobile .localNotice{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .mobile .localNotice .readRetry{flex:none;min-width:48px;min-height:48px}
 .mobile #empty:has(#showSessions:not([hidden])) #savedFileList{margin-top:6px}
+
+/* Desktop settings share the phone's row hierarchy, with a compact pointer layout. */
+body:not(.mobile) #modal.settingsPage{width:min(520px,94vw);padding:20px 23px 22px}
+body:not(.mobile) .settingsPage .dialogTop{margin-bottom:12px}
+body:not(.mobile) .settingsPage #dialogTitle{flex:1;font-size:19px;outline:none}
+body:not(.mobile) .settingsPage #close{margin-right:-6px}
+body:not(.mobile) .settingsPage #dialogBack{margin-left:-7px;margin-right:3px}
+.desktopVersion{display:flex;align-items:center;gap:12px;padding:14px 15px;border-radius:16px;background:var(--pale)}
+.desktopVersion>span{flex:1;min-width:0;line-height:1.4;overflow-wrap:anywhere}
+.desktopVersion b{font-size:15px;font-weight:600;letter-spacing:-.25px}
+.desktopVersion small{display:block;color:var(--muted);margin-top:3px;font-size:12px}
+.desktopVersion button{min-height:36px;color:var(--accent);font-size:13px;padding:6px 13px;border-color:transparent}
+body:not(.mobile) .settingsGroup{margin:14px 0 0}
+body:not(.mobile) .settingsGroup h3{margin:0 5px 6px;font-size:13px;line-height:1.55;font-weight:500;color:var(--muted)}
+body:not(.mobile) .settingsGroup h3>span{display:flex;align-items:baseline;justify-content:space-between;gap:3px 12px;flex-wrap:wrap}
+#desktopMode{font-size:12px;overflow-wrap:anywhere;font-weight:400}
+body:not(.mobile) .settingsRows{background:var(--bg);border-radius:15px}
+body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect){
+  display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 14px;color:var(--ink);
+  text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.45;text-decoration:none;border-radius:13px
+}
+body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect)>span{flex:1;min-width:0}
+body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect) b{font-weight:500}
+body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect)>svg{color:var(--secondary);width:18px;height:18px}
+body:not(.mobile) .settingsRows .settingsItem>svg:last-child{transform:rotate(-90deg);width:16px;height:16px}
+body:not(.mobile) .settingsRows>*+*{position:relative}
+body:not(.mobile) .settingsRows>*+*::before{content:"";position:absolute;inset:0 14px auto 44px;height:1px;background:var(--line)}
+body:not(.mobile) .settingsPage a.settingsItem{margin-top:10px;font-weight:500}
+body:not(.mobile) .settingsPage a.settingsItem>svg:last-child{margin-left:auto}
+.settingSelect select{padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:13px}
+.settingSelect small:not(:empty){display:block;color:var(--warning)}
+body:not(.mobile) .fileDisplayOptions{margin-bottom:0}
+body:not(.mobile) .fileDisplayOptions button{flex-direction:row;gap:10px;padding:9px 12px}
+body:not(.mobile) .fileDisplayOptions button>svg{width:60px;height:36px}
+body:not(.mobile) .fileDisplayOptions button>span{flex:1;min-width:0}
+body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media(hover:hover){
+  body:not(.mobile) .settingsPage :is(a.settingsItem,button.settingsItem:enabled):hover{background:var(--chip-hover)}
+}
+.desktopRelease{padding:25px 18px 19px;text-align:center;border-radius:17px;background:var(--bg);overflow-wrap:anywhere}
+.desktopRelease i{display:inline-grid;place-items:center;width:46px;height:46px;background:var(--pale);color:var(--accent);border-radius:50%}
+.desktopRelease i svg{width:23px;height:23px}
+.desktopRelease h3{margin:10px auto 1px;font-size:17px;line-height:1.5;outline:0}
+.desktopRelease p+p{margin-top:12px;line-height:1.6}
+.releaseLinks:not(:empty){display:flex;flex-direction:column;align-items:center;gap:7px;margin-top:17px}
+.releaseLinks small{font-size:12px;color:var(--secondary)}
+.releaseLinks a.primary{display:flex;align-items:center;gap:8px;padding:10px 19px;text-decoration:none;border-radius:11px;font-weight:500}
+.releaseFoot{margin-top:16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.releaseFoot a,.releaseLinks a:not(.primary){color:var(--accent);font-size:13px;text-underline-offset:3px;overflow-wrap:anywhere;padding:3px}
+@media(max-width:490px){
+  body:not(.mobile) #modal.settingsPage{padding:14px}
+  .desktopVersion{padding:12px;gap:9px;flex-wrap:wrap}
+  .desktopVersion>span{min-width:116px}
+  .desktopVersion button{padding:6px 9px}
+  body:not(.mobile) .fileDisplayOptions button{flex-direction:column;padding:9px;gap:6px}
+  body:not(.mobile) .settingsPage .settingSelect{flex-wrap:wrap;gap:6px 12px}
+  body:not(.mobile) .settingsPage .settingSelect>span{min-width:90px}
+  .settingSelect select{margin-left:auto}
+}
