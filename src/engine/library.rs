@@ -37,6 +37,7 @@ struct Summary {
     project: String,
     engine: &'static str,
     title: String,
+    native_name: Option<String>,
     stamp: u64,
     can_fork: bool,
 }
@@ -62,6 +63,9 @@ enum ObservedTurn {
     Stopped,
 }
 impl Summary {
+    fn title(&self) -> &str {
+        self.native_name.as_deref().unwrap_or(&self.title)
+    }
     fn acp(row: &agy::saved::Saved) -> Self {
         Self {
             key: row.key.clone(),
@@ -69,6 +73,7 @@ impl Summary {
             engine: "antigravity",
             project: row.project.to_string_lossy().into_owned(),
             title: row.title.clone(),
+            native_name: None,
             turn: ObservedTurn::Unknown,
             parent: None,
             subagent: false,
@@ -82,7 +87,7 @@ impl Summary {
         let can_resume = valid && Path::new(&self.project).is_absolute();
         let mut row = json!({
             "engine": self.engine, "project": self.project, "session": self.key,
-            "thread_ref": binding("ref", self.engine, &self.native), "title": self.title,
+            "thread_ref": binding("ref", self.engine, &self.native), "title": self.title(),
             "desktop_running": self.desktop_running(), "subagent": self.subagent,
             "updated": self.stamp, "state": "history", "actions": ["transcript"],
             "can_fork": self.can_fork && writable && (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
@@ -484,6 +489,7 @@ fn indexed(
             parent,
             subagent,
             can_fork: true,
+            native_name: None,
             title: if subagent {
                 format!(
                     "子 Agent · {}",
@@ -523,7 +529,7 @@ pub struct Origin {
 }
 impl Origin {
     pub(super) fn title(&self) -> &str {
-        &self.entry.title
+        self.entry.title()
     }
     pub fn native(&self) -> &str {
         &self.entry.native
@@ -556,15 +562,72 @@ type Entries = HashMap<PathBuf, Entry>;
 #[derive(Default)]
 struct Index {
     entries: Arc<Entries>,
+    names_stamp: Option<Stamp>,
     // A matching stamp with no visible entry denotes a verified internal thread.
     // Transient IO or parse errors are never memoized.
     stamps: HashMap<PathBuf, Stamp>,
 }
 impl Index {
+    // A native rename touches only session_index.jsonl. Never discover or
+    // authorize a session from that account-wide file. An ambiguous ID must
+    // not carry a private name from one project into another.
+    fn names(&mut self, path: &Path) -> Result<()> {
+        let file = checked(path)?;
+        let stamp = file_stamp(&file)?;
+        let mut targets = HashMap::new();
+        for entry in Arc::make_mut(&mut self.entries).values_mut() {
+            if entry.engine == "codex"
+                && let Ok(id) = uuid::Uuid::parse_str(&entry.native)
+            {
+                let target = (!entry.subagent).then_some(&mut entry.summary.native_name);
+                targets
+                    .entry(id)
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(target);
+            }
+        }
+        // A bounded line buffer also lets us skip malformed or oversized
+        // records without losing the rest of a long-lived account index.
+        let mut input = BufReader::new(file.take(stamp.len));
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let read = input
+                .by_ref()
+                .take(64 * 1024)
+                .read_until(b'\n', &mut line)?;
+            if read == 0 {
+                break;
+            }
+            if !line.ends_with(b"\n") && read == 64 * 1024 {
+                input.skip_until(b'\n')?;
+                continue;
+            }
+            let Ok(row) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            let Some(id) = row["id"]
+                .as_str()
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+            else {
+                continue;
+            };
+            if let Some(Some(target)) = targets.get_mut(&id)
+                && let Some(name) = row["thread_name"].as_str().and_then(codex::thread_name)
+            {
+                **target = Some(name);
+            }
+        }
+        self.names_stamp = Some(stamp);
+        Ok(())
+    }
     fn visit(&mut self, old: &Index, path: PathBuf, engine: &'static str) -> Result<()> {
         let stamp = path_stamp(&path)?;
         let entry = if old.stamps.get(&path) == Some(&stamp) {
-            old.entries.get(&path).cloned()
+            old.entries.get(&path).cloned().map(|mut entry| {
+                entry.summary.native_name = None;
+                entry
+            })
         } else {
             indexed(path.clone(), engine, &stamp, None, !old.stamps.is_empty())?
         };
@@ -625,12 +688,18 @@ impl Library {
     }
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
         let mut slot = self.files.lock().await;
+        let names = cfg.codex.join("session_index.jsonl");
         if let Some((at, data)) = &*slot
             && !refresh
             && !data.entries.is_empty()
             && at.elapsed() < Duration::from_secs(15)
         {
-            return Ok(data.entries.clone());
+            let path = names.clone();
+            if tokio::task::spawn_blocking(move || path_stamp(&path).ok()).await?
+                == data.names_stamp
+            {
+                return Ok(data.entries.clone());
+            }
         }
         let old = slot.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
         let cfg = cfg.clone();
@@ -647,6 +716,11 @@ impl Library {
                     let _ = index.visit(&old, path, engine);
                 }
             }
+            if old.stamps == index.stamps && old.names_stamp == path_stamp(&names).ok() {
+                return old;
+            }
+            // Names are optional metadata. Failure must not hide readable threads.
+            let _ = index.names(&names);
             Arc::new(index)
         })
         .await?;
@@ -730,8 +804,8 @@ impl Library {
                 },
                 cfg: config,
                 engine: entry.engine,
+                title: entry.title().to_owned(),
                 native: entry.summary.native,
-                title: entry.summary.title,
                 page,
             })
         })
@@ -929,13 +1003,13 @@ impl Library {
                                 || e.key.contains(&q)
                                 || e.engine.contains(&q)
                                 || (e.engine == "claude" && "claude code".contains(&q))
-                                || e.title.to_lowercase().contains(&q)
+                                || e.title().to_lowercase().contains(&q)
                                 || e.project.to_lowercase().contains(&q))
                     })
                     .collect::<Vec<_>>();
                 selected.sort_unstable_by(|a, b| {
                     let order = match sort.as_deref() {
-                        Some("title") => a.title.cmp(&b.title),
+                        Some("title") => a.title().cmp(b.title()),
                         Some("oldest") => a.stamp.cmp(&b.stamp),
                         Some("project") => a.project.cmp(&b.project),
                         _ => b.stamp.cmp(&a.stamp),
@@ -1047,12 +1121,13 @@ impl Library {
                     let writer_busy =
                         entry.engine == "codex" && codex::writer_busy(&cfg, &entry.native);
                     let cursor = digest(format!(
-                        "{}:{}:{}:{}:{}:{writer_busy}",
+                        "{}:{}:{}:{}:{}:{writer_busy}:{}",
                         entry.key,
                         stamp.len,
                         stamp.changed.0,
                         stamp.changed.1,
-                        recent(updated)
+                        recent(updated),
+                        entry.title()
                     ));
                     if let Some(Some(since)) = &watch
                         && *since == cursor
@@ -1077,6 +1152,9 @@ impl Library {
                     page["desktop_running"] = json!(fresh.desktop_running());
                     if entry.engine == "codex" {
                         page["writer_busy"] = json!(writer_busy);
+                        if !entry.subagent {
+                            page["name"] = json!(entry.title());
+                        }
                     }
                     if let Err(err) = check_source(&fresh, &data) {
                         page["resume_error"] = json!(err.to_string());

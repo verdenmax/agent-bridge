@@ -308,6 +308,33 @@ async def branch_while_active(b, model, session, remote):
     assert f"MOCKREPLY{n}" not in str(await remote("history",child["session"]))
 
 
+async def names_roundtrip(b,key,master):
+    """Rename through the real TUI, then through the bridge, without adding a turn."""
+    ref=next(row["thread_ref"] for row in await b.call("list") if row["session"]==key)
+    history=next(r for r in (await b.call("library"))["items"] if r["thread_ref"]==ref)
+    log=history["session"]
+    baseline=await b.call("transcript",log)
+    for name in ("From CLI","CLI 改名","Bridge lab"):
+        if name=="Bridge lab":
+            receipt=await b.call("control",key,"rename","--argument",name,"--id","title")
+            assert receipt["state"]=="accepted",receipt
+        else:
+            os.write(master,("/rename "+name).encode())
+            await asyncio.sleep(.35)
+            os.write(master,b"\r")
+        # The live name comes from Codex thread/read, independently of the archive.
+        await b.until(key,lambda v:v.get("name")==name)
+        assert next(r for r in await b.call("list") if r["session"]==key)["title"]==name
+        change=await b.call("watch",log,"--since",baseline["observation"])
+        view=change["snapshot"]
+        assert view["name"]==name and view["events"]==baseline["events"]
+        rows=(await b.call("library","--query",name))["items"]
+        assert [(r["session"],r["title"]) for r in rows]==[(log,name)]
+        baseline=view
+    assert not (await b.call("library","--query","CLI 改名"))["items"]
+    return log
+
+
 async def exercise(env, model, project, master, screen, tui):
     if INTERRUPT:
         await interrupt_original(env, model, project, master, screen, tui)
@@ -390,8 +417,7 @@ async def exercise(env, model, project, master, screen, tui):
         async def remote(*args,**kwargs):
             return await b.call(*args,state=phone,to=addr,**kwargs)
         await b.call("grant",peer,key,"--write","--decide")
-        assert (await b.call("control",key,"rename","--argument","Bridge lab","--id","title"))["state"]=="accepted"
-        assert (await b.call("history",key))["name"]=="Bridge lab"
+        original_log=await names_roundtrip(b,key,master)
         assert (await b.call("control",key,"observe","--id","subscribe"))["state"]=="accepted"
         os.write(master,b"FROMQUEUE")
         await asyncio.sleep(.35)
@@ -494,7 +520,8 @@ async def exercise(env, model, project, master, screen, tui):
         assert model.inputs[-1][-1]=="STEERPHONE"
         logs=await b.call("library","--project",str(project))
         assert logs["total"]>=2,logs
-        original=next(row for row in logs["items"] if row["title"]=="PCFIRST")
+        original=next(row for row in logs["items"] if row["session"]==original_log)
+        assert original["title"]=="Bridge lab"
         # A connected row replaces its log in the UI. Pins and forks must agree across both handles.
         assert (await b.call("pin",key,"--pinned","true"))["pinned"]
         assert next(r for r in await b.call("list") if r["session"]==key)["pinned"]
@@ -635,6 +662,18 @@ async def exercise(env, model, project, master, screen, tui):
         await shared_review(b,model,key)
         await attachment_labels(b,model,key,original["session"],image,peer,remote)
         passed("FILE02/codex")
+        last_name=(await b.call("history",key))["name"]
+        assert last_name.startswith("Live ")
+    # Neither a live TUI nor an in-memory Bridge name cache is required.
+    await stop_child(tui)
+    async with Bridge(env, project, project.parent / "reopened") as b:
+        archived=(await b.call("library","--query",last_name))["items"]
+        # A fork may contain its parent's name. Compare by native identity.
+        source=[r for r in archived if r["thread_ref"]==original["thread_ref"]]
+        assert [(r["session"],r["title"]) for r in source]==[(original_log,last_name)], (
+            last_name,original_log,[(r["session"],r["title"]) for r in archived])
+        assert (await b.call("transcript",original_log))["name"]==last_name
+    passed("NAME01/codex")
     passed("ENG01/codex ENG02/codex ENG03/codex CX01 CX02 MOD02 MOD03 SEND01/codex SEND02/codex")
 
 

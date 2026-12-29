@@ -33,6 +33,12 @@ host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh�
 
 双端浏览器还会模拟新目录信号早于旧请求返回的情况，检查旧列表不会覆盖新模型。真实终端通过本机模拟模型服务测量协议与动作。真实 Antigravity 未登录时只能验证握手、命令和拒绝路径。成功的云端任务和跨端接力需另行核实。
 
+### Codex 名称一致性
+
+NAME01/codex 在下面三组版本运行同一个真实终端流程。先缓存历史页，再用 CLI 的 /rename 连续改两次，最后从 Bridge 发出改名命令。独立核对原生线程名称、已连接列表、按新名称搜索、旧名称失效和日志 watch 的消息不变。测试终端结束后，新启动的 Bridge 仅从磁盘恢复最后一次名称。CLI 交互只作用于准入用的临时终端。
+
+LIB01 用同 ID 的 Claude 与归档 Codex 检查跨引擎隔离、损坏尾行、空名称、排序和删除索引后的回退。UI15 在已有草稿的打开页面单独更新名称索引，核对标题和侧栏同步、草稿保留。
+
 ### Codex 混合版本
 
 基线用 CLI 0.177.4 自带的共享服务。每次启动均核对 cliVersion 和 appServerVersion，包括 macOS 和 Android 模拟器所用的基线。Linux 完整准入还需两个独立的升级包，先在临时 HOME 内启动指定服务，再启动旧 CLI。三种组合复用发言、工具和中断断言。
@@ -89,9 +95,9 @@ TASK02 用同一空任务模拟 Codex 提前退出、返回无效或截断数据
 | host | 34 | 生产二进制、真实本机 Iroh 两端、ACP 子进程夹具、重启和伪造字段拒绝 |
 | agy-shared | 3 | 真 CLI 空目录、无服务器及认证拒绝。正向参数与交互终端使用替身 |
 | agy | 2 | 真 agy ACP 握手、无凭据时创建会话被拒 |
-| codex、codex-tool、codex-interrupt | 26 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
-| codex-updated、codex-updated-tool、codex-updated-interrupt | 26 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
-| codex-180、codex-180-tool、codex-180-interrupt | 26 | 同一组终端与交互断言，校验实际共享服务为 0.180.0 |
+| codex、codex-tool、codex-interrupt | 27 | 原版交互终端、真实共享服务、模拟 Responses、回显 MCP |
+| codex-updated、codex-updated-tool、codex-updated-interrupt | 27 | 旧 CLI 连接已独立更新的共享服务，复用全部 Codex 断言 |
+| codex-180、codex-180-tool、codex-180-interrupt | 27 | 同一组终端与交互断言，校验实际共享服务为 0.180.0 |
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 21 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
@@ -99,7 +105,7 @@ TASK02 用同一空任务模拟 Codex 提前退出、返回无效或截断数据
 | screens | 26 | Chromium 双视窗、确认、首次使用教程、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
 | relay | 5 | [独立中继](components/relay.md)的兑换、时间与流量边界、实时隔离及双机手机扫码 |
-| 合计 | 223 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+| 合计 | 226 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
 
 手机设置准入暂缓电脑授权，检查本机仍可关闭提醒，电脑选择和系统权限的行位置保持不变。延迟切机的断开回执，检查旧工作区已隐藏、切换提示可见且配对页未闪现。
 

@@ -181,6 +181,17 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await remote("create","--harness","claude","--fork",foreign["session"],"--id","wrong-fork"))["detail"]=="STALE_BINDING"
     assert foreign["can_resume"] and not foreign["same_project"] and local["same_project"]
     assert [r["title"] for r in (await remote("library","--sort","title"))["items"]]==["Find me","Foreign"]
+    # Same native UUID in another engine. Only the Codex archive adopts the name.
+    names=root/".codex"/"session_index.jsonl"
+    def name_line(title):
+        return json.dumps(dict(id=native,thread_name=title,updated_at="2026-01-01T00:00:00Z"))+"\n"
+    names.write_text(name_line("old")+name_line("Zulu")+name_line(" ")+'{"id":')
+    renamed=(await remote("library","--sort","title"))["items"]
+    assert [r["title"] for r in renamed]==["Foreign","Zulu"]
+    assert renamed[1]["session"]==local["session"] and renamed[1]["updated"]==local["updated"]
+    assert (await remote("transcript",local["session"]))["name"]=="Zulu"
+    names.unlink()
+    assert (await remote("library","--query","find"))["items"][0]["title"]=="Find me"
     ordered=(await remote("library","--sort","oldest"))["items"]
     assert ordered[0]["updated"]<=ordered[1]["updated"]
     await remote("library","--sort","bad",error="BAD_INPUT")

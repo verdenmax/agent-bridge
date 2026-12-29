@@ -4142,7 +4142,11 @@ function historyPanel(search,filtersState,initial=filtersState){
     // Retire a slower request so its failure cannot cover the newer rows.
     const restored=firstRead&&latestPins.read>firstRead;
     if(restored){++seq;firstRead=0;loading=false;redraw=true;}
-    const changed=!loading&&changedPins(rows,previous);
+    // A CLI rename can change search membership and title order without
+    // changing the rollout timestamp. Re-query retained or filtered pages.
+    const titles=new Map(page.items.map(r=>[r.session,r.title]));
+    const changed=!loading&&(changedPins(rows,previous)||
+      rows.some(r=>titles.has(r.session)&&titles.get(r.session)!==r.title));
     if(!loading&&(retry?.depth>60||!recent&&activityChanged(activeRows,pinPoll)))return load(0,pageDepth(),true);
     if(!loading&&(restored||changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
@@ -4298,6 +4302,12 @@ function historyRow(row){
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
+  if(page.name&&page.name!==row.title){
+    row.title=page.name;
+    // A selected log may be outside the recent activity page.
+    sidebar?.load(0,undefined,true);
+    drawer?.panel?.load(0,undefined,true);
+  }
   const ended=(row.desktop_running||desktopBusy(row))&&page.desktop_running===false;
   row.desktop_running=!!page.desktop_running;
   row.updated=page.updated||row.updated;

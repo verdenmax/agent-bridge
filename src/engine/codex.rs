@@ -461,13 +461,19 @@ pub async fn list(cfg: &Config, observers: Option<&Observers>) -> Result<Vec<Inf
         info.project = Some(cwd);
         info.title = t["name"]
             .as_str()
-            .or_else(|| t["preview"].as_str().map(files::title_preview))
-            .filter(|s| !s.is_empty())
-            .map(|s| clean(s).chars().take(110).collect());
+            .and_then(thread_name)
+            .or_else(|| t["preview"].as_str().and_then(thread_name));
         info.updated = t["updatedAt"].as_u64().and_then(|t| t.checked_mul(1000));
         out.push(info);
     }
     Ok(out)
+}
+pub(super) fn thread_name(raw: &str) -> Option<String> {
+    let title: String = clean(files::title_preview(raw.trim()))
+        .chars()
+        .take(110)
+        .collect();
+    (!title.trim().is_empty()).then_some(title)
 }
 // codex-tui 0.177.4 can advertise source=vscode on a shared server.
 fn user_thread(t: &Value) -> bool {

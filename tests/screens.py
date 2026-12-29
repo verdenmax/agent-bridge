@@ -1336,6 +1336,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await expect(pc.locator("#reviewer")).to_have_value("")
         await expect(pc.locator("#sessionTitle")).to_have_text("Start 0")
+        # Native renames change only the name index. No activity, user message
+        # or manual refresh should be needed to replace the open history title.
+        names_file=b.project/".codex"/"session_index.jsonl"
+        names_file.write_text(json.dumps({"id":"00000000-0000-4000-8000-000000000000",
+                                         "thread_name":"CLI 改名","updated_at":"2026-01-02T04:00:00Z"})+"\n")
+        await expect(pc.locator("#sessionTitle")).to_have_text("CLI 改名",timeout=12000)
+        await expect(links.filter(has_text="CLI 改名")).to_have_count(1)
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
+        names_file.unlink()
+        await expect(pc.locator("#sessionTitle")).to_have_text("Start 0",timeout=12000)
+        await expect(links.filter(has_text="Start 0")).to_have_count(1)
         await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
         await expect(pc.locator("#live")).to_be_hidden()
         await expect(pc.locator("#messages time")).to_have_count(1)
