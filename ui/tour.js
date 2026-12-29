@@ -206,7 +206,13 @@ const tour=(()=>{
       const text=typeof step.text==="function"?step.text():step.text,progress=step.progress();
       if(description.textContent!==text)description.textContent=text;
       if(counter.textContent!==progress)counter.textContent=progress;
-      if(anchor.id==="drawerFiles"||anchor.id==="computerPicker")anchor.scrollIntoView({block:"end"});
+      layer.toggleAttribute("data-zoomed",window.visualViewport?.scale>1);
+      if(anchor.id==="drawerFiles"||anchor.id==="computerPicker"){
+        // Scroll only the sheet. scrollIntoView also moves a zoomed viewport
+        // back to this row on every pan.
+        const pane=$("dialogBody");
+        pane.scrollTop+=anchor.getBoundingClientRect().bottom-pane.getBoundingClientRect().bottom;
+      }
       position(layer,anchor);
       // A sliding drawer moves the target without resizing it.
       if(host.getAnimations?.().some(animation=>animation.playState==="running"))schedule();
@@ -333,8 +339,10 @@ const tour=(()=>{
     // action menu. Its picker still owns the normal maximum height.
     card.removeAttribute("data-wide");
     card.style.width=Math.min(336,width-2*edge)+"px";
+    const body=card.firstElementChild,meta=body.firstElementChild,title=meta.nextElementSibling;
+    meta.hidden=false;
     const buttons=card.lastElementChild.offsetHeight;
-    const needed=card.firstElementChild.scrollHeight+buttons+gap+edge;
+    const needed=body.scrollHeight+buttons+gap+edge;
     if(menu){
       const natural=anchor.scrollHeight+anchor.offsetHeight-anchor.clientHeight;
       const limit=Math.max(66,bottom-box.top-needed); // keep at least one action
@@ -359,16 +367,23 @@ const tour=(()=>{
     Object.assign(ring.style,{left:box.left-origin.left-3+"px",top:box.top-origin.top-3+"px",
       width:box.width+6+"px",height:box.height+6+"px"});
     card.style.width=w+"px";
-    // Keep a scrollable line above the buttons under extreme magnification.
-    const limit=Math.min(height-2*edge,beside?height:Math.max(buttons+36,room-gap-edge));
-    card.querySelector(".tourMeta").hidden=limit<120;
-    card.style.maxHeight=limit+"px";
+    // Measure at the final width. Large controls can wrap even when the
+    // viewport itself isn't narrow. Keep the title ahead of the counter.
+    const available=height-2*edge;
+    const limit=Math.min(available,beside?height:Math.max(buttons+36,room-gap-edge));
+    const minimum=()=>title.offsetTop+title.offsetHeight+(wide?0:card.lastElementChild.offsetHeight);
+    meta.hidden=limit<120||minimum()>limit;
+    card.style.maxHeight=Math.min(available,Math.max(limit,minimum()))+"px";
     const h=card.offsetHeight;
     const aligned=above?box.top-gap-h:box.bottom+gap;
     const top=clamp(y+edge,preview?bottom-edge-h:beside?cy-h/2:aligned,bottom-edge-h);
     card.style.left=left-origin.left+"px";
     card.style.top=top-origin.top+"px";
-    card.dataset.side=beside?(before?"left":"right"):above?"top":"bottom";
+    // A short screen can force the card across its target. Panning can
+    // also move the target away completely. In either case omit the arrow.
+    const overlaps=left<box.right&&left+w>box.left&&top<box.bottom&&top+h>box.top;
+    if(overlaps||cx<x||cx>right||cy<y||cy>bottom)delete card.dataset.side;
+    else card.dataset.side=beside?(before?"left":"right"):above?"top":"bottom";
     card.style.setProperty("--tip",clamp(20,beside?cy-top:cx-left,(beside?h:w)-20)+"px");
   }
   return {paired,ready,replay,stop,interrupt,active:()=>!!run};

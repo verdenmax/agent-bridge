@@ -1579,7 +1579,9 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   background:transparent;color:var(--ink);pointer-events:none;z-index:50;font:400 15px/1.55 system-ui;text-align:left;
   --tour-tint:#345cca
 }
-.mobile #modal:has(#tour) #dialogBody{touch-action:pinch-zoom}
+.mobile #modal:has(#tour:not([data-zoomed])) #dialogBody{touch-action:pinch-zoom}
+/* Keep the sheet still but allow a magnified viewport to pan over it. */
+.mobile #modal:has(#tour[data-zoomed]) #dialogBody{overflow:hidden;overscroll-behavior:auto}
 #tour::backdrop{background:transparent;pointer-events:none}
 #tour .tourRing{
   position:absolute;border-radius:16px;box-shadow:0 0 0 2px var(--tour-tint),0 0 0 150vmax rgb(15 21 34 / .38)
@@ -1588,7 +1590,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   position:absolute;display:flex;flex-direction:column;background:var(--surface);border-radius:22px;
   box-shadow:0 8px 36px #0002,0 2px 6px #0001;pointer-events:auto;outline:none
 }
-#tour .tourCard::before{
+#tour .tourCard[data-side]::before{
   content:"";position:absolute;top:-7px;left:var(--tip);width:16px;height:16px;border-radius:3px;
   transform:translateX(-50%) rotate(45deg);background:var(--surface)
 }
@@ -1601,7 +1603,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 #tour .tourMeta span:last-child{flex:none;font-variant-numeric:tabular-nums}
 #tour strong{display:block;color:var(--ink);font-size:18px;font-weight:600;margin:8px 0 4px}
 #tour .tourButtons{display:flex;justify-content:space-between;padding:12px;gap:8px;flex:none}
-#tour .tourButtons button{padding:0 15px;min-height:48px;width:auto;border-radius:24px;font:500 15px/1.4 system-ui;justify-content:center;text-align:center}
+#tour .tourButtons button{
+  padding:0 15px;min-height:48px;min-width:48px;width:auto;border-radius:24px;font:500 15px/1.4 system-ui;
+  justify-content:center;text-align:center;white-space:normal;text-wrap:balance
+}
 #tour .tourButtons button.primary{margin-left:auto;background:var(--ink);color:var(--surface)}
 #tour .tourButtons .quiet{color:var(--muted)}
 #tour .tourCard[data-wide]{flex-direction:row}
@@ -1610,7 +1615,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 #tour .tourCard[data-narrow] .tourContent{padding:6px 8px 0}
 #tour .tourCard[data-narrow] strong{margin:2px 0}
 #tour .tourCard[data-narrow] .tourButtons{gap:2px;padding:4px 2px}
-#tour .tourCard[data-narrow] .tourButtons button{flex:1;min-width:0;padding:0;border-radius:14px;white-space:normal;text-wrap:balance}
+#tour .tourCard[data-narrow] .tourButtons button{flex:1;min-width:0;padding:0;border-radius:14px}
 #choicePanel:has(.tourCard[data-narrow]) .actionRow{padding-inline:0;text-align:center}
 #choicePanel:has(.tourCard[data-narrow]) .actionRow :is(svg,kbd){display:none}
 @media(prefers-color-scheme:dark){

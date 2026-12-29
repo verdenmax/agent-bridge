@@ -423,6 +423,25 @@ class Device:
             const row=document.querySelector("#modal .fileEntry"),tip=document.querySelector("#modal .tourCard");
             return row&&tip&&row.getBoundingClientRect().bottom<tip.getBoundingClientRect().top;
         }""")
+        # Pinch magnification leaves the layout viewport unchanged. With large
+        # text the actions must fit, even when Close is outside the visible area.
+        zoom=await page.context.new_cdp_session(page)
+        try:
+            await guide.locator("button").evaluate_all("nodes=>nodes.forEach(b=>b.style.fontSize='30px')")
+            await zoom.send("Emulation.setPageScaleFactor",{"pageScaleFactor":1.65})
+            await page.wait_for_function("""()=>{
+                const card=document.querySelector("#tour .tourCard"),v=visualViewport;
+                return v.width<250&&$("close").getBoundingClientRect().left>v.offsetLeft+v.width&&
+                    card.getBoundingClientRect().right<=v.offsetLeft+v.width&&card.scrollWidth<=card.clientWidth&&
+                    getComputedStyle(card,"::before").content==="none";
+            }""")
+            await touch_targets(page,"#tour button")
+        finally:
+            await zoom.send("Emulation.setPageScaleFactor",{"pageScaleFactor":1})
+            await zoom.detach()
+            await guide.locator("button").evaluate_all("nodes=>nodes.forEach(b=>b.style.fontSize='')")
+        await page.wait_for_function("""()=>visualViewport.scale===1&&
+            getComputedStyle(document.querySelector("#tour .tourCard"),"::before").content!=="none" """)
         await page.locator("#modal .fileEntry").first.click(button="right")
         await expect(page.locator("#choicePanel")).to_be_hidden()
         await tap("files","#close")
