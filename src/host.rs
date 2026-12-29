@@ -335,7 +335,7 @@ impl Host {
         // preference, never as evidence that the engine offers this model.
         if options.is_empty()
             && defaults["harness"] == "antigravity"
-            && let Some(id) = defaults["model"].as_str().filter(|id| identifier(id))
+            && let Some(id) = defaults["model"].as_str().filter(|id| model_id(id))
         {
             let levels: Vec<_> = defaults["effort"]
                 .as_str()
@@ -1426,6 +1426,7 @@ impl Host {
                         | "CLAUDE_UNSUPPORTED_PROTOCOL"
                         | "CLAUDE_INBOX_UNAVAILABLE"
                         | "AGY_MODEL_UNCONFIRMED"
+                        | "AGY_MODE_CHANGED"
                         | "CODEX_PREFLIGHT_FAILED"
                         | "CODEX_IO_FAILED"
                         | "CODEX_OUTPUT_CLOSED"

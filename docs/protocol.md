@@ -141,6 +141,7 @@ watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图
 |---|---|---|
 | rejected | HARNESS_UNAVAILABLE、HARNESS_DENIED、HARNESS_START_FAILED | 未找到程序、无权启动、启动失败 |
 | rejected | CODEX_PREFLIGHT_FAILED、CLAUDE_INBOX_UNAVAILABLE、AGY_MODEL_UNCONFIRMED | 会话预检、收件箱连接或发言前的模型切换失败。未发送正文，已请求的模型切换可能生效 |
+| rejected | AGY_MODE_CHANGED | 切换模型或强度后，无法确认原权限模式仍然有效。未发正文。现有连接需重新确认模式 |
 | rejected | CODEX_EXITED、CODEX_OUTPUT_CLOSED、CODEX_IO_FAILED、CODEX_OPEN_TIMEOUT | 启动后提前退出、输出关闭、通信错误、建立会话超时 |
 | rejected | CODEX_INVALID_RESPONSE、CODEX_TRUNCATED、CODEX_OVERSIZE、CODEX_NO_THREAD、CODEX_INVALID_THREAD | 启动响应格式、完整性、大小或线程信息不符合协议 |
 | rejected | CODEX_INIT_REFUSED、CODEX_THREAD_REFUSED、CODEX_AUTH_REQUIRED、CODEX_MODEL_UNAVAILABLE、WRITER_BUSY | 引擎明确拒绝初始化、打开会话、身份、模型或写入 |
@@ -174,6 +175,8 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥。user 与 auto_review 请求工作区写入、按需审批及相应审批人。Windows 沙箱未配置或需要更新时，改用 readOnly，保留按需审批。full_access 请求完全访问、不发起审批。仅在 actions 含 permission 时提供预设。远程还需整机、写入、决策和单独的 sandbox 授权。catalog、scope_only 和 devices 的 sandbox 是设备授权，engine_settings.sandbox 是引擎观察值。两者不相互推导。Codex 返回 CODEX_PERMISSION_UNCONFIRMED 表示无法核实沙箱可用性或引擎未确认请求的权限，消息尚未发送。
 
 受管 Claude 和 ACP 的 history 与 watch 快照可带 `model_revision`。这是当前模型选项的变化标记。标记发生改变时重新读取 `models`，丢弃此前尚在途的旧目录。缺少该字段的主机仍可按原有方式读取。模型标记不代表授权。
+
+受管 Antigravity 需要重新确认模式时，列表带 `readonly_reason: "AGY_MODE_CHANGED"`，快照带 `mode_confirmation_required: true`。仅当 actions 仍含 mode 时可用 `control mode` 重新确认。没有切换权的设备直接调用会收到 `DENIED`。确认不会重发被拒的消息。
 
 受管 Antigravity 的追加指令收到迟到的拒绝或丢失回执时，历史中的原用户行可带 `delivery: rejected` 或 `delivery: unknown`。该字段描述引擎的后续处理，原派发回执仍为 `submitted`。字段缺失不保证已被接受。客户端不要把状态文字拼进原文或自动重发。
 

@@ -777,7 +777,71 @@ async def acp_options(b,remote,root):
     await b.until(key,lambda s:not s["active_turn"] and "mixed b low plan" in str(s))
     assert await remote("models",key)==dict(before,current="b")
     await b.call("close",key)
+    await acp_negotiation(b,remote,root)
     gate.unlink()
+
+async def acp_negotiation(b,remote,root):
+    gate=root/"acp-startup"
+    # Model selection does not authorize switching out of plan mode. Keep the
+    # new observation, block all prompts and require an explicit confirmation.
+    for field in ("model","thought_level","refused"):
+        case="mode-drift-"+field
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        await b.call("control",key,"mode","--argument","plan","--id",case+"-plan")
+        selection=("--model","b","--effort","high")
+        op=("send",key,"unsent",*selection,"--id",case)
+        receipt=await remote(*op)
+        assert (receipt["state"],receipt["detail"])==("rejected","AGY_MODE_CHANGED")
+        assert receipt==await remote("status",case)==await remote(*op)
+        state=await remote("history",key)
+        assert state["mode_confirmation_required"] and state["engine_settings"]["permission_mode"]=="auto"
+        if field=="model":assert state["engine_settings"]["effort"]=="low"
+        row=next(r for r in await remote("list") if r["session"]==key)
+        assert row["readonly_reason"]=="AGY_MODE_CHANGED" and not {"mode","send","send_with_model","compact"}.intersection(row["actions"])
+        confirm=("control",key,"mode","--argument","auto","--id",case+"-confirm")
+        await remote(*confirm,error="DENIED")
+        assert (await remote("send",key,"plain","--id",case+"-plain"))["detail"]=="AGY_MODE_CHANGED"
+        assert (await b.call("control",key,"compact","--id",case+"-compact"))["detail"]=="AGY_MODE_CHANGED"
+        assert not (await remote("history",key))["events"]
+        assert (await b.call(*confirm))["state"]=="accepted"
+        assert (await remote("send",key,"reviewed","--id",case+"-done"))["state"]=="submitted"
+        await b.until(key,lambda s:not s["active_turn"] and not s.get("mode_confirmation_required"))
+        await b.call("close",key)
+        if field=="model":
+            failed=await b.call("create","--harness","antigravity",*selection,"--id",case+"-create")
+            assert (failed["state"],failed["detail"])==("rejected","AGY_MODE_CHANGED")
+
+    # Method-not-found retires only the failed setter for this ACP process.
+    cases=["missing-config","legacy-missing-model","legacy-missing-config"]
+    for case in cases:
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        model=("send",key,"select","--model","b","--id")
+        mode=("control",key,"mode","--argument","plan","--id")
+        op=mode if case=="legacy-missing-config" else model
+        for attempt in ("1","2"):
+            assert (await b.call(*op,case+attempt))["detail"]=="UNSUPPORTED"
+        actions=next(r for r in await b.call("list") if r["session"]==key)["actions"]
+        assert {"send","models","history"}.issubset(actions)
+        assert ("mode" in actions)==(case=="legacy-missing-model")
+        assert ("send_with_model" in actions)==(case=="legacy-missing-config")
+        assert (await remote("models",key))["models"]==["a","b"]
+        if "mode" in actions:assert (await b.call(*mode,case+"-plan"))["state"]=="accepted"
+        send=model if "send_with_model" in actions else ("send",key,"plain","--id")
+        assert (await b.call(*send,case+"-ok"))["state"]=="submitted"
+        await b.until(key,lambda s:not s["active_turn"] and s["stop_reason"]=="end_turn")
+        await b.call("close",key)
+    assert (root/"missing-methods").read_text().splitlines()==cases
+
+    gate.write_text("aliases")
+    key=(await b.call("new"))["session"]
+    options=await remote("models",key)
+    assert options["models"]==["a","provider:opus[1m]"] and options["options"][0]["efforts"]==["low","high"]
+    assert (await remote("history",key))["modes"]==["default","plan","auto"]
+    await remote("send",key,"alias","--model","provider:opus[1m]","--id","acp-alias")
+    await b.until(key,lambda s:not s["active_turn"] and "used provider:opus[1m]" in str(s))
+    await b.call("close",key)
 
 async def acp_question(b,remote,key):
     # An acknowledgement of the second prompt cannot complete the first.

@@ -250,7 +250,7 @@ const pickers=(()=>{
     if(flags.modes?.length){
       items.push(list(flags.modes.filter(key=>Object.hasOwn(acpModes,key)).map(key=>{
         const [name,detail]=acpModes[key];
-        return row(name,detail,()=>{close();if(key!==flags.activeMode)subscribe("mode",key);},key===flags.activeMode);
+        return row(name,detail,()=>{close();if(flags.confirmMode||key!==flags.activeMode)subscribe("mode",key);},key===flags.activeMode);
       }),"会话模式"));
     }else if(flags.edit){
       const selected=mode.value||mode.dataset.active;

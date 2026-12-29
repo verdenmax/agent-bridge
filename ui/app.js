@@ -83,6 +83,7 @@ Object.assign(errors,{
   CLAUDE_UNSUPPORTED_PROTOCOL:"Claude Code 没有确认控制协议，消息未发送。请检查 CLI。",
   CLAUDE_INBOX_UNAVAILABLE:"无法连接 Claude Code 的消息收件箱，消息尚未发送。请检查原终端。",
   AGY_MODEL_UNCONFIRMED:"Antigravity 未确认配置变更。消息尚未发送，请重新连接后核对设置。",
+  AGY_MODE_CHANGED:"调整模型或推理强度后，Antigravity 未保持原权限模式。消息未发送，请核对权限。",
   CODEX_PREFLIGHT_FAILED:"读取 Codex 会话状态失败，本次操作尚未发送。请稍后重试。",
   CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
   CODEX_HISTORY_OVERSIZE:"单条历史记录过大，无法继续向前翻页。可以在原终端查看，不影响发送新消息。",
@@ -145,7 +146,9 @@ const has=action=>current?.actions.includes(action)&&
   !(mobile&&catalog?.write===false&&!readAction(action))&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
-const liveSendable=()=>has("send_peer")||has(snapshot?.active_turn?"steer":"send");
+const modeCheck=()=>current?.engine==="antigravity"&&
+  (current.readonly_reason==="AGY_MODE_CHANGED"||!!snapshot?.mode_confirmation_required);
+const liveSendable=()=>!modeCheck()&&(has("send_peer")||has(snapshot?.active_turn?"steer":"send"));
 const json = value=>JSON.stringify(value);
 // A delayed device-directory reply tells us nothing about the remote computer.
 const localTimeout={
@@ -1018,7 +1021,9 @@ function sessionSettings(){
   const sandbox=["readOnly","read-only"].includes(native.sandbox)?"只读沙箱":"";
   const noApproval=native.approval_policy==="never"?[full?"完全访问":"",policy,sandbox].filter(Boolean).join(" · "):"";
   const reviewText=[reviewer==="full_access"?"完全访问":reviewer==="user"?"由我审批":reviewer?"Approve for me":"",policy,sandbox].filter(Boolean).join(" · ");
-  const permission=current?.engine==="antigravity"?acpModes[native.permission_mode]?.[0]:({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
+  const permission=current?.engine==="antigravity"?native.permission_mode&&
+    (Object.hasOwn(acpModes,native.permission_mode)?acpModes[native.permission_mode][0]:"未知权限模式"):
+    ({default:"默认权限",auto:"自动模式",plan:"计划模式",acceptEdits:"接受编辑",bypassPermissions:"跳过权限检查",dontAsk:"不询问"})[native.permission_mode];
   return {model,modelName,effort,modelText,reviewText,reviewer,permission,strength,sandbox,noApproval};
 }
 function showSettings(){
@@ -1140,7 +1145,7 @@ $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
   const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),
     modes:has("mode")&&!mode.disabled&&!snapshot?.active_turn?snapshot?.modes:null,activeMode:snapshot?.engine_settings?.permission_mode,
-    noDecide:mobile&&catalog?.decide===false,
+    confirmMode:modeCheck(),noDecide:mobile&&catalog?.decide===false,
     subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving"),
     reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value,withdrawn:withdrawnReview});
   const captured=state();
@@ -1340,6 +1345,8 @@ function controls(){
       active&&has("steer")?"追加到当前轮次…":has("send_peer")?"发送协作消息…":"发送消息…";
     if(ready&&mobile&&catalog?.write===false&&!sendable&&($("text").value||count))
       message="当前设备仅可查看，草稿已保留。请在电脑上授予发送权限。";
+    else if(ready&&modeCheck())message=has("mode")?
+      "权限模式已变化，请点权限按钮重新确认后再发送。":"权限模式已变化，请在电脑上核对权限后再发送。";
   }
   if(typingOffline===version)$("text").placeholder="正在重连，可继续写草稿…";
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
@@ -1862,20 +1869,22 @@ async function watch(session,active,initialText=""){
           !sameReading(observed,liveSettings||snapshot?.engine_settings))
           liveSettings={...observed};
         const changedCatalog=data.snapshot.model_revision!==snapshot?.model_revision;
+        const acpChange=current.engine==="antigravity"&&snapshot&&
+          (changedCatalog||data.snapshot.mode_confirmation_required!==snapshot.mode_confirmation_required);
         const changedOptions=changedCatalog||
           current.engine==="antigravity"&&observed?.model&&
             (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
         // An outdated list cannot validate a draft. Keep the requested value
         // until the new catalog confirms it or the user explicitly clears it.
-        if(changedCatalog)installModels([]);
+        if(changedCatalog){catalogModel="";installModels([]);}
         if(changedOptions)models(session,version);
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         else if(resolving?.length&&snapshot.pending?.length)
           snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
         draw(snapshot,settled);
         if(availability)renderList();
-        if(changed||availability)refresh();
+        if(changed||availability||acpChange)refresh();
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       backoff=900;
@@ -2533,7 +2542,7 @@ function sendFollowup(q,text){
   return submit(active&&has("steer")?"steer":"send",{key,text});
 }
 async function submit(op,reply){
-  if(!sessionReady()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
+  if(!sessionReady()||modeCheck()||busy.has(current.session)||desktopBusy(current)||writerBusy(current,snapshot))return;
   if(op!=="interrupt"&&(fileCheck||mobile&&phone.recording()))return;
   const source=current;
   let session=source.session;
@@ -3816,7 +3825,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       try{await commit();}
       catch(e){
         if(!open())return;
-        if(e.message.startsWith("HARNESS_")||["BAD_MODEL","BAD_EFFORT","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
+        if(e.message.startsWith("HARNESS_")||["BAD_MODEL","BAD_EFFORT","AGY_MODE_CHANGED","CODEX_MODELS_FAILED","CODEX_MODELS_TIMEOUT"].includes(e.message)){
           section.open=true;
           showAvailability(true);
         }

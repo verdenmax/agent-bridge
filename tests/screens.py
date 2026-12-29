@@ -1268,6 +1268,27 @@ async def check_acp_history(b, link, browser):
         await page.locator("#send").click()
         await expect(page.locator("#messages")).to_contain_text("used a",timeout=11000)
         assert (root/"calls").read_text().splitlines()==["from-history a"]
+        # A setter can implicitly replace the current permission mode. The
+        # checked option still needs an explicit confirmation in that case.
+        (root/"acp-startup").write_text("mode-drift-model")
+        changed=(await b.call("new"))["session"]
+        await page.locator(f'[data-session="{changed}"]:visible').first.click(timeout=10000)
+        await page.locator("#text").fill("check permissions")
+        await page.locator("#modelPicker").click()
+        await page.locator('#choicePanel [data-model="b"]').click()
+        await page.locator("#send").click()
+        await expect(page.locator("#draftError")).to_contain_text("重新确认")
+        await expect(page.locator("#text")).to_have_value("check permissions")
+        await expect(page.locator("#send")).to_be_disabled()
+        await expect(page.locator("#policy")).to_have_attribute("title","自动模式")
+        await page.locator("#policy").click()
+        await page.locator('#choicePanel [aria-checked="true"]').click()
+        await page.locator("#modal").get_by_text("确认",exact=True).click()
+        await expect(page.locator("#send")).to_be_enabled()
+        assert (root/"calls").read_text().splitlines()==["from-history a"]
+        await page.locator("#send").click()
+        await expect(page.locator("#messages")).to_contain_text("used b")
+        assert (root/"calls").read_text().splitlines()==["from-history a","check permissions b"]
     finally:
         await page.close()
 

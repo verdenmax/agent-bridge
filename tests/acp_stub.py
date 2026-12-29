@@ -37,7 +37,11 @@ def config():
     def select(key,current,values):
         return dict(id=key,type="select",currentValue=current,options=[dict(value=v,name=v) for v in values])
     permission=select("mode",access,["default","plan","auto"])
-    if mode=="legacy-mode":return [permission,select("thought_level",strength,["low","high"])]
+    if mode.startswith("legacy-"):return [permission,select("thought_level",strength,["low","high"])]
+    if mode=="aliases":
+        return [select("model",model,["a","provider:opus[1m]","-invalid"]),
+                select("mode",access,["default","plan","plan","plan","auto"]),
+                select("thought_level",strength,["low","low","high"])]
     result=[select("model",model,["a","b"]),permission]
     if model=="b" or mode=="model-drift":result.append(select("thought_level",strength,["low","high"]))
     return result
@@ -47,6 +51,11 @@ mode=Path("acp-startup").read_text() if Path("acp-startup").exists() else ""
 for line in sys.stdin:
     req = json.loads(line)
     method, key, p = req.get("method"), req.get("id"), req.get("params", {})
+    if (mode in ("missing-config","legacy-missing-config") and method=="session/set_config_option"
+            or mode=="legacy-missing-model" and method=="session/set_model"):
+        with (home/"missing-methods").open("a") as f:print(mode,file=f)
+        output(id=key,error=dict(code=-32601,message="unsupported"))
+        continue
     if method == "initialize":
         if mode=="bad-initialize":
             print("private local diagnostic",flush=True)
@@ -118,13 +127,13 @@ for line in sys.stdin:
                 update=dict(sessionUpdate="config_option_update",configOptions=[])))
             output(id=key,result=dict(sessionId=sid))
             continue
-        if mode in ("options","model-drift","lost-mode") or mode.startswith("duplicate-"):
+        if mode in ("options","model-drift","lost-mode","aliases","missing-config") or mode.startswith(("duplicate-","mode-drift-")):
             event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="unrelated")])
             output(id=key,result=dict(sessionId=sid,configOptions=config()))
             continue
         result=dict(sessionId=sid,models=dict(currentModelId=model,
                     availableModels=[dict(modelId=m) for m in ("a","b")]))
-        if mode=="legacy-mode":result["configOptions"]=config()
+        if mode.startswith("legacy-"):result["configOptions"]=config()
         output(id=key,result=result)
     elif method=="session/set_config_option":
         choice=next(r for r in config() if r["id"]==p["configId"])
@@ -155,6 +164,11 @@ for line in sys.stdin:
         if p["configId"]=="thought_level":
             strength=p["value"]
             if mode=="model-drift":model="a"
+        if mode=="mode-drift-"+p["configId"]:access="auto"
+        if mode=="mode-drift-refused" and p["configId"]=="model":
+            event("current_mode_update",currentModeId="auto")
+            output(id=key,error=dict(code=-32602,message="refused"))
+            continue
         output(id=key,result=dict(configOptions=config()))
     elif method == "session/set_model":
         if mode=="lost-model": sys.exit(1)

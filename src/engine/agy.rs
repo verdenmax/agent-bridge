@@ -268,6 +268,11 @@ pub async fn probe(cfg: &Config) -> Result<Value> {
 #[derive(Default, Clone)]
 struct Metadata {
     options: Options,
+    // Keep setter availability and outstanding permission checks separate
+    // from a catalog that the agent can replace at any point.
+    config_missing: bool,
+    legacy_missing: bool,
+    mode_changed: bool,
     title: Option<String>,
     usage: Option<Value>,
     commands: Vec<&'static str>,
@@ -353,6 +358,9 @@ impl View {
         out["current_model"] = json!(self.meta.options.current);
         out["model_revision"] = json!(self.meta.options.revision);
         out["engine_settings"] = self.meta.options.settings();
+        if self.meta.mode_changed {
+            out["mode_confirmation_required"] = json!(true);
+        }
         if !self.meta.options.modes.is_empty() {
             out["modes"] = json!(self.meta.options.modes);
         }
@@ -627,7 +635,7 @@ impl Managed {
     }
     pub async fn models(&self) -> Vec<Value> {
         let v = self.view.lock().await;
-        if v.dead {
+        if v.dead || !v.meta.can_select_model() {
             return vec![];
         }
         v.meta.options.models.clone()
@@ -649,16 +657,18 @@ impl Managed {
             }
             "active"
         } else {
-            ops.push("send");
-            ops.extend(&v.meta.commands);
-            if !v.meta.options.modes.is_empty() {
+            if !v.meta.config_missing && !v.meta.options.modes.is_empty() {
                 ops.push("mode");
             }
-            if self.supports_upload() {
-                ops.push("upload")
-            }
-            if !v.meta.options.models.is_empty() {
-                ops.push("send_with_model")
+            if !v.meta.mode_changed {
+                ops.push("send");
+                ops.extend(&v.meta.commands);
+                if self.supports_upload() {
+                    ops.push("upload")
+                }
+                if v.meta.can_select_model() && !v.meta.options.models.is_empty() {
+                    ops.push("send_with_model")
+                }
             }
             "idle"
         };
@@ -686,7 +696,7 @@ impl Managed {
             thread_ref: Some(binding("ref", "antigravity", &self.native)),
             session: self.key.clone(),
             engine: "antigravity",
-            readonly_reason: None,
+            readonly_reason: v.meta.mode_changed.then_some("AGY_MODE_CHANGED"),
             actions: ops,
             state: state.into(),
         }
@@ -758,6 +768,7 @@ async fn drive(
                                 Op::Send{model,effort,..}=>meta.apply(p,&id,model.as_deref().unwrap_or(""),effort.as_deref().unwrap_or("")).await,
                                 Op::Control{command,argument:Some(value),..} if command=="mode"=>meta.set_mode(p,&id,value).await,
                                 Op::Control{command,argument,..}=>{
+                                    ensure!(!meta.mode_changed,"AGY_MODE_CHANGED");
                                     ensure!(meta.commands.contains(&command.as_str()),"UNSUPPORTED");
                                     let mut text=format!("/{command}");
                                     if let Some(arg)=argument {text.push(' ');text.push_str(arg);}
@@ -772,7 +783,7 @@ async fn drive(
                         p.publish(&mut state);
                         match changed {
                             Ok(Ok(()))=>state.meta=meta,
-                            Ok(Err(e)) if matches!(e.to_string().as_str(),"AUTH_REQUIRED"|"NATIVE_REJECTED"|"BAD_EFFORT"|"BAD_MODEL"|"BAD_PERMISSION"|"UNSUPPORTED")=>{
+                            Ok(Err(e)) if matches!(e.to_string().as_str(),"AUTH_REQUIRED"|"NATIVE_REJECTED"|"BAD_EFFORT"|"BAD_MODEL"|"BAD_PERMISSION"|"AGY_MODE_CHANGED"|"UNSUPPORTED")=>{
                                 state.meta=meta;
                                 let _=reply.send(Err(e));continue
                             }
