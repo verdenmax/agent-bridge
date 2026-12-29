@@ -326,7 +326,8 @@ class Device:
         self.update_errors.clear()
         self.update_errors["checkAsset"]="OFFLINE"
         await page.locator("#dialogBody").get_by_text("检查更新",exact=True).click()
-        await expect(page.locator(".releaseCard [role=status]")).to_contain_text("暂时无法连接 GitHub")
+        await expect(page.locator(".releaseCard [role=status]")).to_contain_text("v0.1.0-beta.10 · 暂时无法连接 GitHub")
+        await expect(page.get_by_text("下载更新",exact=True)).to_have_count(0)
         self.update_errors.clear()
         await page.locator("#close").click()
         await page.evaluate("""() => {

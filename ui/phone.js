@@ -476,8 +476,9 @@ const phone=(()=>{
     if(updateCheck?.version===version)return updateCheck.promise;
     async function read(){
       const tag=nextTag(await native({action:"releases"}),version);
-      const asset=ios?null:await native({action:"checkAsset",tag:tag||version});
-      return {tag,asset};
+      // A manifest failure must not throw away an already validated tag.
+      try{return {tag,asset:ios?null:await native({action:"checkAsset",tag:tag||version})};}
+      catch(error){return {tag,error};}
     }
     const promise=read().finally(()=>{
       if(updateCheck?.promise===promise)updateCheck=null;
@@ -535,18 +536,22 @@ const phone=(()=>{
       info.textContent=app.name+" · "+app.version;
       const retry=button("检查更新","primary wide",async()=>{
         status.textContent="正在检查 GitHub…";link.url=releases;
+        let prefix="";
         revealStatus();
         try{
-          const {tag,asset}=await checkVersion(app.version);
+          const {tag,asset,error}=await checkVersion(app.version);
           if(!active())return;
+          if(tag){link.url=releases+"/tag/"+tag;prefix=tag+" · ";}
+          if(error)throw error;
           if(!tag){status.textContent="没有发现更新的版本。";return;}
-          link.url=releases+"/tag/"+tag;
           if(ios){status.textContent="发现 "+tag+"。iPhone 需通过原签名分发渠道安装，请查看发布说明。";return;}
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
           if(asset==="verified")return ready(tag);
           available(tag,asset.partial);
         }catch(e){
-          if(active())status.textContent=updateProblems[e.message]||(e.message==="OFFLINE"?errors.UPDATE_FAILED:failure(e));
+          if(active()){
+            status.textContent=prefix+(updateProblems[e.message]||(e.message==="OFFLINE"?errors.UPDATE_FAILED:failure(e)));
+          }
         }finally{revealStatus();}
       },{keepFocus:true});
       retry.id="phoneRecheck";
