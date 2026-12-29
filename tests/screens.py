@@ -3493,6 +3493,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         for control in ("#close","#dialogError","#projectPath"):
             await expect(pc.locator(control)).to_be_in_viewport(ratio=1)
         await pc.set_viewport_size(size)
+        await pc.locator("#projectPath").fill("示例")
+        await pc.locator("#startTask").click()
+        await expect(pc.locator("#dialogError")).to_contain_text("绝对路径")
+        await expect(pc.locator("#projectPath")).to_be_focused()
+        await expect(pc.locator(".installHint")).not_to_be_visible()
         # Repeated and trailing spaces can distinguish real project directories.
         path=str(b.project/"no  such project ")
         await pc.locator("#projectPath").fill(path)
@@ -3533,6 +3538,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             release.set()
         await pc.locator("#taskCheck").click()
         assert await pc.locator("#dialogBody .fixedProject").inner_text()==path
+        await expect(pc.locator("#dialogBody .receiptIssue")).to_contain_text("绝对路径")
         await pc.get_by_role("button",name="重新编辑").click()
         await expect(pc.locator("#prompt")).to_have_value(full)
         await expect(pc.locator("#harness")).to_have_value("antigravity")
@@ -7024,8 +7030,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#modelPicker").click()
         await pc.locator('[data-model="b"]').click()
         await pc.locator("#taskCheck").click()
-        await pc.locator("#dialogBody").get_by_text("查询状态").click()
+        await pc.locator("#dialogBody").get_by_text("查询状态").press("Enter")
         await expect(pc.locator("#dialogBody")).to_contain_text("消息尚未发送")
+        await expect(pc.get_by_role("button",name="打开新任务")).to_be_focused()
         await pc.get_by_role("button",name="打开新任务").click()
         await expect(pc.locator("#modal")).to_be_hidden()
         await expect(pc.locator("#text")).to_have_value("")

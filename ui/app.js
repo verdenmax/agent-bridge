@@ -1703,6 +1703,7 @@ function observeClosedDrafts(list){
   }
   if(changed)updateTaskChecks();
 }
+const projectError="请检查电脑上的项目绝对路径，确认目录存在且可访问。";
 function updateTaskChecks(){
   const records=[...unconfirmed].filter(r=>r.creation&&(r.check||r.failed));
   $("taskCheck").hidden=!records.length&&!closedDrafts.size;
@@ -1756,7 +1757,8 @@ function recoverCreation(r,out){
     }));
 }
 function showReceipt(out,r,onSettled){
-  const inCard=out.classList.contains("replyStatus"),refocus=inCard&&out.contains(document.activeElement);
+  const inCard=out.classList.contains("replyStatus"),keepFocus=inCard||!!r?.creation;
+  const refocus=keepFocus&&out.contains(document.activeElement);
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   if(r?.createdSession){
     // The visible rail may be filtered to a different project. Only the
@@ -1775,6 +1777,7 @@ function showReceipt(out,r,onSettled){
     });
     out.classList.remove("problem");
     out.replaceChildren(el("p","任务已创建，消息尚未发送。"),open);
+    if(refocus)open.focus();
     return;
   }
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
@@ -1785,9 +1788,12 @@ function showReceipt(out,r,onSettled){
   const removed=!missing&&r?.removedProjects&&!r.check&&!r.accepted?
     "上次发送时已移除 "+r.removedProjects+" 个项目附件。":"";
   out.replaceChildren([message,missing,removed].filter(Boolean).join(" · "));
-  if(r?.creation&&r.failed&&!onSettled)recoverCreation(r,out);
+  if(r?.creation&&r.failed&&!onSettled){
+    recoverCreation(r,out);
+    if(refocus)out.querySelector("button").focus();
+  }
   if(!r?.check)return;
-  const query=button("查询状态","quiet",follow,{keepFocus:inCard||!!(r.creation&&onSettled)});
+  const query=button("查询状态","quiet",follow,{keepFocus});
   if(r.control==="rename")query.setAttribute("aria-description",r.label);
   out.append(query);
   // A newly opened view joins the read. The original control stays
@@ -1949,6 +1955,7 @@ function record(r,res,queried=false){
   r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
   if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
   if(r.failed&&r.resume)r.message=resumeFailure(r.rejection);
+  if(r.creation&&r.rejection==="PROJECT_UNAVAILABLE")r.message=projectError;
   if(r.failed&&r.rejection==="STALE_TURN"){
     // A status query for an earlier turn may arrive while another is running.
     if(r.op==="steer")r.message="原轮次状态已变，未追加消息。请核对最新回复。";
@@ -4091,13 +4098,18 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
     const installationErrors=new Map(),modelErrors=new Map();
+    const relativePath=path=>project?.manual?.()&&path.trim()&&!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
     let unavailable,lastModelError,scoped,probe="",probeError="",read=0;
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
-      go.disabled=!online||!missing.hidden||probe==="loading"||probe==="editing"&&!!preferred().model||
+      // Blurring the manual path starts discovery just before a tap lands.
+      // The engine default can be submitted while its catalog is loading.
+      const checking=probe==="loading"||probe==="editing";
+      go.disabled=!online||!missing.hidden||(checking||probeError===projectError)&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
-      if(!form.disabled)syncPlainText(go,pending.textContent+(online?"":"（等待连接）"));
+      const label=checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
+      if(!form.disabled)syncPlainText(go,label+(online?"":"（等待连接）"));
       const detect=installHint.querySelector("button");
       if(detect)detect.disabled=!online;
     };
@@ -4141,7 +4153,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       installHint.replaceChildren();
       if(issue||info&&!info.selected)section.open=true;
       const explain=info&&(!info.selected||info.platform!=="unix");
-      let text=probeError||issue||(explain?installationText(h.value,info):"");
+      let text=probeError===projectError?"":probeError||issue||(explain?installationText(h.value,info):"");
       if(empty&&!probeError&&!issue&&(!info||info.selected)){
         text+=(text?"。":"")+"未读到 Codex 模型列表"+(unavailable?"。":"，可使用引擎默认值。");
       }
@@ -4154,7 +4166,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(retry&&(!differentProject()||data.model_project)){
         installHint.append(button("重新检测","quiet",async()=>{
           if(!online)return;
-          $("dialogError").textContent="";
+          if(invalid===projectInput())markInvalid(null);
+          if(!invalid)$("dialogError").textContent="";
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
             if(byProject)return await syncModels(false,true);
@@ -4202,6 +4215,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(force||scoped?.model_project!==path||grantKey(scoped)!==grantKey(catalog)){
         // Keep installation failures visible even before a model list is needed.
         if(!force&&installed?.codex&&!installed.codex.selected)return setModels(saved);
+        if(relativePath(path)){probe="deferred";return setModels({});}
         if(!path.trim()||editing||!force&&!section.open&&!saved.model){
           probe=editing&&path.trim()&&(saved.model||section.open)?"editing":"deferred";
           return setModels({});
@@ -4217,6 +4231,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           const result=await projectCatalog(path);
           if(!active())return;
           scoped=result;
+          if(invalid===projectInput()&&$("dialogError").textContent===projectError){
+            markInvalid(null);$("dialogError").textContent="";
+          }
           // Installation is machine-wide. Only the model list is project-specific.
           if(result.installations?.codex){
             if(json(installed?.codex)!==json(result.installations.codex))invalidateTaskCatalog();
@@ -4227,6 +4244,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         }catch(err){
           if(!active())return;
           scoped=null;probe="";probeError=failure(err);
+          if(err.message==="PROJECT_UNAVAILABLE"){
+            probeError=projectError;
+            if(!invalid||invalid===projectInput())rejectedOption(err.message);
+            return setModels({});
+          }
           if(mobile&&["DENIED","STALE_GRANT"].includes(err.message))recheckGrant();
           return setModels(saved);
         }
@@ -4255,7 +4277,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     function rejectedOption(code){
       if(code==="PROJECT_UNAVAILABLE"&&projectInput()){
         markInvalid(projectInput());
-        $("dialogError").textContent=errors[code];
+        $("dialogError").textContent=projectError;
         return true;
       }
       if(code?.startsWith("HARNESS_")&&errors[code]){
@@ -4271,7 +4293,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     function validate(text,path){
       const message=commandLine(text)?"请在会话中使用命令。也可以清空内容，先创建空任务。":
         !fitsMessage(text)?"任务内容超过 32 KiB，请分段发送。":"";
-      validation=message||(!path.trim()?"请选择项目目录":"");
+      validation=message||(!path.trim()?"请选择项目目录":relativePath(path)?projectError:"");
       markInvalid(message?prompt:validation?projectInput():null);
       syncPlainText($("dialogError"),validation);
       return validation;
@@ -4279,7 +4301,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     form.oninput=({target})=>{
       if(validation&&$("dialogError").textContent===validation)validate(taskText(prompt.value),project.value());
       else if(invalid&&(target===invalid||target.id==="taskProject")){
-        if($("dialogError").textContent===errors.PROJECT_UNAVAILABLE)$("dialogError").textContent="";
+        if($("dialogError").textContent===projectError)$("dialogError").textContent="";
         markInvalid(null);
       }
     };
@@ -4321,7 +4343,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }catch(e){
         if(generation!==cycle)return;
         if(open())throw e;
-        attempt.failed=true;attempt.message=failure(e);
+        attempt.failed=true;attempt.message=e.message==="PROJECT_UNAVAILABLE"?projectError:failure(e);
         updateTaskChecks();return;
       }finally{
         if(!attempt.check&&!attempt.failed)unconfirmed.delete(attempt);

@@ -761,7 +761,7 @@ body:not(.mobile) #agents[open]{
 /* Give standalone actions the whole row, including its existing padding.
    Keep links in prose inline so they do not push neighbouring lines apart. */
 .mobile :is(.snippet .quiet,.decision button,.more,.queryLink,.readRetry),
-.mobile #receipt button{min-width:48px;min-height:48px}
+.mobile :is(#receipt button,#taskCheck,#dialogBody .receiptIssue button){min-width:48px;min-height:48px}
 .mobile #receipt button{display:inline-flex}
 .mobile .snippet>div{padding:0 5px 0 13px}
 .mobile .taskOptions{padding-block:0}
