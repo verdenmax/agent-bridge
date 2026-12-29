@@ -195,11 +195,17 @@ const messageFiles=(()=>{
       }
       if(pos<s.length)node.append(s.slice(pos));
     }
-    const parts=/!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*[^*\n]+\*\*/g;
+    const parts=/\\[\\$(\[]|\$\$?|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*[^*\n]+\*\*/g;
     let pos=0,match;
     while((match=parts.exec(text))){
       const [token]=match;
-      if(token.endsWith("[")){
+      if(token.startsWith("\\")||token.startsWith("$")){
+        const math=replyMath.inline(text,match.index,token);
+        if(!math)continue;
+        plain(text.slice(pos,match.index));
+        node.append(math);
+        parts.lastIndex=match.index+math.source.length;
+      }else if(token.endsWith("[")){
         const end=closing(text,parts.lastIndex-1);
         // During append, a label may still acquire an external destination.
         // Leave it literal until the next character resolves the ambiguity.

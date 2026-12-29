@@ -19,7 +19,7 @@ out="$(mktemp -d "$dir/out/test.XXXXXXXX")"
 (
   cd "$out"
   mkdir classes dex assets
-  cp "$dir/../../tests/menu_contract.js" assets/
+  cp "$dir/../../tests/"{menu,math}_contract.js assets/
   "$tools/aapt2" link -A assets -I "$platform" --manifest "$dir/test/AndroidManifest.xml" -o base.apk
   # Link against ScanPanel, but use the installed app's class at runtime.
   javac --release 8 -encoding UTF-8 -cp "$platform" -d api "$dir/src/ScanPanel.java"

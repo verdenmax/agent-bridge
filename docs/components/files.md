@@ -116,11 +116,11 @@ Markdown 与表格同样适用 16 MiB 限制。单独选择超过 256 KiB 的已
 
 浏览器同时支持 OffscreenCanvas 和 ImageDecoder 时，可在 Worker 中缩小 PDF 内嵌图片，单张上限 2400 万像素。否则按 32 MiB 的 RGBA 缓冲区限制单张图片，最多 8,388,608 像素。图片超限、解码失败或字库无法加载时，停止预览和复制，避免显示残缺页面。仍可保存原件或重新打开文件重试。
 
-无需安装 npm 即可构建发布包。更新依赖时先检查许可、版本与校验值，按以下命令从仓库根目录重新生成。生成文件内含对应许可。
+同一脚本打包[回复中的数学公式](clients.md#回复中的数学公式)所用的 KaTeX 和嵌入样式表的 WOFF2 字体。无需安装 npm 即可构建发布包。更新依赖时先检查许可、版本与校验值，按以下命令从仓库根目录重新生成。生成文件内含对应许可。
 
 ```sh
 cache="$(mktemp -d)"
-npm pack --ignore-scripts --pack-destination "$cache" pdfjs-dist@6.5.438 marked@16.4.2
+npm pack --ignore-scripts --pack-destination "$cache" pdfjs-dist@6.5.438 marked@16.4.2 katex@0.19.4
 python3 ci/preview_assets.py "$cache"
 ```
 

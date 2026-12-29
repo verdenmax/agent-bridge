@@ -443,6 +443,18 @@ impl Console {
                 "text/html; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/index.html")),
             ),
+            (&Method::GET, "/katex.css") => (
+                "text/css",
+                Bytes::from_static(include_bytes!("../ui/katex.css")),
+            ),
+            (&Method::GET, "/katex.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/katex.js")),
+            ),
+            (&Method::GET, "/math.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/math.js")),
+            ),
             (&Method::GET, "/style.css") => (
                 "text/css",
                 Bytes::from_static(include_bytes!("../ui/style.css")),

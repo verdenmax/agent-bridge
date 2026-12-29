@@ -1,4 +1,4 @@
-"""Regenerate the local preview dependencies from two pinned npm pack archives."""
+"""Regenerate the offline UI dependencies from pinned npm pack archives."""
 import base64
 import hashlib
 import io
@@ -58,3 +58,18 @@ bundle("pdf-fonts.js", pdf, "self.bridgePdfFonts=" + json.dumps(assets) + ";",
        "cmaps/LICENSE", "standard_fonts/LICENSE_FOXIT", "standard_fonts/LICENSE_LIBERATION")
 bundle("markdown-parser.js", marked, "self.bridgeMarkdownParser=" +
        json.dumps(marked["lib/marked.umd.js"].decode()) + ";", "LICENSE.md")
+
+# WebView and the desktop host serve an exact list of assets. Keep the matching
+# fonts inside the stylesheet so neither a font server nor a directory grant is needed.
+katex = package("katex-0.19.4", "7f8e10ce07b7eaf55bbe41e2e10e936fccbd153b936215c6cbf8b58f3ac4e9e7")
+bundle("katex.js", katex, katex["dist/katex.min.js"].decode(), "LICENSE")
+
+
+def offline_font(match):
+    font = base64.b64encode(katex["dist/" + match[1]]).decode()
+    return 'src:url(data:font/woff2;base64,' + font + ') format("woff2")'
+
+
+css, count = re.subn(r"src:url\((fonts/[^)]+\.woff2)\)[^}]*", offline_font, katex["dist/katex.min.css"].decode())
+assert count == 20 and css.count("url(") == count
+bundle("katex.css", katex, css, "LICENSE")

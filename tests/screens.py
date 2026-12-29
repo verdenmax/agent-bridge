@@ -273,6 +273,7 @@ async def check_model_labels(page):
 async def check_composer(page):
     """Run the shared menu, question cards and composer in both browser contexts."""
     assert await page.evaluate(Path(__file__).with_name("menu_contract.js").read_text(encoding="utf-8"))
+    assert await page.evaluate(Path(__file__).with_name("math_contract.js").read_text(encoding="utf-8"))
     await page.evaluate("""async()=>{
       const saved=[current,snapshot,$("text").value,catalog,rpc,refresh,selected,online];
       try{
@@ -343,7 +344,7 @@ async def check_composer(page):
             throw Error("missing reading marker");
           };
           const distance=range=>range.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight/2;
-          for(const text of [plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~"]){
+          for(const text of [plain,"$k^2$\\n"+plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~"]){
             snapshot={...prior,events:[{...older,text},prior.events[1]]};draw(snapshot);end();
             await tick(stream,{parts:[{...first,text}]});
             const range=mark($("flow"));

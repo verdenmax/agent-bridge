@@ -1,0 +1,71 @@
+//! Guide: docs/components/clients.md
+"use strict";
+// Parse delimiters in the Markdown tokenizer, never by scanning the finished DOM.
+// Typeset only on insertion. A discarded streaming diff costs no KaTeX work and
+// an existing formula keeps its horizontal reading position.
+const replyMath=(()=>{
+  const limit=8192;
+  const delimiters=new Map([["\\(","\\)"],["\\[","\\]"],["$$","$$"],["$","$"]]);
+  customElements.define("bridge-formula",class extends HTMLElement{
+    connectedCallback(){
+      if(this.firstElementChild||!window.katex)return;
+      const {tex,display}=this;
+      let refused=false;
+      try{
+        window.katex.render(tex,this,{
+          displayMode:display,throwOnError:true,strict:"ignore",maxExpand:500,maxSize:20,
+          trust:()=>{refused=true;return false;}
+        });
+        if(!refused)return;
+      }catch{/* Unsupported TeX remains readable, including its delimiters. */}
+      this.textContent=this.source;
+    }
+  });
+  function formula(source,open){
+    const node=document.createElement("bridge-formula");
+    node.source=node.textContent=source;
+    node.tex=source.slice(open.length,-open.length).trim();
+    node.display=open==="\\["||open==="$$";
+    return node;
+  }
+  // Count escapes so the second backslash in a matrix row cannot close a block.
+  function close(text,from,end){
+    for(let i=from;i<text.length&&i-from<=limit;i++){
+      if(text.startsWith(end,i))return i;
+      if(text[i]==="\\")i++;
+    }
+    return -1;
+  }
+  function inline(text,at,open){
+    const end=delimiters.get(open);
+    if(!end)return;
+    const start=at+open.length;
+    if(open==="$"&&(/\s/.test(text[start])||/[\w$]/.test(text[at-1]||"")))return;
+    const stop=close(text,start,end);
+    if(stop<=start)return;
+    const body=text.slice(start,stop);
+    if(!body.trim())return;
+    // Currency ranges, shell variables and literal examples are not TeX.
+    if(open==="$"&&(/\s$/.test(body)||/[\d$]/.test(text[stop+1]||"")||
+        /^\d[\d.,]*\s/.test(body)||body.includes("`")))return;
+    return formula(text.slice(at,stop+end.length),open);
+  }
+  function block(lines,i){
+    const first=lines[i].trimStart(),open=first.match(/^(\\\[|\$\$)/)?.[0];
+    if(!open)return;
+    const end=delimiters.get(open);
+    if(close(first,open.length,end)>=0)return;
+    let size=first.length;
+    for(let j=i+1;j<lines.length&&(size+=lines[j].length+1)<=limit;j++){
+      const line=lines[j];
+      if(/^\s*(?:~~~|```|\\\[)/.test(line))break;
+      const stop=close(line,0,end);
+      if(stop<0)continue;
+      const suffix=line.slice(stop+end.length);
+      if(open==="$$"&&stop===0&&suffix.includes("$$"))break;
+      const source=[first,...lines.slice(i+1,j),line.slice(0,stop+end.length)].join("\n");
+      return {node:formula(source,open),last:j,suffix};
+    }
+  }
+  return {inline,block};
+})();

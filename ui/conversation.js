@@ -735,6 +735,13 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
+    const display=replyMath.block(lines,i);
+    if(display){
+      node.append(display.node);
+      if(display.suffix.trim())inline(node,display.suffix);
+      i=display.last;
+      continue;
+    }
     if(line.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
       const wrap=el("div",null,"markdownTable"),table=el("table");
       const add=(line,tag)=>{
@@ -833,7 +840,7 @@ function rememberReading(view,state,following){
     if(!row||!view.contains(row))continue;
     const rect=row.getBoundingClientRect();
     if(!rect.height)continue;
-    const point=row.closest(".delta")&&streamPoint(row.firstChild,x,y+dy);
+    const point=row.closest(".delta")&&streamPoint(row,x,y+dy);
     state.anchor={row,offset:(y-rect.top)/rect.height,point};
     return;
   }
@@ -1098,14 +1105,35 @@ function bridgeGap(before,container){
 }
 // Keep the precise character while a long stream grows or wraps. The fallback
 // below uses a relative offset on engines without caret hit testing.
-function streamPoint(text,x,y){
+function streamPoint(root,x,y){
   const caret=document.caretPositionFromPoint?.(x,y)||document.caretRangeFromPoint?.(x,y);
-  if(!text||(caret?.offsetNode||caret?.startContainer)!==text)return;
+  const text=caret?.offsetNode||caret?.startContainer;
+  if(text?.nodeType!==Node.TEXT_NODE||!root.contains(text))return;
   let at=caret.offset??caret.startOffset;
   if(at&&(!text.data[at]||text.data[at]==="\n"))at--;
   const range=document.createRange();
   range.setStart(text,at);range.collapse(true);
   return range;
+}
+// Both the live and settled reply can now contain formatted runs. Skip generated
+// labels and count a formula once by its source, not by its HTML and MathML.
+function* replyRuns(root,source){
+  let from=0;
+  function* visit(parent){
+    for(const node of parent.childNodes){
+      if(node.nodeType===Node.ELEMENT_NODE&&node.localName!=="bridge-formula"){
+        if(!node.matches(".snippet>div"))yield* visit(node);
+        continue;
+      }
+      const raw=node.source||node.data;
+      if(!raw)continue;
+      const start=source.indexOf(raw,from);
+      if(start<0)continue;
+      from=start+raw.length;
+      if(node.nodeType===Node.TEXT_NODE)yield {node,start,end:from};
+    }
+  }
+  yield* visit(root);
 }
 // Only the exact event identified by settleReplies may inherit the stream's
 // reading position. Markdown can hide delimiters or insert code block labels.
@@ -1114,30 +1142,28 @@ function replyHandoff(settled,following){
   const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
   const selection=getSelection(),restore=[];
   for(const row of [...pane.children]){
-    const record=settled.get(row.partKey),text=row.lastElementChild.firstChild;
-    if(!record||!text)continue;
-    const rect=text.parentElement.getBoundingClientRect();
+    const record=settled.get(row.partKey),live=row.lastElementChild;
+    if(!record||!live.firstChild)continue;
+    const rect=live.getBoundingClientRect();
     const reading=!following&&rect.top<=y&&y<rect.bottom;
-    const picked=!mobile&&selection&&!selection.isCollapsed&&selection.anchorNode===text&&selection.focusNode===text;
+    const picked=!mobile&&selection&&!selection.isCollapsed&&live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
     if(!reading&&!picked)continue;
-    const {anchorOffset,focusOffset}=selection||{};
-    const point=reading&&streamPoint(text,x,y);
-    const index=point?.startOffset,offset=point?point.getBoundingClientRect().top-bounds.top:0;
+    const point=reading&&streamPoint(live,x,y);
+    function at(target,offset){
+      if(!target||!record.text?.startsWith(live.replySource))return;
+      for(const {node,start} of replyRuns(live,record.text))if(node===target)return start+offset;
+    }
+    const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
+    const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
+    const index=point&&at(point.startContainer,point.startOffset);
+    const offset=point?point.getBoundingClientRect().top-bounds.top:0;
     restore.push(()=>{
       const body=echoRows.get(record)?.querySelector(".bubble");
       if(!body?.isConnected)return;
       function locate(index,last=false){
-        if(!record.text?.startsWith(text.data))return;
-        const nodes=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);
-        let from=0;
-        while(nodes.nextNode()){
-          const node=nodes.currentNode;
-          if(!node.length||node.parentElement.closest(".snippet>div"))continue;
-          const start=record.text.indexOf(node.data,from);
-          if(start<0)continue;
-          from=start+node.length;
-          if(start<=index&&(index<from||last&&index===from))return [node,index-start];
-        }
+        if(index==null)return;
+        for(const {node,start,end} of replyRuns(body,record.text))
+          if(start<=index&&(index<end||last&&index===end))return [node,index-start];
       }
       if(picked){
         const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
@@ -1310,6 +1336,19 @@ function assistantRow(previous,shape,text,thread){
   message.text=text;
   return previous;
 }
+// Keep the plain stream fast. When math closes, reuse the final renderer but
+// with no project context: transient text can never offer a file action.
+function syncAssistantStream(parent,text){
+  if(parent.replySource===text)return;
+  parent.replySource=text;
+  if(/\\[)\]]|\$[^$\n]*\$/.test(text)){
+    const next=document.createDocumentFragment();
+    renderResponse(next,text);
+    if(next.querySelector("bridge-formula"))return extendResponse(parent,next);
+  }
+  if(parent.firstElementChild)parent.textContent=text;
+  else syncPlainText(parent,text);
+}
 // A growing single text node can keep both its scroll position and selection.
 function syncPlainText(parent,text){
   const old=parent.firstChild;
@@ -1344,6 +1383,8 @@ function extendResponse(parent,next){
         if(part.length>old.length)appendText(old,part.data.slice(old.length));
       }else if(old.data.startsWith(part.data))old.deleteData(part.length,old.length-part.length);
       else break;
+    }else if(old.localName==="bridge-formula"&&old.source===part.source){
+      // The mounted node contains typeset HTML and MathML, the new one only source.
     }else if(!old.isEqualNode(part)){
       if(old.nodeType!==Node.ELEMENT_NODE||old.tagName!==part.tagName)break;
       if(old.matches(".fileLink")&&part.matches(".fileLink")){
