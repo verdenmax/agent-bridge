@@ -64,6 +64,26 @@ async def reply_cards(page,client,capture):
             await expect(cards.locator(".fileExcerpt")).to_have_count(0)
             await expect(cards.locator(".fileSave")).to_have_count(2)
             await capture(page,client+"-compact-files")
+            # A narrow card with enlarged text must keep the final folder
+            # and the line or size. Compact mode needs no fixture file reads.
+            await page.evaluate("""()=>{
+              const folder="资料/跨部门交接/本季度审批文档/待发布/",name="计算.ts";
+              for(const [line,detail] of [[652,"第 652 行"],[null,"12 KiB"]]){
+                const card=messageFiles.card({name,path:folder+name,project:current.project,
+                  fileSession:current.session,line,size:12288},false,true);
+                card.style.width="280px";
+                const info=card.querySelector("small"),meta=info.lastElementChild;
+                info.style.fontSize="18px";
+                document.body.append(card);
+                try{
+                  const path=info.querySelector(".fileDirectory").getBoundingClientRect();
+                  const box=info.getBoundingClientRect();
+                  if(!meta.textContent.includes(detail)||!meta.clientWidth||meta.scrollWidth>meta.clientWidth+1||
+                     path.left>=box.left||Math.abs(path.right-box.right)>1||info.scrollHeight>info.clientHeight+1)
+                    throw Error("clipped folder or file detail: "+detail);
+                }finally{card.remove();}
+              }
+            }""")
         else:
             await expect(hit).to_have_text("UI preview safe <script>demo</script>")
 
@@ -179,8 +199,9 @@ async def preview_contract(pc,app,device,capture):
         point=(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
         tap=page.touchscreen.tap if page is app else page.mouse.click
         await tap(*point)
-        await expect(popup.locator(".archiveRow").first).to_be_visible()
-        assert await page.evaluate("([x,y])=>!!document.elementFromPoint(x,y)?.closest('.archiveRow')",point)
+        # Wait for the first painted hit target, without two assertion
+        # round-trips eating the double-tap interval on a busy runner.
+        await page.wait_for_function("([x,y])=>!!document.elementFromPoint(x,y)?.closest('.archiveRow')",arg=point)
         await tap(*point)
         assert not await popup.locator(".archiveRow[aria-busy=true],.problem:not(:empty)").count()
         await expect(popup).to_contain_text("未添加到消息")

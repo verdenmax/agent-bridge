@@ -103,10 +103,13 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     const ext=type(f),mark=box.querySelector(".fileMark");
     symbol(mark,f);
     box.classList.add("replyFile");
-    const origin=el("small"),dir=el("bdi",folder||"","fileDirectory");
-    dir.dir="ltr";
-    const extra=el("span");
-    if(folder)origin.append(dir);
+    const origin=el("small"),extra=el("span");
+    if(folder){
+      const path=el("span",null,"fileFolder"),dir=el("bdi",folder,"fileDirectory");
+      dir.dir="ltr";
+      path.append(dir);
+      origin.append(path);
+    }
     origin.append(extra);
     label.append(origin);
     function info(detail,bytes,warning=false){
@@ -114,7 +117,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       if(warning)open.setAttribute("aria-description",detail);
       else open.removeAttribute("aria-description");
       const tail=[!folder&&ext,!warning&&f.line?"第 "+f.line+" 行":detail,bytes!=null&&!f.line?size(bytes):null].filter(Boolean);
-      extra.textContent=(folder&&tail.length?" · ":"")+tail.join(" · ");
+      extra.textContent=tail.join(" · ");
     }
     let operation;
     function cancel(){

@@ -1674,19 +1674,11 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .replyFile .fileOpen:focus-visible,.replyFile .fileSave:focus-visible{outline-offset:-3px}
 .fileCard.replyFile .fileSave{position:absolute;top:6px;right:4px;height:48px;width:48px}
 .replyFile .fileOpen .fileLabel b{font-weight:600}
-.replyFile .fileDirectory{overflow:hidden;text-overflow:ellipsis;white-space:pre;min-width:0}
-.replyFile .fileDirectory{direction:ltr;unicode-bidi:isolate}
-.replyFile .fileLabel small{display:flex;flex-wrap:nowrap;white-space:pre;align-items:center;min-width:0}
-.replyFile .fileLabel small span{overflow:hidden;text-overflow:ellipsis}
-.replyFile .fileLabel .fileDirectory+span{flex:0 1 auto;max-width:55%}
-.replyFile .fileLabel .fileDirectory{flex:0 0 auto;max-width:75%}
+/* Keep the folder suffix and wrap the complete line number or size below it. */
+.replyFile .fileLabel small{height:auto;column-gap:6px;white-space:normal;overflow-wrap:anywhere;text-wrap:pretty}
+.replyFile .fileLabel .fileFolder{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.replyFile.sameName .fileLabel .fileFolder{direction:ltr;white-space:pre-wrap}
 .replyFile .fileOpen:disabled .fileLabel{grid-column:2/-1}
-.replyFile.sameName .fileLabel small,
-.replyFile .fileLabel small:has(>span:only-child){display:block;height:auto;white-space:normal;text-wrap:pretty}
-.replyFile.sameName .fileLabel .fileDirectory{white-space:pre-wrap;overflow-wrap:anywhere;max-width:none}
-.replyFile.sameName .fileDirectory+span{display:inline-block;max-width:100%;white-space:normal;vertical-align:top}
-.replyFile .fileWarning .fileDirectory{flex-shrink:1}
-.replyFile .fileWarning .fileDirectory+span{flex:none;max-width:100%}
 .replyFile .fileOpen .fileMark{align-self:start;--type-color:var(--secondary);color:var(--type-color);background:color-mix(in srgb,var(--type-color) 11%,var(--surface))}
 .replyFile .fileOpen [data-kind=image]{--type-color:#594bd9}
 .replyFile .fileOpen [data-kind=pdf]{--type-color:#ca3837}

@@ -1071,11 +1071,48 @@ async def check_composer(page):
         attempts.set("card",{id:"new",accepted:true});
         response={state:"rejected",detail:"BAD_ATTACHMENT"};
         await checkReceipt(older);
-        const notice=attempts.get("card").unsent?.[0]?.notice;
+        const notice=unsentRow(attempts.get("card").unsent[0]).textContent;
         if(!notice?.includes("1 个附件未保留")||!notice.includes(errors.BAD_ATTACHMENT)||selected.length)
           throw Error("lost an earlier attachment-only refusal");
         attempts.delete("card");
         calls.length=0;
+        // A previous send can settle after the status sheet is closed.
+        // Preserve the refusal with its message, even for files without text.
+        {
+          const session=current.session,history={session:"log-before-attachments"};
+          const next=new File(["new"],"new.txt"),latest={session,id:"newer"};
+          selected=[next];write("继续写草稿");setAttempt(session,latest);
+          for(const [id,text,files,state] of [["ok","",3,"accepted"],["only","",2,"rejected"],["note","请对照",1,"rejected"]]){
+            const prior={session,id,generation:cycle,op:"send",check:true,
+              outgoing:{dispatched:true,text,files,caption:"["+files+" 个附件] "+text}};
+            const before=latest.unsent?.length;
+            unconfirmed.add(prior);receipt();
+            response={state:"unknown"};await checkReceipt(prior);
+            if(!unconfirmed.has(prior)||latest.unsent?.length!==before)throw Error("unresolved attachment declared unsent");
+            response={state,detail:state==="rejected"?"BUSY":"accepted-turn"};
+            $("receipt").querySelector("button:last-child").click();
+            $("dialogBody").querySelector("button").click();
+            dismiss();await prior.checking;
+            if(unconfirmed.has(prior)||calls.length!==2||calls.some(c=>c.op!=="status"||c.id!==id)||
+               $("text").value!=="继续写草稿"||selected.length!==1||selected[0]!==next)
+              throw Error("attachment check replaced or replayed a draft");
+            calls.length=0;
+            if(state==="accepted"&&latest.unsent?.length)throw Error("accepted attachment restored");
+          }
+          setAttempt(session,{session,id:"later"});receipt();
+          preserveClosedDrafts(current,history);
+          preserveClosedDrafts(current,history);
+          if(attempts.get(history.session)?.unsent?.length!==2)throw Error("lost or duplicated rejected files on disconnect");
+          $("receipt").querySelector("button").click();
+          const body=$("dialogBody");
+          if(body.querySelectorAll(".bubble").length!==1||body.querySelector(".bubble").textContent!=="请对照"||
+             body.querySelectorAll(".copyAnswer").length!==1||
+             ![1,2].every(n=>body.textContent.includes(n+" 个附件未保留"))||
+             body.textContent.includes("3 个附件")||!body.textContent.includes("正忙"))
+            throw Error("lost attachment feedback or mixed it into the original text");
+          dismiss();
+          attempts.delete(history.session);attempts.delete(session);selected=[];write("");
+        }
         // Reopen the task while a decision is travelling. The first watch
         // can carry a stale card alongside an unrelated new request.
         {
@@ -1311,7 +1348,7 @@ async def check_composer(page):
         try{
           roster=[current];
           rememberManagedDrafts(detached,new Set(),()=>null);
-          if([...detached.values()].flatMap(item=>[...item.texts]).join("|")!==savedAnswers())
+          if([...detached.values()].flatMap(draft=>[...draft.items.values()].map(item=>item.text)).join("|")!==savedAnswers())
             throw Error("closed task stranded rejected replies in its old receipt");
         }finally{roster=savedRoster;}
         snapshot.events.pop();draw(snapshot);controls();
@@ -2077,7 +2114,7 @@ async def offline_history(b,link):
     folder.mkdir(parents=True)
     log=folder/"recent.jsonl"
     def message(i):
-        hint=" [查看材料](offline.txt#L1)" if i==169 else ""
+        hint=" [查看材料](offline.txt#L1)" if i in (13,169) else ""
         return json.dumps({"type":"response_item","payload":{"type":"message",
             "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."+hint}]}})
     def trace():
@@ -2310,8 +2347,16 @@ async def offline_history(b,link):
             anchor=app.get_by_text("Cached message 12.",exact=True)
             await anchor.evaluate("e=>e.scrollIntoView({block:'center'})")
             await app.wait_for_function("()=>!pages.following&&!refreshing")
+            # A saved link on an older page must keep the same reader through
+            # reconnection. Only closing it should resume the selected log.
+            await app.locator("#previous").get_by_role("button",name="查看材料").click()
+            await expect(app.locator("#fileBody pre")).to_contain_text("first revision")
+            document=await app.locator("#fileBody pre").element_handle()
             offline=False
             await app.evaluate("refresh()")
+            await app.wait_for_function("()=>online&&!pages.local?.checking")
+            assert await document.is_visible() and not transfers
+            await app.locator("#fileClose").click()
             await app.wait_for_function("id=>online&&current?.session===id&&!!snapshot",arg=session)
             await expect(anchor).to_be_in_viewport()
             assert not writes
@@ -5534,13 +5579,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#fileViewer")).not_to_be_visible()
         await app.locator("#text").fill("预览附件")
         # The last invalid file must block even the first valid upload.
+        # Identify it by copy number and clear the error when it is removed.
         uploads=len(phone_uploads)
-        await app.evaluate("""addFiles([new File([new Uint8Array([65,0,66])],"错误.txt",{type:"image/png"})])""")
+        await app.evaluate("""addFiles([new File([new Uint8Array([65,0,66])],"笔记.txt",{type:"image/png"})])""")
         await app.locator("#send").click()
-        await expect(app.locator("#receipt")).to_contain_text("错误.txt")
+        await expect(app.locator("#receipt")).to_contain_text(re.compile("本机 2.*笔记.txt"))
         await expect(app.locator("#text")).to_have_value("预览附件")
         assert len(phone_uploads)==uploads and len(phone_sends)==before_upload
-        await app.get_by_label("移除 错误.txt").click()
+        await app.get_by_label("移除 笔记.txt（本机 2）").click()
+        await expect(app.locator("#receipt")).not_to_contain_text("本机 2")
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
@@ -6227,7 +6274,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("queryScope()")
         await app.locator("#close").click()
         await app.get_by_role("button",name="放弃修改并退出").click()
-        await app.locator("#switcher").click()
+        # Typing after / must not wait for a round trip to the computer.
+        await app.wait_for_function("()=>!scopeRequest&&!refreshing")
+        started,release=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        search=app.get_by_role("searchbox")
+        try:
+            await app.locator("#switcher").press("/")
+            await app.keyboard.type("Start 0")
+            await asyncio.wait_for(started.wait(),5)
+            await expect(search).to_have_value("Start 0")
+            assert await app.evaluate("()=>!drawer&&!historyPanels().length&&!$('dialogBody').querySelector('.entry')")
+        finally:
+            del store["grant_gate"]
+            release.set()
+        await expect(app.locator("#dialogBody .log")).to_have_count(1)
+        await expect(search).to_be_focused()
+        await app.keyboard.press("Escape")
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         async def check_quota_layout(page):
@@ -6255,7 +6317,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 
         for page,selector,tag in [(pc,"aside","desktop"),(app,"#modal","phone")]:
             if page is app:
-                await app.locator("#historyOrder").select_option("title")
+                # The historical order does not affect the live tasks above it.
+                await app.set_viewport_size({"width":640,"height":220})
+                order=app.locator("#historyOrder")
+                await order.press("ArrowDown")
+                await expect(order).to_have_value("oldest")
+                await expect(order).to_be_focused()
+                await expect(order).to_be_in_viewport(ratio=.99)
+                await app.set_viewport_size(portrait)
+                await order.select_option("title")
                 await app.get_by_role("searchbox").fill("Start 0")
                 await expect(app.locator("#dialogBody .log")).to_have_count(1)
             else:
@@ -6845,7 +6915,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
         # A narrow split view may not have space for sticky search and a row.
         await app.set_viewport_size({"width":320,"height":96})
-        await search.press("ArrowDown")
+        await app.keyboard.press("/")
+        await expect(search).to_be_focused()
+        await expect(search).to_be_in_viewport(ratio=.95)
+        await app.keyboard.press("ArrowDown")
         await expect(match).to_be_focused()
         await match.tap()
         await app.set_viewport_size(portrait)
@@ -7672,7 +7745,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.keyboard.press("ArrowDown")
         await expect(task).to_be_focused()
         session=await task.get_attribute("data-session")
-        for width,height in [(700,285),(1250,730),(1250,382),(700,730)]:
+        # At 341 px even the loading sidebar can retain a previous scroll.
+        for width,height in [(700,285),(790,341),(1250,730),(1250,382),(700,730)]:
             await pc.set_viewport_size({"width":width,"height":height})
             pane="#sessionPane" if width>760 else "#dialogBody"
             row=pc.locator(f'{pane} .entry[data-session="{session}"]')

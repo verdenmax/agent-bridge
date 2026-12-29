@@ -717,6 +717,13 @@ function revealConversation(){
 }
 $("fileClose").onclick=messageFiles.close;
 $("fileParent").onclick=messageFiles.back;
+function readingOfflineFiles(){
+  return $("fileViewer").open||$("modal").open&&!!$("dialogBody").querySelector(".copyList");
+}
+$("fileViewer").addEventListener("close",()=>{
+  // Returning from a ZIP member may already have reopened the reader.
+  if(mobile&&!current&&online&&pages.local&&!readingOfflineFiles())refresh();
+});
 $("fileViewer").oncancel=e=>{
   if(!e.cancelable)return messageFiles.close();
   e.preventDefault();messageFiles.back();
@@ -935,6 +942,10 @@ function taskSelector(item){
   return item.matches("#sideProject,#projectFilter")?"#sideProject,#projectFilter":"#sideOrder,#historyOrder";
 }
 function revealTaskControl(pane){
+  // In a very short, narrow drawer search scrolls with the results.
+  const field=document.activeElement;
+  if(pane.contains(field)&&field.matches(".drawerTools input")&&getComputedStyle(field.parentElement).position==="static")
+    return field.scrollIntoView({block:"nearest"});
   taskControl(pane)?.scrollIntoView({block:"nearest",inline:"nearest"});
 }
 const taskLayout=new ResizeObserver(changes=>{
@@ -971,8 +982,8 @@ function mountSidebar(selector){
     const panel=sidebar,position=railFilter.position,reveal=railFilter.reveal;
     delete railFilter.reveal;
     const pane=$("sessionPane");
-    // WebKit can retain the old scroll offset on the loading placeholder.
-    // Start at zero so a later scroll really means the user moved on.
+    // A short, remounted sidebar can inherit a scroll offset even before
+    // the first page. Only a subsequent scroll should cancel restoration.
     pane.scrollTop=0;
     if(selector){
       pane.focus({preventScroll:true});
@@ -997,13 +1008,17 @@ function focusFilter(field,range){
     if(rect.top<viewport.top||rect.bottom>viewport.bottom)pane.scrollTop=0;
   }
   if(range)field.setSelectionRange(...range);
+  if(field.closest(".drawerTools"))revealTaskControl($("dialogBody"));
+}
+function filterRange(){
+  const field=document.activeElement;
+  return field?.matches("#filter,.drawerTools input")?[field.selectionStart,field.selectionEnd,field.selectionDirection]:null;
 }
 compactWindow.addEventListener("change",()=>{
   if(mobile||$("shell").hidden)return;
-  const field=drawer?.panel?.search||sidebar?.search;
-  // A fast resize back to the rail can preempt the drawer's scope read.
+  // A fast resize back to the rail can preempt the drawer's first page.
   const waiting=openingFocus?.anchor===document.activeElement&&(!openingFocus.top||inDialog(openingFocus.top))?openingFocus:null;
-  const range=field&&field===document.activeElement?[field.selectionStart,field.selectionEnd,field.selectionDirection]:waiting?.range;
+  const range=filterRange();
   const item=taskControl($("sessionPane"))||(drawer&&taskControl($("dialogBody")));
   const selector=taskSelector(item)||taskKeys&&waiting?.selector;
   openingFocus=null;
@@ -1757,6 +1772,17 @@ function controls(){
   if(mobile)phone.controls(sendable||waiting||draftOnly,lock&&!write?.outgoing);
   messageFiles.sync();receipt();focusOpenedTask();
 }
+const missingFilesNote=count=>"原消息的 "+count+" 个附件未保留，重发前请重新选择。";
+function unsentRow({text,missing},label){
+  if(!missing)return messageRow({role:"user",text},null,label);
+  // Keep the warning out of the copyable text. File-only sends have no
+  // original message to copy and must not produce a blank bubble.
+  const notice=missing.reason+" · "+missingFilesNote(missing.count);
+  if(!text.trim())return el("p",[label,notice].filter(Boolean).join(" · "),"problem");
+  const row=messageRow({role:"user",text},null,label);
+  row.querySelector(".messageFooter").before(el("p",notice,"problem"));
+  return row;
+}
 let receiptKey;
 // A managed first turn can acquire its native thread after dispatch.
 // The association is for receipt lookup only. Never change the destination
@@ -1794,10 +1820,7 @@ function receipt(){
   showReceipt(out,shown);
   if(r?.unsent)out.append(button("查看未发送的消息","quiet",()=>{
     r.unsentViewed=true;
-    sessionModal("未发送的消息",...r.unsent.flatMap(({text,notice})=>[
-      ...(text?.trim()?[messageRow({role:"user",text},null)]:[]),
-      ...(notice?[el("p",notice,"problem")]:[])
-    ]));
+    sessionModal("未发送的消息",...r.unsent.map(item=>unsentRow(item)));
   }));
   if(r?.firstUnsent)out.append(button("查看未发送的首条消息","quiet",()=>{
     r.firstViewed=true;
@@ -1864,38 +1887,43 @@ function keepFirstDraft(session,text){
 // Only the client that closed a binding receives the verified history
 // destination. Offer a copy, never guess from a title.
 const closedDrafts=new Map();
-function unviewedTexts(record){
-  const texts=record?.unsent&&!record.unsentViewed?record.unsent.map(item=>item.text):[];
-  if(record?.firstUnsent&&!record.firstViewed)texts.push(record.firstUnsent);
-  return texts;
+function unviewedDrafts(record,includeReplies=true){
+  const items=new Map();
+  // Two file batches may both have empty text. Their notices identify
+  // distinct failures, even when the log and binding share the same receipt.
+  if(record?.unsent&&!record.unsentViewed)
+    for(const {text,missing,followup} of record.unsent)
+      if(includeReplies||!followup)items.set(missing||text,{text,missing});
+  if(record?.firstUnsent&&!record.firstViewed)items.set(record.firstUnsent,{text:record.firstUnsent});
+  return items;
 }
 function preserveClosedDrafts(row,history,saved=closedDrafts,read=session=>
   current?.session===session?firstDraft||$("text").value:drafts.get(session)?.text){
   const {session,title,engine}=row,record=attempts.get(session);
+  const items=unviewedDrafts(record,!!history);
   if(history){
-    // A matched history and its managed binding may share the receipt.
-    const texts=new Set(unviewedTexts(record));
-    for(const text of unviewedTexts(attempts.get(history.session)))texts.delete(text);
-    for(const text of texts)keepUnsentForSession(history.session,text);
+    // Transfer no files, commands or interactive answers.
+    for(const key of unviewedDrafts(attempts.get(history.session)).keys())items.delete(key);
+    for(const {text,missing} of items.values())keepUnsentForSession(history.session,text,undefined,missing);
     return;
   }
-  const texts=new Set(),label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
-  // Follow-ups have their own key. An edited answer replaces only that
-  // question's rejected copy, never the ordinary draft or a sibling answer.
+  // An edited answer replaces only its own rejected copy.
   if(!record?.unsentViewed)for(const item of record?.unsent||[]){
-    if(!item.followup){if(item.text)texts.add(item.text);continue;}
+    if(!item.followup)continue;
     recoverAnswer(session,{key:item.followup,text:item.text},(_,text,key)=>{
-      saved.set(key,{session,texts:new Set([text]),label:"未发送的回答 · "+(title||"未命名任务")+" · "+short(session)});
+      const label="未发送的回答 · "+(title||"未命名任务")+" · "+short(session);
+      saved.set(key,{session,items:new Map([[key,{text}]]),label});
     });
   }
-  if(record?.firstUnsent&&!record.firstViewed)texts.add(record.firstUnsent);
   const draft=read(session);
-  if(draft)texts.add(draft);
-  const closed={label,texts};
-  // A late rejection can arrive after the next roster or status read.
+  if(draft)items.set(draft,{text:draft});
+  const label=names[engine]+" · "+(title||"未命名任务")+" · "+short(session);
+  const closed={label,items};
+  // A different tab can close an idle binding before a rejection reaches us.
+  // The in-flight message becomes recoverable only after definite failure.
   if(record?.outgoing&&!record.accepted)record.outgoing.closed=closed;
   for(const prior of unconfirmed)if(prior.session===session&&prior.outgoing)prior.outgoing.closed=closed;
-  if(texts.size)saved.set(session,closed);
+  if(items.size)saved.set(session,closed);
 }
 function rememberManagedDrafts(saved,remaining,read){
   // A running binding can become idle and close between two reads.
@@ -1918,7 +1946,7 @@ function observeClosedDrafts(list){
     questionDrafts.delete(key);
     if(draft.reply)recoverAnswer(draft.managed,draft.reply,(session,text,id)=>{
       const label="未发送的回答 · "+(draft.title||"未命名任务")+" · "+short(session);
-      closedDrafts.set(id,{session,texts:new Set([text]),label});
+      closedDrafts.set(id,{session,items:new Map([[id,{text}]]),label});
     });
   }
   if(before!==closedDrafts.size)updateTaskChecks();
@@ -1954,15 +1982,15 @@ function taskChecks(){
   const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
   if(closedDrafts.size)entries.push(el("p",mobile?"请在退出应用前复制断开任务的草稿。":
     "断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
-  for(const [key,draft] of closedDrafts)for(const text of draft.texts){
-    entries.push(messageRow({role:"user",text},null,draft.label),
+  for(const [key,draft] of closedDrafts)for(const [id,item] of draft.items){
+    entries.push(unsentRow(item,draft.label),
       button("丢弃草稿","quiet danger",()=>{
-        modal("丢弃这份草稿？",el("p",text),button("取消","quiet",taskChecks),
+        modal("丢弃这份草稿？",item.missing?unsentRow(item):el("p",item.text),button("取消","quiet",taskChecks),
           confirmation("确认丢弃","border danger",()=>{
             if(closedDrafts.get(key)===draft){
-              draft.texts.delete(text);
-              if(!draft.texts.size)closedDrafts.delete(key);
-              if(drafts.get(key)?.text===text)drafts.delete(key);
+              draft.items.delete(id);
+              if(!draft.items.size)closedDrafts.delete(key);
+              if(!item.missing&&drafts.get(key)?.text===item.text)drafts.delete(key);
             }
             updateTaskChecks();taskChecks();
           }));
@@ -1986,9 +2014,6 @@ function recoverCreation(r,out){
       modal("丢弃这份新任务草稿？",creationSummary(r.creation),button("取消","quiet",taskChecks),
         confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
-}
-function missingFiles(count){
-  return count?"原消息的 "+count+" 个附件未保留，重发前请重新选择。":"";
 }
 function showReceipt(out,r,onSettled){
   const inCard=out.classList.contains("replyStatus"),keepFocus=inCard||!!r?.creation;
@@ -2017,7 +2042,7 @@ function showReceipt(out,r,onSettled){
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
   const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
   const message=r?.message?prefix+r.message:"";
-  const missing=r?.check?"":missingFiles(r?.missingAttachments);
+  const missing=r?.missingAttachments&&!r.check?missingFilesNote(r.missingAttachments):"";
   const removed=!missing&&r?.removedProjects&&!r.check&&!r.accepted?
     "上次发送时已移除 "+r.removedProjects+" 个项目附件。":"";
   out.replaceChildren([message,missing,removed].filter(Boolean).join(" · "));
@@ -2649,15 +2674,14 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     // A single-task grant opens its only conversation directly. The workspace
     // must not acknowledge the first unread task merely by restoring the list.
     const single=mobile&&catalog?.workspace===false;
+    const reading=!current&&mobile&&readingOfflineFiles();
     // A cold-start reader has no writer. Resolve that exact source before
     // the default first task can take its place or restore another draft.
     if(mobile&&!current&&pages.local){
-      historyCache.reconnect(list);
+      if(!reading)historyCache.reconnect(list);
       if(!writerCheck)refreshDesktop();
       controls();return true;
     }
-    const reading=!current&&mobile&&($("fileViewer").open||
-      $("modal").open&&$("dialogBody").querySelector(".copyList"));
     if(!next&&current)select(null);
     else if(!current&&!reading&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
     else if(next){
@@ -2814,7 +2838,7 @@ document.onkeydown=e=>{
   const {search}=taskNavigation();
   if($("modal").open&&!search)return;
   e.preventDefault();
-  if(drawer)focusFilter(search);
+  if(search?.closest(".drawerTools"))focusFilter(search);
   else if(search)search.focus();
   else workspaceMenu(true);
 };
@@ -2831,6 +2855,14 @@ function resetFiles(){
   projectFilesRemoved=false;
   selected=[];fileCheck=null;clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
 }
+// Receipts outlive the draft. Match a failed selection by identity without
+// retaining its bytes. Removing a sibling can change the displayed number.
+function syncUploadError(r,items){
+  if(!r?.failedFile)return;
+  const item=items.find(f=>r.failedFile.has(f.local));
+  if(!item){delete r.failedFile;r.message="";return;}
+  r.message=[messageFiles.copyLabel(item)?.folder,r.failedFile.get(item.local)].filter(Boolean).join(" · ");
+}
 function renderFiles(){
   const tray=$("attachments"),session=current?.session;
   tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing?.files;
@@ -2839,13 +2871,12 @@ function renderFiles(){
   $("attach").dataset.count=selected.length;
   const folderFor=messageFiles.folderHints(selected.filter(f=>fromProject.has(f)).map(f=>fromProject.get(f)+f.name));
   const similar=messageFiles.similarNames(selected);
-  for(const file of selected){
-    // Local files have no directory, project-root copies have an empty one.
-    const path=fromProject.get(file);
-    const copies=selected.filter(other=>fromProject.get(other)===path&&other.name===file.name);
-    const copyNumber=copies.length>1?copies.indexOf(file)+1:0;
+  const items=messageFiles.localAttachments(selected);
+  syncUploadError(attempts.get(session),items);
+  for(const item of items){
+    const file=item.local,path=fromProject.get(file);
     const folder=path===undefined?null:folderFor(path+file.name);
-    const chip=messageFiles.card({local:file,name:file.name,size:file.size,mime:file.type,copyNumber},true,false,folder,similar.has(file.name));
+    const chip=messageFiles.card(item,true,false,folder,similar.has(file.name));
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
       if(busy.has(current.session))return;
@@ -3069,20 +3100,17 @@ function syncOutgoing(events){
   if(!draft||draft.visible)return showOutgoing();
   showOutgoing(draft,r.check?"待核对":r.accepted?"已提交，正在同步…":r.message);
 }
-function keepUnsent(r,text,followup,receipt){
-  // A newer command can own the visible receipt when an earlier status
-  // arrives. Keep only the refusal and count, never the original files.
-  const notice=[receipt?.failed&&receipt.message,missingFiles(receipt?.missingAttachments)].filter(Boolean).join(" · ");
-  if(!text?.trim()&&!notice)return;
+function keepUnsent(r,text,followup,missing){
+  if(!text&&!missing)return;
   // Editing a rejected answer supersedes its own copy, never a sibling
   // question or a separate draft containing the same words.
   const saved=r.unsentViewed?[]:r.unsent||[];
-  r.unsent=[...(followup?saved.filter(item=>item.followup!==followup):saved),{text,followup,notice}];
+  r.unsent=[...(followup?saved.filter(item=>item.followup!==followup):saved),{text,followup,missing}];
   r.unsentViewed=false;
 }
-function keepUnsentForSession(session,text,followup,sourceReceipt){
+function keepUnsentForSession(session,text,followup,missing){
   const record=attempts.get(session)||{};
-  keepUnsent(record,text,followup,sourceReceipt);
+  keepUnsent(record,text,followup,missing);
   attempts.set(session,record);
   if(current?.session===session)receipt();
 }
@@ -3160,9 +3188,10 @@ function finishOutgoing(r,late=false){
       if(editing&&$("model").value===choice.model&&
          (r.rejection==="BAD_MODEL"||$("effort").value===(choice.effort||"")))rejectedSelection=true;
     }
-    if(draft.closed&&draft.text&&(!mobile||catalog?.workspace&&catalog.write&&!computers.sealed())&&
+    const missing=r.missingAttachments?{count:r.missingAttachments,reason:r.failed&&r.message||"消息未发送"}:null;
+    if(draft.closed&&(draft.text||missing)&&(!mobile||catalog?.workspace&&catalog.write&&!computers.sealed())&&
        !roster.some(row=>row.session===r.session)){
-      draft.closed.texts.add(draft.text);
+      draft.closed.items.set(missing||draft.text,{text:draft.text,missing});
       closedDrafts.set(r.session,draft.closed);
       updateTaskChecks();
     }else if(r.followup){
@@ -3188,11 +3217,11 @@ function finishOutgoing(r,late=false){
       }
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
-      keepUnsentForSession(r.session,draft.text,null,r);
+      keepUnsentForSession(r.session,draft.text,undefined,missing);
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))saveDraft(r.session,draft.text,draft.warning);
     else{
-      // File-only messages also need a recovery entry.
-      keepUnsent(attempts.get(r.session)||r,draft.text,null,r);
+      // A late status result can belong to a receipt that is no longer shown.
+      keepUnsent(attempts.get(r.session)||r,draft.text,undefined,missing);
     }
   }else releaseEcho(r);
   if(here){
@@ -3371,9 +3400,12 @@ async function submit(op,reply){
   // Check the whole batch locally before binding history or uploading a first byte.
   const uploads=[];
   if(files.length){
+    let checking;
     try{
       for(const file of files){
+        checking=file;
         const copy=await messageFiles.prepareUpload(file);
+        checking=null;
         checkDraft();
         if(fromProject.has(file))fromProject.set(copy,fromProject.get(file));
         uploads.push(copy);
@@ -3381,6 +3413,10 @@ async function submit(op,reply){
       r.outgoing.local=uploads;
     }catch(e){
       r.message=unsentReason(e);
+      if(checking&&guard===version&&selected.includes(checking)){
+        r.failedFile=new WeakMap([[checking,r.message]]);
+        syncUploadError(r,messageFiles.localAttachments(selected));
+      }
       finish();return;
     }
   }
@@ -5204,25 +5240,33 @@ function syncLocalDrawer(){
   if(!$("modal").matches("[open].navDrawer"))return;
   if(!online&&drawer?.local)return drawer.panel.redraw();
   if(online&&!drawer?.local||!online&&!historyCache.tasks().length)return;
-  const search=drawer?.panel?.search,body=$("dialogBody");
-  const range=search&&search===document.activeElement?[search.selectionStart,search.selectionEnd,search.selectionDirection]:null;
+  const body=$("dialogBody"),range=filterRange();
   const trigger=document.activeElement?.matches("#disconnect,.quotaRing")?drawerVisit?.trigger:null;
   const visit=drawer?{cycle,trigger,filter:drawer.panel?.filter(),top:body.scrollTop,
     anchor:readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef)}:drawerVisit;
   workspaceMenu(!!range,range,visit,taskSelector(taskControl(body)),online?catalog:null);
 }
 async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null,verifiedGrant=null){
+  if(visit?.cycle!==cycle)visit=null;
+  // Mount the real search box immediately, including its selection and IME.
+  // Only start() publishes the panel to polls and allows index reads.
+  const local=!!(mobile&&!online&&historyCache.tasks().length);
+  const panel=historyPanel(null,railFilter,visit?.filter,local);
+  const tools=el("div",null,"drawerTools");
+  tools.hidden=!local&&catalog?.workspace===false;
+  tools.append(panel.search);
   const top=el("p","正在读取工作区…","drawerHint");
-  modal(mobile?computers.title(true):"会话与历史",top);
-  if(mobile)top.after(offlineFiles.shortcut(drawerBack(".offlineCopies")));
+  const offline=offlineFiles.shortcut(drawerBack(".offlineCopies"));
+  panel.root.prepend(tools,top,offline);
+  modal(mobile?computers.title(true):"会话与历史",panel.root);
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
-  drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
+  drawerVisit=visit||{cycle,top:0};
   $("modal").classList.add("navDrawer");quota.sync();
-  openingFocus=range||selector?{top,range,selector,anchor:$("dialogTitle")}:null;
-  if(mobile&&!online&&historyCache.tasks().length)
-    return fillDrawer(top,focusSearch,range,visit,null,true);
-  if(verifiedGrant)return fillDrawer(top,focusSearch,range,visit,verifiedGrant);
+  openingFocus=selector?{top,selector,anchor:$("dialogTitle")}:null;
+  if(focusSearch)focusFilter(panel.search,range);
+  const fill=grant=>fillDrawer({top,tools,offline,panel,visit,local},grant);
+  if(local||verifiedGrant)return fill(verifiedGrant);
   // Keep device settings available, but don't let a new task or history
   // draft enter a workspace whose previous receipts are still locked.
   if(mobile&&computers.sealed()){
@@ -5232,27 +5276,29 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
     if(!inDialog(top))return;
     top.removeAttribute("id");
     // The list already verified the grant before releasing this draft.
-    if(verified.detail)return fillDrawer(top,focusSearch,range,visit,verified.detail);
+    if(verified.detail)return fill(verified.detail);
   }
   // A foreground or reconnect check already read the current grant. Only
   // the still-visible placeholder may consume it, even if the old read hangs.
   if(mobile){
     top.classList.add("connectionPath");
     top.addEventListener("connectionchange",e=>{
-      if(e.detail&&inDialog(top))fillDrawer(top,focusSearch,range,visit,e.detail);
+      if(e.detail&&inDialog(top))fill(e.detail);
     });
   }
-  return fillDrawer(top,focusSearch,range,visit);
+  return fill();
 }
-async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
+async function fillDrawer({top,tools,offline,panel,visit,local},grant){
   try{
     const data=local?null:await (grant||readScope());
     if(!inDialog(top)||drawer)return;
     top.classList.remove("connectionPath","drawerHint");
     const body=$("dialogBody");
-    if(body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
-    if(visit?.cycle!==cycle)visit=null;
-    const count=el("p"),list=el("div",null,"liveTasks"),panel=local||data.workspace?historyPanel(null,railFilter,visit?.filter,local):null;
+    body.querySelector(".readRetry")?.remove();
+    if(!local&&!data.workspace)panel=null;
+    if(!panel&&body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
+    if(visit!==drawerVisit)visit=null;
+    const count=el("p"),list=el("div",null,"liveTasks");
     function restoreTrigger(){
       if(!visit||document.activeElement!==$("dialogTitle")||body.scrollTop)return;
       body.scrollTop=visit.top;
@@ -5273,14 +5319,14 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),count,list);
+      body.replaceChildren(top,files,offline,count,list);
       restoreTrigger();
       return;
     }
-    const tools=el("div",null,"drawerTools");
+    tools.hidden=false;
     const create=button("新建任务","primary",()=>taskDialog());
     const syncFiles=drawer.syncAccess;
-    tools.append(panel.search,create);
+    tools.append(create);
     top.textContent=local?(computers.sealed()?"连接中断，正在核实权限。":"暂时连不上电脑，仅可阅读本机记录。"):
       data.machine?"":data.project;
     top.hidden=!top.textContent;
@@ -5290,14 +5336,12 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
     }
     const scope=el("div",null,"taskScope");
     scope.append(panel.filters,count);
-    panel.root.prepend(tools,top,files,offlineFiles.shortcut(drawerBack(".offlineCopies")),scope,list);
+    top.after(files);offline.after(scope,list);
     drawer.syncAccess=()=>{
       create.hidden=local||!catalog?.write;
       syncFiles();
     };
     drawer.syncAccess();
-    body.replaceChildren(panel.root);
-    if(focusSearch&&document.activeElement===$("dialogTitle"))focusFilter(panel.search,range);
     return panel.start(()=>{
       if(drawer?.panel!==panel)return;
       openingFocus=null;
@@ -5305,7 +5349,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
       if(visit){
         if(drawer.restoring)restoreTrigger();
         drawer.restoring=null;
-      }else if(!focusSearch&&!body.scrollTop&&!body.contains(document.activeElement)){
+      }else if(!body.scrollTop&&!body.contains(document.activeElement)){
         if(position)restoreRail(body,position);
         else body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
       }
@@ -5315,7 +5359,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
     top.classList.remove("drawerHint");
     if(!connectionInterrupted(err))top.classList.remove("connectionPath");
     top.textContent=failure(err);
-    const retry=button("重试","quiet readRetry",()=>workspaceMenu(focusSearch,range,visit));
+    const retry=button("重试","quiet readRetry",()=>workspaceMenu(false,null,drawerVisit));
     top.after(retry);
     if(!mobile&&connectionInterrupted(err)){
       retry.id="retryDrawer";
@@ -5323,7 +5367,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant,local=false){
         if(!inDialog(top)||drawer)return;
         if(document.activeElement===retry)$("dialogTitle").focus({preventScroll:true});
         retry.remove();
-        fillDrawer(top,focusSearch,range,visit);
+        fillDrawer({top,tools,offline,panel,visit,local});
       },{once:true});
     }
   }
@@ -5419,8 +5463,10 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // A partial restore has no painted rows. Its retry must still reach the
   // saved position before a foreground poll can consume that position.
   const pageDepth=()=>retry?.depth||rows.length;
-  const initialDepth=initial?.depth??filtersState?.depth??0;
+  let initialDepth=initial?.depth??filtersState?.depth??0;
+  if(!compact)caption.hidden=filters.hidden=true;
   function start(restore){
+    root.panel=panel;
     opening=true;afterFirstPage=restore;
     pendingKeys=new Set();
     return load(0,initialDepth);
@@ -5538,7 +5584,6 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   let markers=new Map();
   function drawRows(){
     if(opening){
-      if(!compact)caption.hidden=filters.hidden=true;
       if(!list.firstChild)list.append(el("p","正在读取任务…","drawerHint"));
       return;
     }
@@ -5660,7 +5705,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     const liveFocus=focused&&!list.contains(document.activeElement)&&pane.scrollTop;
     const anchor=liveFocus||top>0&&top+pane.clientHeight<pane.scrollHeight-1?
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
-    const filtering=pendingKeys&&filters.contains(document.activeElement);
+    const filtering=pendingKeys&&(filters.contains(document.activeElement)||document.activeElement===sort);
     if(!loading){pendingKeys=null;opening=false;}
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
     if(top){pane.scrollTop=top;anchor?.();}
@@ -5742,13 +5787,20 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     loading=false;paint(keepTop);
     if(!loadError&&!offset)await movedAliases();
   }
-  function reset(debounce){
+  function reset(debounce,sorting=false){
     if(drawer?.panel?.root===root)drawer.restoring=null;
-    if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,position:null});
+    // Sorting starts the history over, without scrolling past its control
+    // to the unrelated live tasks above. Search and project affect both.
+    if(!sorting)pane.scrollTop=0;
+    if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,position:sorting?filtersState.position:null});
+    if(!root.panel){
+      initialDepth=0;
+      drawerVisit={cycle,top:0,filter:filter()};
+      return;
+    }
     ++seq;clearTimeout(timer);
     ++aliasRead;moreAliases=null;
     afterFirstPage=null;retry=null;
-    pane.scrollTop=0;
     if(local)return localPage(false);
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
     // Include the visible selection from beyond page one in the same
@@ -5767,7 +5819,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(e.key!=="Escape"||consumedKey(e)||!q.value)return;
     e.preventDefault();q.value="";reset(false);
   };
-  sort.onchange=project.onchange=()=>reset(false);
+  sort.onchange=()=>reset(false,true);
+  project.onchange=()=>reset(false);
   function activityChanged(items,poll){
     const prior=new Map(items.map(row=>[row.session,row]));
     return items.some(r=>!poll.active.has(r.session))||poll.tasks.some(row=>{
@@ -5813,9 +5866,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // The first roster refresh also releases an index that finished first.
   const redraw=()=>local?localPage(true,rows.length):opening&&!loading?paint(false):drawRows();
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  root.panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
+  const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
     marker:session=>markers.get(session),project:()=>project.value};
-  return root.panel;
+  return panel;
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.

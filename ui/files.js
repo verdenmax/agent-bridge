@@ -483,6 +483,14 @@ const messageFiles=(()=>{
   const displays=createFileCards({source:byteSource,inspect,schedule,unschedule,size:listedSize,type});
   // An empty relative folder is a project copy at the root. An absent
   // folder belongs to a local file, even if the name and size are identical.
+  function localAttachments(files){
+    return files.map(file=>{
+      const path=fromProject.get(file);
+      const copies=files.filter(other=>fromProject.get(other)===path&&other.name===file.name);
+      const copyNumber=copies.length>1?copies.indexOf(file)+1:0;
+      return {local:file,name:file.name,mime:file.type,size:file.size,copyNumber};
+    });
+  }
   function copyLabel({local:file,copyNumber},shortFolder){
     const path=fromProject.get(file);
     if(path===undefined&&!copyNumber)return;
@@ -1001,6 +1009,7 @@ const messageFiles=(()=>{
       }
       status.textContent=e.message==="DENIED"?
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。":"无法读取附件，请检查会话权限。"):failure(e);
+      if(f.local&&origin)status.textContent+=" · "+origin;
       if(!overLimit(f.local?.size)&&!["DENIED","FILE_TOO_LARGE","FILE_EXPIRED"].includes(e.message))
         body.append(button("重试","border",()=>{if(live())open(f,intent);}));
       if(interrupted)offerCopy(body);
@@ -1207,7 +1216,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {size,listedSize,projectRef,card,cards,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
+  return {size,listedSize,projectRef,card,cards,localAttachments,copyLabel,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
     syncReferences,syncDisplay:displays.syncDisplay,reconnect:displays.reconnect,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 

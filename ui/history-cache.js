@@ -799,6 +799,8 @@ const historyCache=(()=>{
         local.missing=true;local.retryAt=Date.now()+16000;
         controls();return;
       }
+      // A saved file may have opened while the history lookup was in flight.
+      if(readingOfflineFiles())return;
       const log=verified.state==="history";
       select(log?{...verified,actions:["transcript"]}:verified,{rejoining:true});
       if(log)readHistory();
