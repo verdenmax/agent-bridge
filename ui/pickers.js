@@ -276,6 +276,7 @@ const pickers=(()=>{
     }else if(flags.receiving)items.push(el("p","已接收审批，由发起端管理。"));
     if(flags.edit&&mode.value)items.push(el("p","下次发送时生效，可能影响电脑端后续轮次。"));
     if(!flags.withdrawn)items.push(el("p",mode.options[0].text));
+    if(flags.noDecide)items.push(el("p","这台手机没有审批和回答问题的权限。请在电脑上处理，或在电脑的「已配对设备」中核对权限。"));
     draw("审批方式",items);
   }
   function actions(trigger,groups,allowed,title="会话操作",previous=null,at=null){

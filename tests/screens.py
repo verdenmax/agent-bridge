@@ -4786,6 +4786,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#policy").click()
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(3)
+        await expect(app.locator("#choicePanel")).not_to_contain_text("没有审批和回答问题的权限")
         await expect(app.locator("#choicePanel .fullAccess")).to_be_disabled()
         await check_surface(app,"#choicePanel",dark=True)
         await capture(app,"approval-options")
@@ -4882,6 +4883,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#policy").click()
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(0)
+        await expect(app.locator("#choicePanel")).to_contain_text("没有审批和回答问题的权限")
         await app.keyboard.press("Escape")
         await change_scope(True)
         # Another edit can invalidate the recheck itself. The paired client

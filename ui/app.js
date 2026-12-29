@@ -1140,6 +1140,7 @@ $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
   const state=()=>({edit:!mode.hidden&&!mode.disabled,presets:!!has("permission"),
     modes:has("mode")&&!mode.disabled&&!snapshot?.active_turn?snapshot?.modes:null,activeMode:snapshot?.engine_settings?.permission_mode,
+    noDecide:mobile&&catalog?.decide===false,
     subscribe:has("observe")?"observe":has("detach")?"detach":null,receiving:has("receiving"),
     reviewer:mode.dataset.active,detail:mode.options[0].text,pending:mode.value,withdrawn:withdrawnReview});
   const captured=state();
