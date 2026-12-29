@@ -469,16 +469,25 @@ async def check_composer(page):
             throw Error("missing reading marker");
           };
           const distance=range=>range.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight/2;
-          for(const text of [plain,"$k^2$\\n"+plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~"]){
+          const formula="$$"+"x+".repeat(60)+"1$$";
+          const equation=lines.map((s,i)=>i%5?s:"### "+s).join("\\n")+"\\n"+formula;
+          const quoted=["> ~~~js",...lines.map(s=>"> "+s),"> ~~~","$x$"].join("\\r\\n");
+          for(const text of [plain,"$k^2$\\n"+plain,"- "+lines.join("\\n- "),"~~~js\\n"+plain+"\\n~~~",equation,quoted]){
             snapshot={...prior,events:[{...older,text},prior.events[1]]};draw(snapshot);end();
             const command={role:"command",id:"earlier",text:"step\\n".repeat(16)};
-            await tick(stream,{parts:[command,{...first,text}]});
+            const closing=text===equation||text===quoted;
+            const initial={...first,text:closing?text.slice(0,-1):text};
+            await tick(stream,{parts:[command,initial]});
             const range=mark($("flow"));
             reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
             if(!mobile){selection.removeAllRanges();selection.addRange(range);}
             // The previous command can leave the feed while the reply is still growing.
             await tick(stream,{parts:[{...first,text}]});
-            if(Math.abs(distance(range))>2)throw Error("command removal displaced the streamed reply");
+            if(closing){
+              // Closing the first formula turns the whole plain stream into Markdown.
+              if(Math.abs(distance(mark($("flow"))))>36||!mobile&&selection.toString()!==needle)
+                throw Error("first equation displaced the reader or cleared a selection");
+            }else if(Math.abs(distance(range))>2)throw Error("command removal displaced the streamed reply");
             const reconnect=text===plain||text.startsWith("$k^2$");
             if(reconnect){
               current={...current,managed:true};
@@ -503,6 +512,21 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // When the reader is looking at math itself there may be no text caret.
+          const centered=equation+"\\n"+plain;
+          snapshot=prior;draw(snapshot);end();
+          await tick(stream,{parts:[{...first,text:centered}]});
+          const wide=$("flow").querySelector(".katex-display");
+          reader.scrollTop+=distance(wide)+wide.clientHeight/2;
+          rememberReading(reader,pages,false);
+          wide.scrollLeft=60;
+          const top=distance(wide);
+          if(!wide.scrollLeft)throw Error("equation is too short to scroll");
+          await tick(watch,{snapshot:{events:[...prior.events,{...older,text:centered,position:3,message_ref:first.message_ref}]}});
+          const settled=$("messages").lastElementChild.querySelector(".katex-display");
+          if(Math.abs(distance(settled)-top)>3||settled.scrollLeft!==60)
+            throw Error("lost reading position in streamed formula");
+          await tick(stream,{parts:[]});
           // The long opening paragraphs wrap much more than the short lines
           // being read. Their share of the message height changes on resize.
           const mixed=lines.map((s,i)=>i<24?"more words ".repeat(16):s).join("\\n");

@@ -951,17 +951,22 @@ function renderFlow(parts,trackReplies=false){
   // is being read. Appending to the last row needs no extra measurement.
   const restore=!bottom&&!held&&rows.some((row,i)=>row.isConnected&&
     (row!==pane.children[i]||i+1<rows.length&&row.lastElementChild.textContent!==visible[i].text))&&readingAnchor(rows);
+  const afterRows=restore?[]:null;
   rows.forEach((row,i)=>{
     const item=visible[i];
     const label=({assistant:"正在回复",summary:"思考摘要",command:"命令输出",patch:"文件变更",plan:"执行计划"})[item.role];
     syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
-    if(item.role==="assistant")syncAssistantStream(row.lastElementChild,item.text);
+    if(item.role==="assistant")syncAssistantStream(row.lastElementChild,item.text,afterRows);
     else syncPlainText(row.lastElementChild,item.text);
   });
   updateRows(pane,rows);
   if(held)held();
   else if(bottom)end();
-  else if(restore)restore();
+  else if(restore){
+    restore();
+    // A formula can close in the same update that removes an earlier row.
+    for(const apply of afterRows)apply();
+  }
 }
 function mergeParts(prior,items){
   return items.map(p=>{
