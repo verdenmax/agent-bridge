@@ -125,6 +125,16 @@
     host.replaceChildren(stars);
     if(stars.querySelectorAll("strong math").length!==2||!stars.textContent.includes("保留 **/*.md 和 **/*.py。"))
       throw Error("a star in TeX broke the surrounding emphasis");
+    const limits=assistantRow(null,{role:"assistant"},"在 [0,1) 上：\\[\n\\text{[例](src/raw.md)}\n\\]\n"+
+      "|区间|价格|文件|结果|\n|--|--|--|--|\n|[0,1)|$5|[单价](src/price.md)|$(x+1)y$|\n"+
+      "|[1,2)|$12.00|[明细](src/total.csv)|$-\\alpha$|\n"+
+      "在 [2,3) 内参考 [资料](src/ref.md)，$2|x|$。\n"+
+      "[0,1) 与 [说明](src/raw.md)](https://example.org) 和 `[0,1) [说明](src/raw.md)`",thread);
+    host.replaceChildren(limits);
+    const paths=[...limits.querySelectorAll(".fileLink")].map(l=>l.title);
+    if(limits.querySelectorAll("td").length!==8||limits.querySelectorAll("math").length!==4||
+       !limits.querySelector(".katex-display")||paths.join(" ")!=="src/price.md src/total.csv src/ref.md"||
+       !limits.textContent.includes("$12.00"))throw Error("half-open interval or price hid a link or exposed TeX");
     const labeled=assistantRow(null,{role:"assistant"},"$$"+"x+".repeat(50)+"1\\tag{12}$$",thread);
     host.replaceChildren(labeled);
     const tag=labeled.querySelector(".katex-tag");

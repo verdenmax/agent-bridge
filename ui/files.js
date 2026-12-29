@@ -119,6 +119,9 @@ const messageFiles=(()=>{
       if(text[i]===open)depth++;
       if(text[i]===close&&--depth===0)return i;
     }
+    // A complete Markdown label wins. Otherwise keep the opening bracket
+    // of a half-open interval literal and continue with the next token.
+    if(label&&/^\[\s*[-+−\w.π∞]+\s*[,，]\s*[-+−\w.π∞]+\s*\)/.test(text.slice(start,start+2049)))return start;
     return -1;
   }
   // Block and table delimiters inside a complete Markdown reference are literal.

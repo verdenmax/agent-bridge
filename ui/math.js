@@ -48,10 +48,17 @@ const replyMath=(()=>{
     // Currency ranges, shell variables and literal examples are not TeX.
     if(open==="$"&&/^\d[\d,.]*[，。；：、！？]/.test(body))return;
     if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
-    // In compact tables and Chinese prose a price can directly precede
-    // the next equation, e.g. |$5|$\beta$| or $10/件，若$\beta=1$.
-    if(open==="$"&&/^\d/.test(body)&&(/^\d[\d,.]*\|$/.test(body)||
-       text[stop+1]==="\\"&&/[|，。、；：！？]/.test(body)))return;
+    // A price and an equation may be separated by complete cells. A
+    // closing pipe in $2|x|$ is also legal, so require a later expression
+    // and preserve a TeX command or the following column separator.
+    if(open==="$"&&/^\d/.test(body)){
+      const next=text[stop+1];
+      if(next==="\\"&&/[|，。、；：！？]/.test(body))return;
+      const price=body.match(/^\d[\d,.]*\|/)?.[0];
+      if(price&&(price===body||body.endsWith("|")&&!body.includes("\\")&&
+         (next!=="|"||body.includes("]("))&&next&&!/[\s，。、；：！？]/.test(next)&&
+         close(text,stop+1,"$")>stop+1))return;
+    }
     return text.slice(at,stop+end.length);
   }
   function inline(text,at,open){
