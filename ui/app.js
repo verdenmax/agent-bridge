@@ -2736,9 +2736,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(lastList!==key){
       lastList=key;
       for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
-      // Title markers are shared between live and archived rows.
-      for(const panel of historyPanels())panel.redraw();
-      renderList();
+      redrawTaskLists();
     }
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
@@ -5555,6 +5553,13 @@ function historyPanels(){
   const dialog=$("modal").open&&$("dialogBody").querySelector(".historyPanel");
   return [sidebar,dialog?.panel].filter(Boolean);
 }
+// Measure before either section changes. The visible history panel paints
+// both lists with one set of title markers and one reading anchor.
+function redrawTaskLists(){
+  let painted=false;
+  for(const panel of historyPanels())if(panel.redraw(true))painted=true;
+  if(!painted)renderList();
+}
 // One account index for the rail, drawer and /history. Server sorts before pagination.
 function historyPanel(search,filtersState,initial=filtersState,local=false){
   const compact=!!search, root=el("section",null,"historyPanel"),filters=el("div",null,"historyFilters");
@@ -5843,6 +5848,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       const restore=afterFirstPage;afterFirstPage=null;
       restore();
     }
+    return atTop();
   }
   // Refresh an unfinished visit at its saved depth. A new filter starts
   // on page one. Neither can rely on the unfiltered activity poll.
@@ -5991,7 +5997,12 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(redraw||activeRows.length)paint(true);
   }
   // The first roster refresh also releases an index that finished first.
-  const redraw=()=>local?localPage(true,rows.length):opening&&!loading?paint(false):drawRows();
+  function redraw(withRoster=false){
+    if(local)return localPage(true,rows.length);
+    if(opening&&!loading)return paint(false);
+    if(withRoster&&!opening)return paint(true);
+    drawRows();
+  }
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
   const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,
     marker:session=>markers.get(session),project:()=>project.value};
@@ -6200,8 +6211,7 @@ function observeDesktop(row,page){
   if(ended){
     clearActivity(row);
     desktopEnds.set(row.session,{updated:row.updated,read:activityRead});
-    for(const panel of historyPanels())panel.redraw();
-    renderList();
+    redrawTaskLists();
   }
 }
 async function refreshDesktop(){
