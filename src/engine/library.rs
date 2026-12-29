@@ -9,10 +9,11 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::Path,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
+const INDEX_TTL: Duration = Duration::from_secs(15);
 const BLOCK: u64 = 4 * 1024 * 1024;
 const RECORD_LIMIT: u64 = 3 * BLOCK;
 #[derive(Clone)]
@@ -658,7 +659,13 @@ impl Origin {
     }
 
     pub(super) async fn extension(&self, writing: bool) -> Result<Option<Extension>> {
-        let entries = self.library.entries(&self.config, writing).await?;
+        let entries = if writing {
+            self.library.entries(&self.config, true).await?
+        } else {
+            self.library
+                .view_entries(&self.config, &self.entry.key)
+                .await?
+        };
         let entry = self.entry.current(&entries)?;
         let renamed = entry.native_name != self.entry.native_name;
         if !writing && !renamed && entry.version == self.entry.version {
@@ -795,7 +802,13 @@ impl Index {
         self.names_stamp = Some(stamp);
         Ok(())
     }
-    fn visit(&mut self, old: &Index, path: PathBuf, engine: &'static str) -> Result<()> {
+    fn visit(
+        &mut self,
+        old: &Index,
+        path: PathBuf,
+        engine: &'static str,
+        pending: &mut HashMap<PathBuf, Entry>,
+    ) -> Result<()> {
         let stamp = path_stamp(&path)?;
         let entry = if old.stamps.get(&path) == Some(&stamp) {
             old.entries.get(&path).cloned().map(|mut entry| {
@@ -822,13 +835,37 @@ impl Index {
                 && !rollout::packed(&path)
                 && let Some(packed) = old.entries.get(&path.with_extension("jsonl.zst"))
                 && packed.same_source(&e)
-                && packed.prefix.matches(&e).unwrap_or(false)
             {
-                e.summary.key = packed.key.clone();
+                pending.insert(path.clone(), packed.clone());
             }
             Arc::make_mut(&mut self.entries).insert(path, e);
         }
         Ok(())
+    }
+}
+// Discovery and name disambiguation are complete here. Only incoming Codex
+// files still need the (potentially large) original prefix checked.
+struct Verifying {
+    at: Instant,
+    names: Option<Stamp>,
+    rows: Arc<Entries>,
+    pending: HashMap<PathBuf, Entry>,
+}
+impl Verifying {
+    // A fork may depend on a parent whose identity is still being checked.
+    fn independent(&self, key: &str) -> Option<(Arc<Entries>, Option<Stamp>)> {
+        let entry = self.rows.values().find(|e| e.key == key)?;
+        (self.at.elapsed() < INDEX_TTL
+            && entry.base.is_none()
+            && !self.pending.contains_key(&entry.path))
+        .then(|| (self.rows.clone(), self.names))
+    }
+    fn verified_keys(&self) -> Vec<(PathBuf, String)> {
+        self.pending
+            .iter()
+            .filter(|(path, old)| old.prefix.matches(&self.rows[*path]).unwrap_or(false))
+            .map(|(path, old)| (path.clone(), old.key.clone()))
+            .collect()
     }
 }
 type CachedIndex = Option<(Instant, Arc<Index>)>;
@@ -836,6 +873,8 @@ type SavedIndex = Arc<Vec<agy::saved::Saved>>;
 #[derive(Clone, Default)]
 pub struct Library {
     files: Arc<Mutex<CachedIndex>>,
+    // The single writer owns the snapshot only while checking prefixes.
+    verifying: tokio::sync::watch::Sender<Weak<Verifying>>,
     saved: Arc<Mutex<Option<(Instant, SavedIndex)>>>,
 }
 #[derive(Default)]
@@ -880,12 +919,12 @@ impl Library {
         Ok(row.clone())
     }
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
-        let mut slot = self.files.lock().await;
+        let mut slot = self.files.clone().lock_owned().await;
         let names = cfg.codex.join("session_index.jsonl");
         if let Some((at, data)) = &*slot
             && !refresh
             && !data.entries.is_empty()
-            && at.elapsed() < Duration::from_secs(15)
+            && at.elapsed() < INDEX_TTL
         {
             let path = names.clone();
             if tokio::task::spawn_blocking(move || path_stamp(&path).ok()).await?
@@ -896,8 +935,11 @@ impl Library {
         }
         let old = slot.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
         let cfg = cfg.clone();
-        let data = tokio::task::spawn_blocking(move || {
+        let verifying = self.verifying.clone();
+        // The blocking task keeps the writer lock even if its caller disconnects.
+        tokio::task::spawn_blocking(move || {
             let mut index = Index::default();
+            let mut pending = HashMap::new();
             for (folder, engine, depth) in [
                 (cfg.codex.join("sessions"), "codex", 3),
                 (cfg.codex.join("archived_sessions"), "codex", 3),
@@ -906,19 +948,70 @@ impl Library {
                 let mut paths = vec![];
                 discover(&folder, depth, engine == "codex", &mut paths);
                 for path in paths {
-                    let _ = index.visit(&old, path, engine);
+                    let _ = index.visit(&old, path, engine, &mut pending);
                 }
             }
             if old.stamps == index.stamps && old.names_stamp == path_stamp(&names).ok() {
-                return old;
+                *slot = Some((Instant::now(), old.clone()));
+                return old.entries.clone();
             }
             // Names are optional metadata. Failure must not hide readable threads.
             let _ = index.names(&names);
-            Arc::new(index)
+            let at = Instant::now();
+            if !pending.is_empty() {
+                let snapshot = Arc::new(Verifying {
+                    at,
+                    names: index.names_stamp,
+                    rows: index.entries.clone(),
+                    pending,
+                });
+                verifying.send_replace(Arc::downgrade(&snapshot));
+                let matches = snapshot.verified_keys();
+                drop(snapshot);
+                for (path, key) in matches {
+                    if let Some(entry) = Arc::make_mut(&mut index.entries).get_mut(&path) {
+                        entry.summary.key = key;
+                    }
+                }
+                if path_stamp(&names).ok() != index.names_stamp {
+                    index.names_stamp = None;
+                    for row in Arc::make_mut(&mut index.entries).values_mut() {
+                        row.summary.native_name = None;
+                    }
+                    let _ = index.names(&names);
+                }
+            }
+            let rows = index.entries.clone();
+            *slot = Some((at, Arc::new(index)));
+            rows
         })
-        .await?;
-        *slot = Some((Instant::now(), data.clone()));
-        Ok(data.entries.clone())
+        .await
+        .map_err(Into::into)
+    }
+    async fn view_entries(&self, cfg: &Config, session: &str) -> Result<Arc<Entries>> {
+        // Also wake the read that initiated the refresh, without cancelling
+        // the single writer or making pending file keys available for use.
+        let mut updates = self.verifying.subscribe();
+        let independent = async {
+            loop {
+                let preview = updates
+                    .borrow_and_update()
+                    .upgrade()
+                    .and_then(|v| v.independent(session));
+                if let Some((rows, stamp)) = preview {
+                    let names = cfg.codex.join("session_index.jsonl");
+                    if tokio::task::spawn_blocking(move || path_stamp(&names).ok()).await? == stamp
+                    {
+                        return Ok(rows);
+                    }
+                }
+                updates.changed().await?;
+            }
+        };
+        tokio::select! {
+            rows = self.entries(cfg, false) => rows,
+            rows = independent => rows,
+        }
     }
     // Only the local owner can close. Never select a lookalike by title or list position.
     pub async fn closed_history(
@@ -1154,7 +1247,6 @@ impl Library {
         machine: bool,
         pins: Pins,
     ) -> Result<Value> {
-        let data = self.entries(cfg, false).await?;
         let allowed = |e: &Summary| limit.is_none_or(|root| Path::new(&e.project) == root);
         match op {
             Op::Library {
@@ -1164,6 +1256,7 @@ impl Library {
                 sort,
                 offset,
             } => {
+                let data = self.entries(cfg, false).await?;
                 let parents = data
                     .values()
                     .filter(|e| allowed(e) && e.engine == "codex")
@@ -1309,12 +1402,22 @@ impl Library {
                 Ok(page)
             }
             Op::Transcript { session, .. } | Op::Watch { session, .. } => {
-                let entry = data
+                let mut data = self.view_entries(cfg, session).await?;
+                let mut entry = data
                     .values()
                     .find(|e| &e.key == session)
                     .context("NO_HISTORY")?
                     .clone();
                 ensure!(allowed(&entry), "DENIED");
+                if rollout::packed(&entry.path) {
+                    let path = entry.path.clone();
+                    if !tokio::task::spawn_blocking(move || rollout::candidate(&path, true)).await?
+                    {
+                        // Only an indexed, prefix-verified sibling may retain the old key.
+                        data = self.entries(cfg, true).await?;
+                        entry = entry.current(&data)?;
+                    }
+                }
                 let (before, watch) = match op {
                     Op::Transcript { before, .. } => (*before, None),
                     Op::Watch { since, .. } => (None, Some(since.clone())),

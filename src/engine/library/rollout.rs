@@ -249,9 +249,59 @@ async fn compressed_history() -> Result<()> {
     let branch = read_page(&entries[&child], None, &entries)?;
     assert!(branch["events"].to_string().contains("prompt 119"));
     assert!(!branch["events"].to_string().contains("detail"));
-    fs::remove_file(&child)?;
     // Codex can write the plain sibling and append before deleting .zst.
-    fs::write(&plain, format!("{data}{{}}\n"))?;
+    // No directory poll, rename or forced verification between the two reads.
+    let transcript = |session: &str| Op::Transcript {
+        session: session.to_owned(),
+        before: None,
+        event_base: None,
+    };
+    let added = json!({"type":"response_item","payload":{"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"native continuation"}]}});
+    fs::write(&plain, format!("{data}{added}\n"))?;
+    // Pause between discovery and prefix verification. Neither a large file
+    // nor a timing race is required to prove the independent read can finish.
+    let other = archived.join("other.jsonl");
+    let header = json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4().to_string(),"cwd":cfg.project}});
+    fs::write(&other, format!("{header}\n{added}\n"))?;
+    {
+        let writer = library.files.lock().await;
+        let mut index = Index::default();
+        let mut pending = HashMap::new();
+        for path in [&plain, &child, &other] {
+            index.visit(
+                &writer.as_ref().unwrap().1,
+                path.clone(),
+                "codex",
+                &mut pending,
+            )?;
+        }
+        let preview = Arc::new(Verifying {
+            at: Instant::now(),
+            names: None,
+            rows: index.entries,
+            pending,
+        });
+        assert!(preview.independent(&preview.rows[&plain].key).is_none());
+        assert!(preview.independent(&preview.rows[&child].key).is_none());
+        let request = transcript(&preview.rows[&other].key);
+        let read = library.run(&cfg, &request, None, true, Pins::default());
+        tokio::pin!(read);
+        assert!(futures_util::poll!(&mut read).is_pending());
+        library.verifying.send_replace(Arc::downgrade(&preview));
+        let page = tokio::time::timeout(Duration::from_secs(5), read).await??;
+        assert_eq!(page["events"][0]["text"], "native continuation");
+    }
+    fs::remove_file(&child)?;
+    fs::remove_file(&other)?;
+    let current = library
+        .run(&cfg, &transcript(&key), None, true, Pins::default())
+        .await?;
+    assert!(
+        current["events"]
+            .to_string()
+            .contains("native continuation")
+    );
     view.origin.verify().await?;
     let entries = library.entries(&cfg, true).await?;
     assert_eq!(entries.len(), 1);
@@ -269,6 +319,13 @@ async fn compressed_history() -> Result<()> {
         .conversation(&cfg, &entries[&packed].key, true)
         .await?;
     fs::write(&plain, data.replace("prompt 0", "prompt x"))?;
+    let request = transcript(&entries[&packed].key);
+    assert!(
+        library
+            .run(&cfg, &request, None, true, Pins::default())
+            .await
+            .is_err()
+    );
     assert!(view.origin.verify().await.is_err());
     Ok(())
 }
