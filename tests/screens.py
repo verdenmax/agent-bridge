@@ -731,6 +731,32 @@ async def check_composer(page):
                !panel.querySelector('[data-request="other"] .primary:enabled'))
               throw Error("stale watch reopened a submitted decision or hid another request");
           }
+          if(mobile){
+            const question={kind:"question",request:"denied",title:"Pick",questions:[{question:"Color"}]};
+            const other={...first,request:"uncertain"};
+            snapshot={events:[],active_turn:"turn",pending:[question,other]};draw(snapshot);controls();
+            const field=$("decisions").querySelector("textarea"),call=rpc;
+            field.value="blue";
+            let grant;
+            calls.length=0;
+            try{
+              rpc=(op,args)=>op==="catalog"?new Promise(resolve=>grant=resolve):call(op,args);
+              response=Error("RECEIPT_WITHHELD");
+              await resolveDecision(current.session,other,"approve",[]);
+              response=Error("DENIED");
+              await resolveDecision(current.session,question,"answer",[field.value]);
+              await tick(watch,{snapshot});
+              if(!field.disabled)throw Error("answer reopened before a fresh grant");
+              grant(catalog);await Promise.resolve();
+              if(!field.disabled)throw Error("grant alone reopened an old request");
+              await tick(watch,{snapshot});
+              if(field.disabled||!field.isConnected||field.value!=="blue"||
+                 !$("decisions").querySelector('[data-request="uncertain"] .primary:disabled')||
+                 calls.filter(c=>c.op==="resolve").length!==2)throw Error("grant recovery replayed or lost a decision");
+              response={state:"submitted"};
+              await checkReceipt([...unconfirmed].find(r=>r.request===other.request));
+            }finally{rpc=call;}
+          }
           catalog=savedGrant;calls.length=0;
         }
         const event={kind:"text",role:"assistant",text:"Choose",followup:{id:"test-live",questions:[
@@ -806,6 +832,9 @@ async def check_composer(page):
           await tick(watch,Error("OFFLINE"));
           if(document.activeElement!==draft||draft.disabled||!$("send").disabled||!$("stop").disabled)
             throw Error("network interruption dropped focus or allowed actions");
+          const warning=$("banner").firstChild;
+          await tick(watch,Error("OFFLINE"));
+          if(!warning||warning!==$("banner").firstChild)throw Error("poll repeated a connection alert");
           draft.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));
           await tick(watch,{snapshot});
           if(document.activeElement!==draft||draft.selectionStart!==1||draft.selectionEnd!==3||
@@ -3055,6 +3084,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store.clear()
                 return {"ok":True}
             op=v.get("body",{}).get("op")
+            if op=="list" and store.get("deny_lists"):
+                return {"ok":False,"error":"DENIED"}
             if op=="attachment" and store.pop("expired_attachment",False):
                 return {"ok":False,"error":"DENIED"}
             if op=="files" and store.pop("offline_directory",False):
@@ -4653,6 +4684,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"decision")
         await touch_targets(app,"#decisions button:visible")
         approval=app.get_by_text("允许本次",exact=True)
+        # A denied list can precede a slow grant recheck. The previous
+        # approval stays visible, but cannot be submitted in that interval.
+        store["deny_lists"]=True
+        started,release=store["grant_gate"]=asyncio.Event(),asyncio.Event()
+        checking=asyncio.create_task(app.evaluate("refresh({writerCheck:true})"))
+        try:
+            await asyncio.wait_for(started.wait(),6)
+            await expect(approval).to_be_disabled()
+            assert not await app.evaluate("sessionReady()")
+        finally:
+            del store["deny_lists"],store["grant_gate"]
+            release.set()
+            await checking
+        await expect(approval).to_be_enabled()
         # A tap outside the title menu can land directly above Approve.
         # Cover both a quick second tap and a menu retired during contact.
         await approval.scroll_into_view_if_needed()

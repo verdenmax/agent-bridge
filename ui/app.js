@@ -299,10 +299,14 @@ function confirmation(...args){
 }
 function banner(message,source="action"){
   const node=$("banner");
+  // Retrying a poll should not re-announce the same alert on every tick.
+  if((source==="list"||source==="watch")&&node.dataset.source===source&&node.textContent===message)return;
   node.dataset.source=source;node.textContent=message;node.hidden=!message;
 }
 function recovered(source){
-  if($("banner").dataset.source===source)banner("");
+  if($("banner").dataset.source!==source)return;
+  if(source==="list"&&watchError)showWatchError();
+  else banner("");
 }
 // A press belongs to the original surface, enabled button and turn.
 // Avoid retaining detached approval forms while the contact is pending.
@@ -1571,7 +1575,7 @@ async function checkReceipt(r,onSettled){
     if(r.outgoing)finishOutgoing(r,true);
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
-  if(r.request)syncReply(r);
+  if(r.request)finishDecision(r);
   if(r.fork)controls();
   if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
@@ -1627,8 +1631,18 @@ async function resolveDecision(session,{request,kind},decision,answers){
     r.message=failure(err);r.rejection=err.message;
   }
   if(generation!==cycle)return;
-  if(!r.check)unconfirmed.delete(r);
-  syncReply(r);receipt();
+  finishDecision(r);receipt();
+}
+function finishDecision(r){
+  // A changed grant can reject the queued command before dispatch. Keep the
+  // card locked until a new grant and a later watch both confirm this request.
+  if(mobile&&!r.check&&r.rejection==="DENIED"){
+    r.deniedAt=scopeRead;
+    r.message="正在重新核对审批权限…";
+    unconfirmed.add(r);
+    recheckGrant();
+  }else if(!r.check)unconfirmed.delete(r);
+  syncReply(r);
 }
 function rememberAction(row,label,r){
   Object.assign(r,{session:row.session,thread:threadKey(row),label});
@@ -1682,7 +1696,11 @@ let firstDraft="",watchError="",awaitingResume=false;
 function failedWatch(err){
   interruptedDraft(err);
   watchError=failure(err);
-  banner(watchError.replace(/。$/,"")+"，正在重新读取会话…","watch");
+  showWatchError();
+}
+function showWatchError(){
+  // The list describes the whole connection. A session retry can outlast it.
+  if(online)banner(watchError.replace(/。$/,"")+"，正在重新读取会话…","watch");
 }
 // Reading a newer external reply swaps the idle binding for its log.
 // The next visit to that row opens the binding again, even via another task.
@@ -1883,6 +1901,11 @@ async function watch(session,active,initialText=""){
         else if(resolving?.length&&snapshot.pending?.length)
           snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
         draw(snapshot,settled);
+        if(resolving)for(const r of resolving)if(r.verifyPending){
+          unconfirmed.delete(r);
+          if(catalog?.write&&catalog.decide&&snapshot.pending?.some(q=>q.request===r.request))
+            syncReply({...r,editable:true,message:"已重新核对权限，请确认后再提交。"});
+        }
         if(availability)renderList();
         if(changed||availability||acpChange)refresh();
       }
@@ -1901,6 +1924,7 @@ async function watch(session,active,initialText=""){
       if(client!==agentClient){since=undefined;continue;}
       if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){streamReady=false;renderFlow([]);}
       if(mobile&&e.message==="DENIED"){
+        watchError=errors.DENIED;controls();
         await recheckGrant();
         if(!active())return;
         since=undefined;await refresh();await delay(backoff);continue;
@@ -2041,16 +2065,23 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
   }catch(e){
     if(stale())return;
     if(pages.resuming&&!connectionInterrupted(e))resetPages();
-    if(mobile&&e.message==="DENIED"){await recheckGrant();return;}
+    const denied=mobile&&e.message==="DENIED";
     // A second scope change waits for the next poll with writes paused.
     // It does not establish a network failure.
-    const pending=e.message==="STALE_GRANT";
+    const pending=denied||e.message==="STALE_GRANT";
     openingRoster=pending?cycle:null;
     interruptedDraft(e);
     online=false;lastList="";renderList();
     for(const panel of historyPanels())panel.redraw();
     if(mobile){scopeRequest=null;phone.syncConnection();}
     controls();banner(pending?"正在核对新的设备权限…":failure(e).replace(/。$/,"")+"，正在重试…","list");
+    if(denied){
+      await recheckGrant();
+      if(!stale()&&retryGrant){
+        refreshing=false;
+        return refresh({writerCheck,verifyScope,retryGrant:false});
+      }
+    }
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
 }
 
@@ -3401,6 +3432,14 @@ function applyScope(data,full=false,request=++scopeRead){
   appliedScope=Math.max(appliedScope,request);
   if(pages.resuming&&previous&&grantKey(previous)!==grantKey(data))resetPages();
   if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
+  if(mobile&&request===appliedScope)for(const r of unconfirmed){
+    if(r.deniedAt==null||request<=r.deniedAt)continue;
+    if(!data.write||!data.decide||current?.session!==r.session){unconfirmed.delete(r);continue;}
+    // Retire an older watch even when only an unrelated permission changed.
+    delete r.deniedAt;
+    r.verifyPending=true;
+    ++decisionRevision;
+  }
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
   // Both clients keep file previews. Re-reading unchanged engine options

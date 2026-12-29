@@ -1659,7 +1659,7 @@ function syncReply(r){
   if(current?.session!==r.session)return;
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
-  const restore=answerAnchor(),editable=["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  const restore=answerAnchor(),editable=r.editable||["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
   card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
   showReceipt(card.querySelector(".replyStatus"),r);
