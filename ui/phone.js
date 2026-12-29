@@ -738,12 +738,16 @@ const phone=(()=>{
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=old.v===3?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
     const probe=el("p");probe.hidden=true;
-    let routeCurrent=false,readError,offered;
+    let routeCurrent=false,readError,offered,connectionError;
+    // Only retire feedback from this page's failed connection check. A
+    // later storage or notification error may already own the same footer.
+    function reportConnection(message){
+      if(!active())return;
+      connectionError=document.createTextNode(message);
+      $("dialogError").replaceChildren(connectionError);
+    }
     function showPath(data){
-      // The roster can fail while an older route or grant read is in flight.
-      if(isConnecting())return;
-      if(!online)data=null;
-      if(connection&&!data)scope.textContent=readError||"连接中断，暂时无法核对权限。";
+      if(connection&&!data)scope.textContent=isConnecting()?"正在读取权限…":readError||"连接中断，暂时无法核对权限。";
       else if(connection&&!routeCurrent)showGrant(scope,data);
       // A saved v2 route stays editable offline. A v1 upgrade offer is
       // valid only for the host catalog that advertised it.
@@ -757,7 +761,7 @@ const phone=(()=>{
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
       probe.hidden=!automatic||data?.connection_path!=="forward"||!reason;
       probe.textContent=probe.hidden?"":"上次直连尝试 · "+reason;
-      route.textContent=(connection?"本次连接 · ":"")+(label||"暂未确认连接路径");
+      route.textContent=isConnecting()?"正在检查连接…":(connection?"本次连接 · ":"")+(label||"暂未确认连接路径");
     }
     const routeChoice=el("div",null,"routeChoice");
     if(connection){
@@ -769,7 +773,9 @@ const phone=(()=>{
     }else{
       const versionLabel=el("small","正在读取版本…");
       options.append(access);
-      const guide=setting("使用教程","info",tour.replay);
+      const guide=setting("使用教程","info",()=>{
+        if(!tour.replay())reportConnection("连接电脑后，再点「使用教程」。");
+      });
       guide.id="replayTour";
       const saved=el("small");saved.id="cacheStatus";
       const offline=setting("离线阅读","document",()=>historyCache.policy(()=>settings()),saved);
@@ -798,18 +804,21 @@ const phone=(()=>{
     }
     if(routeError)$("dialogError").textContent=routeError;
     // Refresh the displayed route from the actual shared stream, even if settings stay open.
-    let switching=false,routeTimer,data,routeRevision=0;
+    let switching=false,routeTimer,routeRevision=0;
     // A foreground or reconnect check already read the current path. Reuse
     // it even if opening settings is still waiting on the old connection.
-    route.addEventListener("connectionchange",event=>{
+    function verified(event){
       ++routeRevision;updatePath(event.detail);
-    });
+    }
+    route.addEventListener("connectionchange",verified);
+    options.addEventListener("grantchange",verified);
     function updatePath(latest){
       if(!active())return;
-      if(!data&&latest&&online&&!switching){
-        data=latest;
-        showOptions(data);
-      }
+      // The roster can fail while the initial grant or a route read is
+      // pending. Dependent actions must follow the same check as the path.
+      if(!online)latest=null;
+      if(latest){readError=null;connectionError?.remove();}
+      showOptions(latest);
       showPath(latest);
     }
     async function inspectRoute(){
@@ -867,7 +876,7 @@ const phone=(()=>{
     }
     if(connection&&old.v===2)offerRoute(old);
     // Stopping the local service must not wait for an unreachable computer.
-    const allowAlerts=!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active):null;
+    const allowAlerts=!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active,reportConnection):null;
     if(!connection&&drawerVisit?.settings){
       const restore=drawerVisit.settings,body=$("dialogBody");
       delete drawerVisit.settings;
@@ -887,7 +896,7 @@ const phone=(()=>{
           if(focused)defaults.focus({preventScroll:true});
         }
       }else{
-        access.lastChild.textContent=value?"当前授权不包含新任务设置。":"暂时无法核对电脑权限。";
+        access.lastChild.textContent=value?"当前授权不包含新任务设置。":isConnecting()?"正在核对电脑权限…":"暂时无法核对电脑权限。";
         if(!access.isConnected){
           const focused=document.activeElement===options.firstElementChild;
           options.firstElementChild.replaceWith(access);
@@ -896,22 +905,15 @@ const phone=(()=>{
       }
       allowAlerts?.(!!(value?.write&&value.decide));
     }
-    options.addEventListener("grantchange",event=>{
-      data=event.detail;showOptions(data);showPath(data);
-    });
     let result;
     try{result=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
-    catch(e){readError=failure(e);}
+    catch(e){if(!routeRevision)readError=failure(e);}
     if(!active())return;
-    if(!data){
-      data=result;
-      showOptions(data);
-      showPath(data);
-    }
+    if(!routeRevision)updatePath(result);
     scheduleRoute();
   }
   let noticeWrite;
-  function noticeSettings(options,old,active){
+  function noticeSettings(options,old,active,reportConnection){
     const state=settingStatus("bell","正在检查后台提醒…"),panel=el("div");
     const off=settingStatus("bell","后台审批提醒已关闭。"),help=el("div",null,"noticeHelp");
     const note="切换电脑后需重新开启。",hint=el("p",note);
@@ -961,6 +963,7 @@ const phone=(()=>{
         if(!enabled){
           try{await rpc("alerts");}
           catch(e){
+            if(connectionInterrupted(e))return reportConnection(failure(e));
             if(active()&&e.message==="DENIED")await recheckGrant();
             throw e;
           }

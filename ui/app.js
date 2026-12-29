@@ -2875,6 +2875,12 @@ let pairingRequest;
 if(mobile)document.addEventListener("keydown",e=>{
   if(pairingRequest&&!document.querySelector("dialog[open]"))navigateEscape(e,withdrawPairing);
 });
+// Short or enlarged screens can place the result below the scan buttons.
+// Reveal new feedback once without moving focus or following later scrolls.
+function revealPairingError(){
+  const note=$("welcomeError");
+  if(note.textContent)note.scrollIntoView({block:"nearest"});
+}
 function pairingControls(disconnecting){
   $("welcomeTitle").textContent=disconnecting?"正在断开旧连接…":"连接你的电脑";
   $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
@@ -2900,6 +2906,7 @@ function landing(error=""){
   $("welcomeText").textContent="在电脑上点「配对手机」，再扫描二维码";
   $("savedDevices").hidden=!computers.hasEntries();
   $("scan").hidden=false;$("paste").querySelector("span").textContent="粘贴配对信息";$("welcomeError").textContent=error;
+  revealPairingError();
 }
 // An abandoned target can still own queued native dials. Wait for their reset
 // before opening another route, without changing the saved host or its alerts.
@@ -2999,8 +3006,13 @@ async function connect(data){
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
     $("welcomeTitle").textContent="在电脑上确认";
     const help="请核对两边的数字，并在电脑上选择权限。",prompt=el("span",help),label=localPhoneLabel();
+    // Reserve a real line at the user's text scale before the ID arrives.
+    label.append(el("br"));
     $("welcomeText").replaceChildren(prompt,label);
     $("digits").textContent=code;$("digits").hidden=false;
+    // Keep Cancel nearby when possible, prioritizing the six-digit code.
+    $("paste").scrollIntoView({block:"nearest"});
+    $("digits").scrollIntoView({block:"nearest"});
     const deadline=Date.now()+125000;
     let wait=900;
     while(seq===pairGeneration){
@@ -3067,7 +3079,7 @@ $("scan").onclick=async()=>{
   }catch(e){
     if(seq!==pairGeneration||e.message==="CANCELLED")return;
     if(e.message.startsWith("CAMERA_"))phone.cameraProblem(e.message);
-    else $("welcomeError").textContent=failure(e);
+    else{$("welcomeError").textContent=failure(e);revealPairingError();}
   }finally{
     if(scanning===seq)scanning=null;
     if(seq===pairGeneration)$("scan").disabled=false;
@@ -3159,7 +3171,7 @@ async function openComputers(){
       $("welcomeError").append(button("重试读取电脑列表","border wide",openComputers));
     }
   }
-  if($("shell").hidden)$("welcome").hidden=false;
+  if($("shell").hidden){$("welcome").hidden=false;revealPairingError();}
 }
 async function boot(){
   if(mobile){

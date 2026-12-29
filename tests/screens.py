@@ -2931,6 +2931,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.settings_grants(change_scope,visibility,phone_tag)
         notices=app.get_by_role("switch",name="后台审批提醒")
         await expect(notices).to_have_attribute("aria-checked","false")
+        # A delayed scope read alone must not restore controls during a list outage.
+        defaults=app.get_by_text("新任务默认设置",exact=True)
+        device_ui.list_offline=True
+        try:
+            await app.evaluate("refresh()")
+            await expect(defaults).to_have_count(0)
+            await app.evaluate("queryScope()")
+            await expect(notices).to_have_count(0)
+            await app.locator("#replayTour").click()
+            await expect(app.locator("#dialogError")).to_contain_text("连接电脑后")
+        finally:
+            device_ui.list_offline=False
+            await app.wait_for_function("()=>!refreshing")
+            await app.evaluate("refresh()")
+        await expect(defaults).to_be_visible()
+        await expect(app.locator("#dialogError")).to_be_empty()
+        await expect(notices).to_have_attribute("aria-checked","false")
         started,release_notice=store["notice_gate"]=asyncio.Event(),asyncio.Event()
         try:
             await app.get_by_role("switch",name="后台审批提醒",checked=False).click()
