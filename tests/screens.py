@@ -178,7 +178,7 @@ async def check_history_reply(b,pc):
     # Clearing a failed search should restore the previous directory even
     # if the next query also fails. Neither attempt may touch the draft.
     async def unavailable(route):
-        if route.request.post_data_json["op"]!="library":return await route.fallback()
+        if route.request.post_data_json["op"] not in ("library","transcript"):return await route.fallback()
         await route.fulfill(json={"ok":False,"error":"OFFLINE"})
     await pc.route("**/rpc",unavailable)
     try:
@@ -186,6 +186,9 @@ async def check_history_reply(b,pc):
             await pc.locator("#filter").fill(term)
             await expect(pc.locator("#recent")).to_contain_text("暂时连不上电脑")
             await expect(pc.locator("#recent").get_by_text("Passive task",exact=True)).to_have_count(0 if term else 1)
+        await expect(pc.locator("#text")).to_have_value("保留草稿")
+        await pc.evaluate("readHistory()")
+        await expect(pc.locator("#messages")).to_contain_text("Passive task")
         await expect(pc.locator("#text")).to_have_value("保留草稿")
     finally:
         await pc.unroute("**/rpc",unavailable)
@@ -312,8 +315,9 @@ async def check_nested_return(page,mobile):
         title:"子 Agent · 核对索引",agent_status:"running"};
       const other={...leaf,session:"log-other",thread_ref:"other",updated:2,title:"子 Agent · 整理数据"};
       const nested={...leaf,session:"log-nested",thread_ref:"nested",title:"子 Agent · 对比表格"};
-      let stopped=false,reads=0,lists=0,branches=0;
+      let stopped=false,reads=0,lists=0,branches=0,offline=false;
       window.leafCheck={
+        reconnect(){offline=false;},
         async finish(){
           stopped=true;
           await childReading.refresh();await childReading.refresh();
@@ -328,6 +332,7 @@ async def check_nested_return(page,mobile):
       };
       rpc=async(op,args)=>{
         if(op==="library"&&args?.parent===reader.row.thread_ref){
+          if(offline)throw Error("OFFLINE");
           const row=stopped?{...leaf,agent_status:"stopped",updated:3}:leaf;
           if(args.query===leaf.session)return {items:[row],agent_running:stopped?0:1,total:1};
           lists++;
@@ -348,11 +353,14 @@ async def check_nested_return(page,mobile):
         return original(op,args);
       };
       await readBranch(reader);
+      offline=true;await readBranch(reader);
     }""")
     try:
         await page.locator("#agentBranch").press("Enter")
         leaf=page.locator('#dialogBody .agentRow[data-session="log-leaf"]')
         await expect(leaf).to_contain_text("运行中")
+        await expect(page.locator("#dialogError")).to_contain_text("暂时连不上电脑")
+        await page.evaluate("leafCheck.reconnect()")
         await leaf.press("Enter")
         await expect(page.locator("#agentTitle")).to_have_text("核对索引")
         await page.wait_for_function("()=>!!childReading?.page")
@@ -1032,6 +1040,12 @@ async def check_composer(page):
             const closing=text===equation||text===quoted;
             const initial={...first,text:closing?text.slice(0,-1):text};
             await tick(stream,{parts:[command,initial]});
+            if(text===plain){
+              const output=$("flow").firstElementChild;
+              await tick(stream,Error("OFFLINE"));
+              if(!output.isConnected||!output.textContent.includes("step")||$("flow").childElementCount!==2)
+                throw Error("a stream timeout erased the last command or reply");
+            }
             const range=mark($("flow"));
             reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
             if(!mobile){selection.removeAllRanges();selection.addRange(range);}
@@ -3026,6 +3040,13 @@ async def offline_history(b,link):
             await app.locator("#copyList .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
             document=await app.locator("#fileBody pre").element_handle()
+            # A drawer can be deeper than the bounded visit cache. These
+            # are real unvisited logs, none should enter the saved pages.
+            for i in range(121):
+                meta=dict(cwd=str(b.project),id=f"93000000-0000-4000-8000-{i:012d}")
+                (folder/f"batch-{i}.jsonl").write_text(json.dumps(dict(type="session_meta",payload=meta))+"\n"+
+                    message(0).replace("Cached message 0.",f"Batch record {i:03d}")+"\n")
+            await b.call("create","--resume","log-missing","--id","index-batch")
             live=(await b.call("new"))["session"]
             offline=False
             await app.evaluate("refresh({verifyScope:true})")
@@ -3034,10 +3055,22 @@ async def offline_history(b,link):
             await app.locator("#fileClose").click()
             await app.keyboard.press("Escape")
             await app.wait_for_function("id=>current?.session===id",arg=live)
+            await app.locator("#switcher").click()
+            await search.fill("Batch record")
+            batch=app.locator("#dialogBody .entry").filter(has_text="Batch record")
+            for depth in (60,120):
+                await expect(batch).to_have_count(depth)
+                await app.locator("#dialogBody .more").click()
+            await expect(batch).to_have_count(121)
+            offline=True
+            await app.evaluate("refresh()")
+            await app.wait_for_function("()=>drawer?.local")
+            await expect(batch).to_have_count(121)
+            assert await batch.evaluate_all("rows=>rows.every(b=>b.task.local&&!b.task.actions)")
+            await app.locator("#close").click()
             await b.call("close",live)
             # Read the original log from local storage during revocation.
             # No stale transcript or controls survive the first verified denial.
-            offline=True
             await app.reload()
             await app.locator("#switcher").click()
             await saved_task.click()
@@ -3081,6 +3114,9 @@ async def offline_history(b,link):
             await app.reload()
             async with asyncio.timeout(6):
                 while files or stored:await asyncio.sleep(.05)
+            # The native boundary clears the test store before delivery of
+            # its final callback. Let the WebView consume it before closing.
+            await app.wait_for_function("()=>!pending.size&&!refreshing")
             await expect(app.locator("#savedFileList")).to_be_hidden()
             assert not errors,errors
             print("PASS UI28")
@@ -4863,6 +4899,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":False,"error":"DENIED"}
             if op=="files" and store.pop("offline_directory",False):
                 return {"ok":False,"error":"OFFLINE"}
+            if op=="file_chunk" and v["body"]["path"]=="plan.md" and store.pop("offline_plan",False):
+                return {"ok":False,"error":"OFFLINE"}
             if (op=="file_chunk" and v["body"]["path"]=="plan.md" and
                     v["body"].get("offset",0)>=32768 and store.pop("interrupt_plan",False)):
                 return {"ok":False,"error":"OFFLINE"}
@@ -5463,6 +5501,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"phone-task-files")
         row=app.locator('.fileEntry[title="超限.bin"]')
         await expect(row).to_contain_text("超过 64 MiB")
+        # Two failed queries must narrow and then restore the same listing.
+        for term in ("plan.md",""):
+            store["offline_directory"]=True
+            await app.get_by_label("搜索当前目录").fill(term)
+            await expect(retry).to_be_visible()
+            await expect(app.locator('.fileEntry[title="plan.md"]')).to_be_visible()
+            await expect(row).to_have_count(0 if term else 1)
         # With size already known, do not read even if the file has since shrunk.
         large.write_bytes(b"new")
         await app.wait_for_function("()=>sessionReady()&&!$('text').disabled")
@@ -5772,6 +5817,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         retry=app.locator(".fileStatus").get_by_role("button",name="重试")
         await expect(retry).to_be_focused()
+        await expect(rows.filter(has_text="分页")).to_be_visible()
         await app.keyboard.press("Enter")
         await expect(rows.filter(has_text="分页")).to_be_focused()
         await rows.filter(has_text="分页").click()
@@ -5790,7 +5836,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             };
             $("dialogBack").click();document.querySelector(".fileSearch input").focus();
             await new Promise(requestAnimationFrame);
-            return waiting&&!document.querySelector(".filePane .fileEntry")?.getClientRects().length;
+            const displayed=[...document.querySelectorAll(".filePane .fileEntry")].map(n=>n.title);
+            return waiting&&!displayed.includes("首段")&&displayed.includes("分页");
           }finally{rpc=send;release();}
         }""")
         await expect(rows.filter(has_text="分页")).to_be_visible()
@@ -6081,6 +6128,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 # Observe payload bytes on a repeat open and a same-size edit.
                 plan=b.project/"plan.md"
                 original=plan.read_text()
+                # Losing a revalidation before the host identifies a new
+                # version cannot erase the excerpt already in the conversation.
+                excerpt=app.locator("#messages .excerptHit code")
+                await expect(excerpt).to_have_text(original.splitlines()[1])
+                store["offline_plan"]=True
+                await plan_link.click()
+                await expect(app.locator("#fileBody .fileInfo")).to_contain_text("暂时连不上电脑")
+                await app.locator("#fileClose").click()
+                await expect(excerpt).to_have_text(original.splitlines()[1])
                 reads=store["plan_reads"]=[]
                 try:
                     # An equal-length replacement with CR line endings must
@@ -6861,16 +6917,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator(".quotaList")).to_contain_text("独立引擎实时查询")
             await expect(page.locator(".quotaList")).not_to_contain_text("来自本地记录")
             await expect(page.locator('.quotaList [data-harness="codex"] h3 small')).to_have_count(1)
-            # A total outage needs one explanation. Recovery repopulates every card.
+            # A failed quota read may precede the loss of the roster. Keep
+            # valid readings but never show them as a new live measurement.
             await page.evaluate("""async ()=>{
-              const call=rpc;
+              const call=rpc,now=Date.now;
               try{
                 rpc=(op,args)=>op==="quota"?Promise.reject(Error("OFFLINE")):call(op,args);
+                Date.now=()=>now()+110000;
+                quota.tick();
+                await new Promise(requestAnimationFrame);
+                const text=document.querySelector('.quotaList [data-harness="codex"]').textContent;
+                if(!text.includes("剩余 41%")||!text.includes("上次读取")||text.includes("剩余 0%"))
+                  throw Error("quota timeout discarded the valid window or revived an expired one");
+                // A cold page with no valid readings gets one explanation.
                 quota.reset();quota.tick();
                 await new Promise(requestAnimationFrame);
                 if(document.querySelector(".quotaList").textContent!=="暂时连不上电脑")
                   throw Error("duplicate connection errors");
-              }finally{rpc=call;}
+              }finally{rpc=call;Date.now=now;}
               quota.reconnect();
             }""")
             await expect(page.locator(".quotaList section")).to_have_count(3)

@@ -20,20 +20,23 @@ const quota=(()=>{
     if(windows.length===data.windows.length)return data;
     return windows.length||data.unlimited||Number.isFinite(data.credits)?{...data,windows}:null;
   }
+  const hasReading=data=>data?.status==="ok"||data?.status==="limited";
+  const lastReading=data=>hasReading(data)&&!data.stale?{...data,stale:true}:data;
   function fetchQuota(harness){
     const old=cache.get(harness);
-    if(old&&old.until>Date.now())return old.promise;
+    if(old&&(!online||old.until>Date.now()))return old.promise;
     // Start the client lifetime after receipt, so a slow probe cannot
     // refresh just before the host cache expires and miss another cycle.
     const next={until:Infinity,view:usable(old?.view)};
     if(old?.view!==next.view&&harness===selected())paint(next.view);
     next.promise=rpc("quota",{harness}).catch(e=>{
       next.retry=true;
-      const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
-      return {status:e.message==="DENIED"?"denied":offline?"offline":"unavailable"};
+      return {status:e.message==="DENIED"?"denied":connectionInterrupted(e)?"offline":"unavailable"};
     }).then(data=>{
       const now=Date.now();
       next.until=now+(next.retry?5000:45000);
+      // Never extend the host's observation or a limit's reset time.
+      if(data.status==="offline"&&hasReading(next.view))data=lastReading(usable(next.view,now))||data;
       // Reopening a second viewer must not start a fresh 45s lease for
       // a cached host failure. Leave a floor for clock skew.
       if((data.live_error||["missing","unavailable"].includes(data.status))&&data.checked)
@@ -55,7 +58,7 @@ const quota=(()=>{
     const text=limited?limited.label+"剩余 "+percent(value):data?.unlimited?"不限量":
       Number.isFinite(data?.credits)?"余额 "+format(data.credits):"查看账户额度";
     for(const b of buttons()){
-      b.title=names[selected()]+" · "+text;
+      b.title=names[selected()]+" · "+text+(data?.stale?" · 上次读取":"");
       b.setAttribute("aria-label",b.title);
       b.classList.toggle("unknown",value===undefined);
       b.classList.toggle("low",value!==undefined&&value<=10);
@@ -114,8 +117,10 @@ const quota=(()=>{
       const source=data.source==="shared"?"共享服务":"独立引擎";
       node.append(el("p",source+"实时查询 · "+clockLabel(data.checked,true)));
     }
+    if(data.stale)node.append(el("p","上次读取的额度，暂时无法更新。"));
   }
   function open(){
+    if(!online)expire();
     const list=el("div",null,"quotaList");
     list.setAttribute("aria-live","polite");
     // In WebKit, a sheet with no actions below its heading otherwise
@@ -143,22 +148,23 @@ const quota=(()=>{
     node.dataset.harness=key;
     head.prepend(badge(key));
     node.append(head,el("p","正在读取…"));
-    update(node);
+    update(node,true);
     return node;
   }
-  function update(node){
+  function update(node,opening=false){
     const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key);
     const pending=cache.get(key)?.view;
-    if(old!==pending)render(node,pending||{status:"updating"});
-    read.then(data=>{
-      if(id===cycle&&cache.get(key)?.promise===read&&inDialog(node)&&allowed())render(node,data);
+    if(old!==pending||opening&&hasReading(pending))render(node,pending||{status:"updating"});
+    read.then(()=>{
+      const entry=cache.get(key);
+      if(id===cycle&&entry?.promise===read&&inDialog(node)&&allowed())render(node,entry.view);
     });
   }
   const visibleCard=key=>document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
   // Keep valid windows during an outage without starting any network reads.
   function expire(){
     for(const [key,entry] of cache){
-      const value=usable(entry.view);
+      const value=lastReading(usable(entry.view));
       if(value===entry.view)continue;
       entry.view=value||{status:"offline"};
       if(key===selected())paint(entry.view);
@@ -183,9 +189,9 @@ const quota=(()=>{
   function reconnect(){
     // An old read can report a network failure after the roster reconnects.
     // A replacement request or device change already retired its cache entry.
-    for(const [key,entry] of cache)entry.promise.then(data=>{
-      if(data.status!=="offline"||!online||cache.get(key)!==entry)return;
-      cache.delete(key);
+    for(const [key,entry] of cache)entry.promise.then(()=>{
+      if(!online||cache.get(key)!==entry||!entry.view?.stale&&entry.view?.status!=="offline")return;
+      entry.until=0;
       const offline=document.querySelector("#modal[open].quotaPage .quotaOffline");
       if(offline&&allowed()){
         cache.clear();
@@ -193,7 +199,7 @@ const quota=(()=>{
         return;
       }
       const row=visibleCard(key);
-      if(row&&allowed())row.replaceWith(card(key));
+      if(row&&allowed())update(row);
       else if(key===selected())sync();
     });
   }

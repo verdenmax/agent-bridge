@@ -1166,7 +1166,7 @@ $("agentMessages").addEventListener("toggle",e=>{
   if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
 },true);
 $("earlier").onclick=()=>loadEarlier();
-let liveAssistant=false,streamReady=false,flowHadReply=false,flowRevision=0;
+let liveAssistant=false,streamReady=false,flowPaused=false,flowHadReply=false,flowRevision=0;
 // Feed removes an assistant item independently of watch publishing its
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
@@ -1216,12 +1216,13 @@ function settleReplies(view,waiting){
       (e.text.startsWith(part.text)||e.truncated&&part.text.startsWith(e.text)||part.clipped&&e.text.endsWith(part.text)));
     const record=index>=0?rows.splice(index,1)[0]:recordedReply(view,part);
     if(!record&&!ended&&!fallback.length){r.turn??=view.active_turn;continue;}
-    const key=json(["assistant",id]),row=$("flow").firstElementChild;
+    const key=json(["assistant",id]);
+    const row=partial&&r.waiting&&Array.from($("flow").children).find(node=>node.partKey===key);
     // A managed watch may extend one matching partial while stream reconnects.
     // Keep the same reply row without treating the partial as a receipt.
-    if(!record&&partial&&r.waiting&&part.turn&&part.turn===view.active_turn&&
+    if(!record&&row&&part.turn&&part.turn===view.active_turn&&
        (!partial.turn||partial.turn===part.turn)&&(!partial.message_ref||partial.message_ref===part.message_ref)&&
-       partial.role==="assistant"&&partial.text?.startsWith(part.text)&&row?.partKey===key){
+       partial.role==="assistant"&&partial.text?.startsWith(part.text)){
       const follow=nearEnd();
       r.part={...part,text:partial.text};
       syncAssistantStream(row.lastElementChild,partial.text);
@@ -1253,6 +1254,7 @@ function reconcileFlow(events){
   if(!$("flow").childElementCount)$("flow").hidden=true;
 }
 function renderFlow(parts,trackReplies=false){
+  flowPaused=false;
   if(trackReplies)parts=replyParts(parts);
   else{streamedReplies.clear();++flowRevision;}
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
@@ -1411,7 +1413,7 @@ async function stream(session,active){
   let since,parts=[],revision=flowRevision;
   while(active()){
     if(revision!==flowRevision){revision=flowRevision;since=undefined;parts=[];}
-    if(!has("stream")&&streamReady){
+    if(!has("stream")&&(streamReady||flowPaused)){
       streamReady=false;since=undefined;parts=[];
       // Interrupt can remove stream before the last partial is recorded.
       renderFlow([],current.state==="active"&&has("history")&&catalog?.write!==false);
@@ -1435,9 +1437,14 @@ async function stream(session,active){
       await delay(45);
     }catch(err){
       if(!active())return;
+      if(revision!==flowRevision)continue;
       since=undefined;parts=[];streamReady=false;
-      const transient=connectionInterrupted(err)||err.message==="BAD_CURSOR";
-      renderFlow([],has("stream")&&transient);
+      // Lose the append cursor, not the last frame. A successful frame
+      // or a watch handoff can retire its output, a timeout cannot.
+      if(has("stream")&&(connectionInterrupted(err)||err.message==="BAD_CURSOR")){
+        flowPaused=true;
+        for(const reply of streamedReplies.values())if(!reply.settled)reply.waiting=true;
+      }else renderFlow([]);
       await delay(1600);
     }
   }
@@ -2705,6 +2712,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(reconnect){
       quota.reconnect();
       messageFiles.reconnect();
+      document.querySelector("#modal[open] .filePane .readRetry")?.dispatchEvent(new Event("reconnect"));
       if(!mobile&&$("modal").open){
         const error=$("dialogError");
         if(error.textContent===$("refresh")?.dataset.interrupted)error.textContent="";
@@ -5394,8 +5402,10 @@ function syncLocalDrawer(){
   if(online&&!drawer?.local||!online&&!historyCache.tasks().length)return;
   const body=$("dialogBody"),range=filterRange();
   const trigger=document.activeElement?.matches("#disconnect,.quotaRing")?drawerVisit?.trigger:null;
+  const entries=body.querySelectorAll(".entry");
   const visit=drawer?{cycle,trigger,filter:drawer.panel?.filter(),top:body.scrollTop,
-    anchor:readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef)}:drawerVisit;
+    held:drawer.held||(!online&&drawer.panel&&historyCache.retain(entries)),
+    anchor:readingAnchor(entries,body,true,drawerReadingRef)}:drawerVisit;
   workspaceMenu(!!range,range,visit,taskSelector(taskControl(body)),online?catalog:null);
 }
 async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null,verifiedGrant=null){
@@ -5460,7 +5470,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local},grant){
     }
     const position=!mobile&&railFilter.position;
     const selector=openingFocus?.top===top&&openingFocus.selector;
-    drawer={count,list,panel,local,restoring:panel&&visit};
+    drawer={count,list,panel,local,held:visit?.held,restoring:panel&&visit};
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
     files.prepend(icon("folder"));
@@ -5875,6 +5885,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
     const filtering=pendingKeys&&(filters.contains(document.activeElement)||document.activeElement===sort);
     if(!loading){pendingKeys=null;opening=false;}
+    if(!local&&!loading&&!loadError&&drawer?.panel===panel)drawer.held=null;
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
     if(paging?.pageOffset!=null&&paging===list.lastElementChild)pane.scrollTop=pane.scrollHeight;
     else if(top){pane.scrollTop=top;anchor?.();}
@@ -6002,7 +6013,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     ++seq;clearTimeout(timer);
     ++aliasRead;moreAliases=null;
     afterFirstPage=null;retry=null;
-    if(local)return localPage(false);
+    if(local)return localPage(false,q.value.trim()||project.value?60:initialDepth);
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
     // Include the visible selection from beyond page one in the same
     // provisional results. Activity updates must not mutate the open task.
@@ -6442,19 +6453,24 @@ async function readHistory(){
       if(owner===cycle)refresh();
       return;
     }
-    if(pages.local&&connectionInterrupted(err)){
-      watchError=failure(err);controls();return;
+    if(connectionInterrupted(err)&&(pages.local||snapshot&&!snapshot.readFailed)){
+      // This is a recheck of the selected log. Its existing pages, reading
+      // position and draft stay owned by the reader while writes pause.
+      if(pages.local)watchError=failure(err);
+      else failedWatch(err);
+      controls();return;
     }
     page={events:[],resume_error:err.message||"UNAVAILABLE",readFailed:true,retryRead:connectionInterrupted(err)};
   }
   if(stale())return;
+  const first=!snapshot||snapshot.readFailed;
   watchError="";recovered("watch");snapshot=page;
   observeDesktop(current,page);
   historyOptions(current,page);
   sidebar?.redraw();
   const reading=!!pages.local;
   draw(snapshot);resize();
-  if(!reading)end();
+  if(first&&!reading)end();
 }
 function historyOptions(row,page){
   const caps=["transcript"];

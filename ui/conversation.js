@@ -300,9 +300,13 @@ async function readBranch(reader,list,extend=false){
     if(!active())return;
     if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
     else if(list)throw e;
-    else{
+    else if(previous?.total&&connectionInterrupted(e)){
+      // The prior branch is still readable. Refresh it in place when
+      // opened, or on the next foreground check of this child.
+      reader.retryBranch="refresh";
+    }else{
       const trigger=$("agentBranch");
-      reader.retryBranch=true;
+      reader.retryBranch="retry";
       trigger.hidden=false;
       trigger.title="子 Agent 列表读取失败，点击重试";
       trigger.setAttribute("aria-label",trigger.title);
@@ -317,7 +321,7 @@ async function readBranch(reader,list,extend=false){
 }
 function childList(selected,top){
   const reader=childReading,list=el("div");
-  if(reader?.retryBranch){
+  if(reader?.retryBranch==="retry"){
     reader.retryBranch=false;
     $("agentBranch").querySelector("b").textContent="读取中";
     readBranch(reader);return;
@@ -335,6 +339,9 @@ function childList(selected,top){
     catch(e){if(inDialog(list))$("dialogError").textContent=failure(e);}
   };
   agentRows(list,reader.page,choose,more);
+  // Back restores the just-observed leaf. Its normal foreground poll
+  // handles outstanding work without immediately rereading the parent.
+  if(reader.retryBranch&&!selected)list.refreshBranch();
   if(selected){
     $("dialogBody").scrollTop=top;
     const source=[...list.children].find(n=>n.dataset.session===selected);
@@ -470,7 +477,8 @@ function childView(row,listTop,source){
       }
       // A grant or connection change can retire the initial branch request
       // while the same readable transcript is still on screen.
-      const missing=()=>row.thread_ref&&!position.page&&!position.retryBranch&&!position.branchRequest;
+      const missing=()=>row.thread_ref&&!position.branchRequest&&
+        (!position.page&&!position.retryBranch||position.retryBranch==="refresh");
       if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status){
         if(missing())await readBranch(position);
         return;

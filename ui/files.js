@@ -999,7 +999,7 @@ const messageFiles=(()=>{
     let source;
     render().catch(e=>{
       if(!live())return;
-      const interrupted=remote&&connectionInterrupted(e);
+      const offline=connectionInterrupted(e),interrupted=remote&&offline;
       // Do not replace a partially received version with an older copy.
       if(interrupted&&!source?.version&&!online&&offlineFiles.openIfSaved(f))return;
       if(f.saved){
@@ -1017,7 +1017,10 @@ const messageFiles=(()=>{
         observeInfo();
         return;
       }
-      if(f.path)displays.refresh(f,{unavailable:"暂时无法预览"});
+      // An unreachable host tells us nothing about an existing excerpt.
+      // Once a newer version is identified, retire only mismatched cards.
+      if(f.path&&(!offline||source?.version))
+        displays.refresh(f,{unavailable:"暂时无法预览",version:offline?source.version:undefined});
       status.textContent=e.message==="DENIED"?
         (f.path?"无法读取文件，可能已移动、删除或不在授权范围内。":"无法读取附件，请检查会话权限。"):failure(e);
       // Identify same-named files using only the relative path already
@@ -1238,7 +1241,7 @@ const messageFiles=(()=>{
 })();
 
 // A single read-only navigator for a task, an approved computer location and
-// the local owner's folder picker. Retain navigation positions, never file bytes.
+// the local owner's folder picker. Retain listing metadata, never file bytes.
 function fileBrowser({session,project,back,choose}={}){
   // The desktop owner's directory chooser is independent of any phone's
   // grant and can open before the first engine catalog returns.
@@ -1268,7 +1271,13 @@ function fileBrowser({session,project,back,choose}={}){
     if(e.message==="DENIED")message="此位置可能已移动、删除或不在授权范围内，请返回上一级查看。";
     else if(global&&e.message==="PROJECT_UNAVAILABLE")message="此位置已移动或暂时不可用，请返回查看可用位置。";
     target.replaceChildren(el("p",message));
-    if(e.message!=="DENIED")target.append(button("重试","quiet readRetry",retry,{keepFocus:true}));
+    if(e.message!=="DENIED"){
+      const again=button("重试","quiet readRetry",retry,{keepFocus:true});
+      if(connectionInterrupted(e))again.addEventListener("reconnect",()=>{
+        if(valid()&&again.isConnected&&!again.hasAttribute("aria-disabled"))retry();
+      },{once:true});
+      target.append(again);
+    }
     else if(mobile&&!checked)recheckGrant();
   }
   function start(){
@@ -1281,21 +1290,22 @@ function fileBrowser({session,project,back,choose}={}){
   }
   function restore(scroll,visit,entry){
     // A slow read must not take focus back from search or another control.
-    if(!visit||scroll.scrollTop||document.activeElement!==$("dialogTitle"))return;
+    if(!visit||scroll.scrollTop!==(visit.restoredTop||0)||document.activeElement!==$("dialogTitle"))return;
     scroll.scrollTop=visit.top;
     if(entry){
       entry.focus({preventScroll:true});
       entry.scrollIntoView({block:"nearest"});
     }
   }
-  let locationVisit;
+  // Bound navigation memory to this open browser. Store only metadata
+  // from the paths the user just visited, never handles or actions.
+  const parents=new Map();
+  let locationVisit,lastRoots;
   async function locations(){
     start();parentPage(back);
-    const box=el("div",null,"results");
-    box.append(el("p","正在读取位置…"));pane.append(box);
-    try{
-      const {roots}=await rpc("file_roots");
-      if(!valid()||!box.isConnected)return;
+    const box=el("div",null,"results"),status=el("div",null,"fileStatus");
+    status.append(el("p","正在读取位置…"));pane.append(box,status);
+    function show(roots){
       box.replaceChildren();
       let last,focus;
       for(const location of roots){
@@ -1312,7 +1322,19 @@ function fileBrowser({session,project,back,choose}={}){
       }
       if(!roots.length)box.append(el("p","没有可用的文件夹，请检查电脑上的授权目录。"));
       restore(box,locationVisit,focus);
-    }catch(e){if(box.isConnected)error(box,e,locations);}
+    }
+    if(lastRoots)show(lastRoots);
+    try{
+      const {roots}=await rpc("file_roots");
+      if(!valid()||!box.isConnected)return;
+      status.replaceChildren();
+      if(!lastRoots||json(lastRoots)!==json(roots))show(roots);
+      lastRoots=roots;
+    }catch(e){
+      if(!valid()||!box.isConnected)return;
+      if(!connectionInterrupted(e)){lastRoots=null;box.replaceChildren();}
+      error(status,e,locations);
+    }
   }
   function directory(state){
     if(!valid())return;
@@ -1331,7 +1353,10 @@ function fileBrowser({session,project,back,choose}={}){
     for(const p of lineage){
       if(trail.childNodes.length)trail.append(icon("chevron"));
       const name=p.folder?p.folder.split("/").at(-1):rootLabel||location?.name||folderName(project)||"当前任务";
-      const crumb=button(name,"quiet",()=>directory(p));
+      const crumb=button(name,"quiet",()=>{
+        if(p===state)remember();
+        directory(p);
+      });
       // Allow a swipe to reveal the distinguishing part of a long root label.
       if(!p.folder&&rootLabel)crumb.style.maxWidth="none";
       if(p===state)crumb.setAttribute("aria-current","page");
@@ -1377,15 +1402,18 @@ function fileBrowser({session,project,back,choose}={}){
     let seq=0,timer,loading=false,next,visit=state.visit;
     const progress="正在读取目录…";
     let byName=new Map();
-    // On return, first-page rows must not appear under the pointer while
-    // the next page containing the original folder is still on its way.
-    list.hidden=!!visit;
     delete state.visit;
+    function remember(name){
+      state.visit={top:scroll.scrollTop,name,count:list.childElementCount};
+      parents.set(state,Array.from(list.children,node=>node.listing));
+      if(parents.size>4)parents.delete(parents.keys().next().value);
+    }
     function item(entry,prior){
       const path=(folder?folder+"/":"")+entry.name;
       const detail=[!entry.directory&&entry.size!=null?messageFiles.listedSize(entry.size):"",clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
       // Preserve the menu anchor and the preview's return target on a reorder.
       if(prior&&prior.fileItem.directory===entry.directory){
+        prior.listing=entry;
         prior.fileItem.size=entry.size;
         const label=prior.querySelector("small");
         if(label)label.textContent=detail;
@@ -1398,12 +1426,12 @@ function fileBrowser({session,project,back,choose}={}){
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
-        state.visit={top:scroll.scrollTop,name:entry.name,count:list.childElementCount};
+        remember(entry.name);
         directory({folder:path,location,parent:state,sort:sort.value});
       });
       open.fileItem=file;
+      open.listing=entry;
       if(!entry.directory)messageFiles.bindMenu(open,file,live);
-      if(entry.directory&&entry.name===visit?.name)visit.focus=open;
       return open;
     }
     function firstPage(rows){
@@ -1417,6 +1445,7 @@ function fileBrowser({session,project,back,choose}={}){
     const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
     async function load(after){
       const request=++seq,trigger=foot.querySelector("button");
+      if(visit&&!after){visit.pending=null;visit.extended=false;}
       const atTrigger=()=>trigger&&document.activeElement===trigger&&nearEnd();
       loading=true;next=null;
       // Tabbing to the button also scrolls it into view and can start the read.
@@ -1448,12 +1477,26 @@ function fileBrowser({session,project,back,choose}={}){
         // A parent listing can be stale. Only a successful read confirms this folder.
         if(pick)pick.disabled=!folder&&location.volume;
         // Directories always sort first. Once we see a file the folder picker is done.
-        const entries=choose?page.items.filter(entry=>entry.directory):page.items;
+        let entries=choose?page.items.filter(entry=>entry.directory):page.items;
+        next=entries.length===page.items.length?page.next:null;
+        // Publish a returning directory atomically. A partial first page
+        // must not cover the old row under the pointer on a slow link.
+        if(visit){
+          const pending=visit.pending??=new Map();
+          for(const entry of entries)pending.set(entry.name,entry);
+          if(next&&!pending.has(visit.name)){
+            if(pending.size<visit.count)return load(next);
+            if(visit.name&&!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
+              visit.extended=true;return load(next);
+            }
+          }
+          entries=[...pending.values()];after=null;
+        }
         // A retry may have scrolled past earlier pages. Resume the saved
         // visit only if the reader stayed on that retry button.
         if(visit&&atTrigger()){
           $("dialogTitle").focus({preventScroll:true});
-          scroll.scrollTop=0;
+          scroll.scrollTop=0;visit.restoredTop=0;
         }
         // A size or time change can move a name past the cursor. Keep one
         // row, with the latest metadata and actions in the new sort position.
@@ -1471,7 +1514,12 @@ function fileBrowser({session,project,back,choose}={}){
               const rect=prior.getBoundingClientRect(),bounds=scroll.getBoundingClientRect();
               if(rect.bottom>bounds.top&&rect.top<bounds.bottom)reveal=button;
             }
-            if(prior!==button&&after)prior.remove();
+            if(after){
+              if(prior!==button)prior.remove();
+              // Appending moves a changed row to its current sort position.
+              // Keep provisional searches in the same order as the list.
+              byName.delete(entry.name);
+            }
           }else firstNew??=button;
           byName.set(entry.name,button);
           rows.push(button);
@@ -1480,42 +1528,31 @@ function fileBrowser({session,project,back,choose}={}){
         else firstPage(rows);
         if(refocus)refocus.focus({preventScroll:true});
         reveal?.scrollIntoView({block:"nearest"});
-        next=entries.length===page.items.length?page.next:null;foot.replaceChildren();
-        if(next&&visit&&!visit.focus){
-          if(list.childElementCount<visit.count)return load(next);
-          // A sort in flight can move the selected folder past the old
-          // boundary. Check one more page, stopping at the first file.
-          if(!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
-            visit.extended=true;return load(next);
-          }
-        }
-        list.hidden=false;
+        foot.replaceChildren();
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!list.childElementCount)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
         if(advance)(firstNew||foot.querySelector("button")||list.lastElementChild)?.focus();
-        else restore(scroll,visit,visit?.focus);
+        else restore(scroll,visit,byName.get(visit?.name));
         visit=null;
       }catch(e){
         if(!live()||request!==seq)return;
-        if(!after){firstPage([]);byName.clear();}
-        list.hidden=false;
+        if(!connectionInterrupted(e)&&(!after||visit||e.message==="DENIED")){
+          firstPage([]);byName.clear();visit=null;
+        }
         if(pick&&["DENIED","PROJECT_UNAVAILABLE"].includes(e.message))pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
-        error(foot,e,()=>load(after),checked);
+        error(foot,e,()=>load(visit?undefined:after),checked);
         if(retry)foot.querySelector("button")?.focus();
       }finally{if(request===seq)loading=false;}
     }
     function filter(debounce){
       clearTimeout(timer);++seq;next=null;
       state.sort=sort.value;state.query=search.value;visit=null;
-      // Keep only matches from the displayed directory until its new first
-      // page arrives. Never revive a partial return or its pagination cursor.
+      // Backspace must be able to widen a failed search. Only a confirmed
+      // first page replaces the source set, never a provisional filter.
       const term=search.value.trim().toLowerCase();
-      for(const [name,row] of byName){
-        if(list.hidden||!name.toLowerCase().includes(term)){row.remove();byName.delete(name);}
-      }
-      list.hidden=false;
+      firstPage([...byName.values()].filter(row=>row.listing.name.toLowerCase().includes(term)));
       foot.replaceChildren(el("p",progress));scroll.scrollTop=0;
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
@@ -1529,6 +1566,14 @@ function fileBrowser({session,project,back,choose}={}){
       if(!live())return;
       if(next&&!loading&&nearEnd())load(next);
     };
+    const saved=parents.get(state);
+    parents.delete(state);
+    if(saved){
+      for(const entry of saved)byName.set(entry.name,item(entry));
+      firstPage([...byName.values()]);
+      scroll.scrollTop=visit.top;
+      visit.restoredTop=scroll.scrollTop;
+    }
     load();
   }
   if(global)locations();else directory({});

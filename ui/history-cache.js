@@ -127,6 +127,28 @@ const historyCache=(()=>{
   // A valid 500-byte rename fits in 500 UTF-16 units. Avoid leaving
   // a high surrogate at the end of longer fallback message previews.
   const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
+  function summary(item){
+    const {title,updated,pinned}=item;
+    return {...identity(item),title:title&&cacheTitle(title),updated,pinned,
+      rank:priority(item),origin:item.state==="history"?"history":undefined};
+  }
+  // A reader may already have loaded more pages than the visit cache.
+  // Only the open drawer owns these additional display rows.
+  function retain(buttons){
+    const s=state;
+    if(!s?.directory||s.busy||!validTime(s.until))return;
+    const rows=new Map();
+    for(const {task} of buttons){
+      if(!task||task.local||s.known.has(task.session)||
+         task.grant_revision&&task.grant_revision!==s.directory)continue;
+      rows.set(task.session,summary(task));
+    }
+    if(rows.size)return {directory:s.known,rows};
+  }
+  function retained(s){
+    const held=drawer?.held;
+    return held?.directory===s.known?held.rows:null;
+  }
   // Unopened titles belong only to this verified visit. Persist display
   // hints for viewed pages only. Never copy a roster, grants or actions.
   function titles(list,complete){
@@ -145,11 +167,9 @@ const historyCache=(()=>{
     let changed=false;
     for(const item of list){
       if(item.grant_revision&&item.grant_revision!==s.directory)continue;
-      const key=identity(item),title=item.title&&cacheTitle(item.title);
-      const {updated,pinned}=item;
+      const key=summary(item),{title,updated,pinned}=key;
       s.known.delete(key.session);
-      s.known.set(key.session,{...key,title,updated,pinned,rank:priority(item),origin:item.state==="history"?"history":undefined});
-      if(s.known.size>directoryLimit)s.known.delete(s.known.keys().next().value);
+      s.known.set(key.session,key);
       if(!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))continue;
       for(const row of book.rows)if(same(row,key)){
         if(title&&row.title!==title){row.title=title;changed=true;}
@@ -158,10 +178,20 @@ const historyCache=(()=>{
         if(updated&&updated!==row.updated){row.updated=updated;changed=true;}
       }
     }
+    // A long history page should not evict the current task, pins or
+    // live sessions before ordinary logs of the same visit.
+    if(s.known.size>directoryLimit){
+      for(const [id,row] of s.known){
+        if(!row.rank&&!row.pinned&&id!==current?.session)s.known.delete(id);
+        if(s.known.size<=directoryLimit)break;
+      }
+      while(s.known.size>directoryLimit)s.known.delete(s.known.keys().next().value);
+    }
     if(changed){publish(s);refresh();}
   }
   function forgetDirectory(s){
-    s.known.clear();s.indexed=false;
+    s.known=new Map();s.indexed=false;
+    if(drawer)drawer.held=null;
     // A drawer awaiting its grant has not joined the polling panels yet.
     // Remove only its presentation rows, even if that request never returns.
     for(const b of document.querySelectorAll("#modal.navDrawer .entry"))if(b.task?.preview)b.remove();
@@ -710,7 +740,9 @@ const historyCache=(()=>{
     const seen=new Set(rows.map(threadKey));
     // A roster refresh moves its entries to the end of the recency map.
     // Keep the normal binding preference independent of arrival order.
-    for(const r of [...s.known.values()].sort((a,b)=>b.rank-a.rank)){
+    const candidates=[...s.known.values()];
+    for(const r of retained(s)?.values()||[])if(!s.known.has(r.session))candidates.push(r);
+    for(const r of candidates.sort((a,b)=>b.rank-a.rank)){
       const row=display(r),key=threadKey(row);
       if(!seen.has(key)){rows.push(row);seen.add(key);}
     }
@@ -791,7 +823,7 @@ const historyCache=(()=>{
         pages.local&&same(pages.local.row,key))return dismiss();
     const events=row?await read(s,row):null;
     if(s!==state||choice!==s.choice||id!==version||dialog!==sheetPage||!$("modal").open)return;
-    const hint=s.known.get(key.session);
+    const hint=s.known.get(key.session)||retained(s)?.get(key.session);
     const valid=row?heads().includes(row):hint&&same(hint,key)&&validTime(s.until);
     if(!valid||online&&!item.preview)return flash("会话已更新，请重新选择。");
     cancelNotice();dismiss();
@@ -861,5 +893,5 @@ const historyCache=(()=>{
       pages.paging=true;
     }
   }
-  return {mount,detach,scope,erase,request,policy,refresh,titles,allowFiles,tasks,open,older,reconnect,handoff};
+  return {mount,detach,scope,erase,request,policy,refresh,titles,retain,allowFiles,tasks,open,older,reconnect,handoff};
 })();
