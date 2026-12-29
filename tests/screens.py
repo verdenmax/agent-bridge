@@ -1196,6 +1196,9 @@ async def check_composer(page):
         if(calls[2]?.op!=="status"||calls[2].id!==calls[1].id||
            !$("receipt").textContent.includes("停止请求")||!$("receipt").textContent.includes("原轮次"))
           throw Error("stale stop reported on a new turn");
+        const stopped={op:"interrupt"};
+        record(stopped,{state:"submitted"});
+        if(/等待|已中断/.test(stopped.message))throw Error("stop receipt claims an engine state");
         write("revised");tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
         if(calls.length!==4||calls[3].text!=="revised"||$("text").value!=="revised")

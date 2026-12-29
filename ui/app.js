@@ -2265,7 +2265,7 @@ function record(r,res,queried=false){
     // Successful transport receipts are transient. Uncertain commands retain their status action.
     setTimeout(()=>{if(!r.check){r.message="";if(attempts.get(current?.session)===r)receipt();}},3200);
   }
-  r.message=({accepted:"引擎已接收",submitted:"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
+  r.message=({accepted:"引擎已接收",submitted:r.op==="interrupt"?"已提交":"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
   if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
   if(r.failed&&r.resume)r.message=resumeFailure(r.rejection);
   if(r.creation&&r.rejection==="PROJECT_UNAVAILABLE")r.message=projectError;
