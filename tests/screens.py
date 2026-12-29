@@ -2121,6 +2121,12 @@ async def check_composer(page):
           finishOutgoing(delayed,true);
           if(drafts.get(id)?.warning!=="由我审批"||withdrawnReview)
             throw Error("upload lost or misdirected a withdrawn permission warning");
+          // A rejection can also arrive after dispatch and a change of task.
+          drafts.delete(id);
+          delayed.outgoing={text:"declined",dispatched:true,reviewLabel:"由我审批"};
+          finishOutgoing(delayed,true);
+          if(drafts.get(id)?.warning!=="由我审批"||withdrawnReview)
+            throw Error("late refusal restored the draft without its approval warning");
           // An independent answer must not consume the main draft's model.
           current=idle;
           for(const action of [{op:"send",followup:"another"},{op:"interrupt"}]){

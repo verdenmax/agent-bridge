@@ -1510,6 +1510,13 @@ function saveEditorDraft(session,text,store=drafts){
   const mode=$("reviewer");
   const warning=withdrawnReview||(mode.value&&text.trim()&&!outgoingReview()?mode.selectedOptions[0].text:"");
   saveDraft(session,text,warning,store);
+  // Both task and computer switches can hide a history row that another
+  // reader resumes. Remember its original proof, never a writable handle.
+  if(text&&session===current.session&&current.state==="history"&&current.thread_ref&&current.can_resume&&
+    ["codex","claude"].includes(current.engine)&&!connected(current)&&!attempts.has(session)&&!busy.has(session)&&
+    online&&catalog?.write&&!watchError&&snapshot?.observation&&!snapshot.resume_error){
+    store.get(session).history={binding:pinBinding(current),grant:grantKey(catalog),since:snapshot.observation};
+  }
 }
 function withdrawReviewer(){
   const menu=$("reviewer");
@@ -2172,6 +2179,13 @@ function interruptDelivery(){
     // History resume can be uncertain even though its message never left.
     if(r.check)unconfirmed.add(r);
     else r.message="消息未发送，草稿已保留。";
+    // The connection is being sealed. Neither local files nor an approval
+    // selector will be available to the recovered upload or the next draft.
+    if(r.outgoing.files)r.missingAttachments=r.outgoing.files;
+    if(r.outgoing.reviewLabel){
+      r.outgoing.warning=r.outgoing.reviewLabel;
+      if(attempts.get(current?.session)===r)$("reviewer").value="";
+    }
     finishOutgoing(r);
   }
 }
@@ -2380,12 +2394,6 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
         if(earlier&&earlier!==draft)keepUnsentForSession(next.session,earlier);
         drafts.delete(current.session);
         saveEditorDraft(next.session,draft);
-      }else if(current.state==="history"&&current.thread_ref&&current.can_resume&&
-        ["codex","claude"].includes(current.engine)&&!connected(current)&&!linked&&!busy.has(current.session)&&
-        online&&catalog?.write&&!watchError&&snapshot?.observation&&!snapshot.resume_error){
-        // Another client may resume this exact log while we read a different task.
-        drafts.get(current.session).history={binding:pinBinding(current),grant:grantKey(catalog),
-          since:snapshot.observation};
       }
     }
   }
@@ -3227,13 +3235,14 @@ function moveDraft(source,session,owner){
   drafts.delete(source);
   restoreDraft(session,saved,owner);
 }
-function restoreDraft(session,{text,warning},owner){
+function restoreDraft(session,saved,owner){
+  const {text,warning}=saved;
   const here=current?.session===session,latest=attempts.get(session);
   if(text===(here?$("text").value:drafts.get(session)?.text))return;
   if((owner&&latest!==owner)||busy.has(session)||(here?editingDraft():drafts.get(session))){
     keepUnsentForSession(session,text);
   }else if(here){$("text").value=text;withdrawnReview=warning;resize();}
-  else saveDraft(session,text,warning);
+  else drafts.set(session,saved);
 }
 const rejectsChoice=code=>code==="BAD_MODEL"||code==="BAD_EFFORT";
 function retireRejectedCatalog(code){
@@ -3251,7 +3260,7 @@ function finishOutgoing(r,late=false){
   const here=attempts.get(current?.session)===r;
   if(!draft.dispatched||!r.accepted&&!r.check){
     // A failed resume or upload never dispatched the text. A later draft wins.
-    if(late&&!draft.dispatched&&draft.reviewLabel)draft.warning=draft.reviewLabel;
+    if((late||!here)&&draft.reviewLabel)draft.warning=draft.reviewLabel;
     delete r.outgoing;
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.
