@@ -1451,6 +1451,7 @@ impl Host {
                         | "BAD_MODEL"
                         | "BAD_HARNESS"
                         | "BAD_EFFORT"
+                        | "BAD_PERMISSION"
                         | "HARNESS_UNAVAILABLE"
                         | "HARNESS_DENIED"
                         | "HARNESS_START_FAILED"

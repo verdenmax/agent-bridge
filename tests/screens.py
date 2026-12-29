@@ -901,8 +901,9 @@ async def check_composer(page):
         const b=$("modelPicker"),r=b.getBoundingClientRect();
         return [r.x,r.y,r.width,b.textContent,b.hidden,$("policy").title,$("stop").hidden,$("send").hidden];
       };
-      const initial=current,originalSnapshot=snapshot;
-      current={...current,engine:"antigravity",state:"idle",actions:["history","send","mode"]};
+      const initial=current,originalSnapshot=snapshot,originalCatalog=catalog;
+      catalog={...catalog,workspace:true,machine:true,write:true,decide:true,sandbox:true};
+      current={...current,engine:"antigravity",state:"idle",actions:["history","send","mode","rename","fork"]};
       liveSettings=null;
       snapshot={...snapshot,active_turn:null,modes:["default","plan"],
         engine_settings:{model:"b",effort:"high",permission_mode:"plan"}};
@@ -910,7 +911,17 @@ async def check_composer(page):
       const modes=$("choicePanel").textContent;
       if(!modes.includes("计划模式")||!modes.includes("默认模式")||modes.includes("自动模式")||
          modes.includes("完全访问")||!$("policy").title.includes("计划模式"))throw Error("wrong ACP modes: "+modes+" / "+$("policy").title);
-      pickers.close();snapshot=originalSnapshot;
+      // Watch and scope can both invalidate a stale idle control before list arrives.
+      snapshot.active_turn="elsewhere";controls();
+      if($("choicePanel").open||has("mode")||has("rename")||!has("fork"))
+        throw Error("stale ACP controls during a turn");
+      snapshot.active_turn=null;
+      if(mobile)for(const key of ["sandbox","decide","machine","workspace","write"]){
+        catalog[key]=false;
+        if(has("mode"))throw Error("stale ACP mode without "+key);
+        catalog[key]=true;
+      }
+      catalog=originalCatalog;snapshot=originalSnapshot;
       current={...initial,state:"idle",actions:["history","send","reviewer","upload","send_with_model"]};
       liveSettings={model:"gpt-5.5",effort:"high",reviewer:"user",approval_policy:"never"};
       snapshot={...snapshot,active_turn:null};

@@ -81,6 +81,7 @@ Object.assign(errors,{
   CLAUDE_INIT_TIMEOUT:"Claude Code 初始化超时，消息未发送。请稍后重试。",
   CLAUDE_UNSUPPORTED_PROTOCOL:"Claude Code 没有确认控制协议，消息未发送。请检查 CLI。",
   CLAUDE_INBOX_UNAVAILABLE:"无法连接 Claude Code 的消息收件箱，消息尚未发送。请检查原终端。",
+  BAD_PERMISSION:"当前会话不支持所选权限模式，请重新选择。",
   AGY_MODEL_UNCONFIRMED:"Antigravity 未确认配置变更。消息尚未发送，请重新连接后核对设置。",
   CODEX_PREFLIGHT_FAILED:"读取 Codex 会话状态失败，本次操作尚未发送。请稍后重试。",
   CODEX_IO_FAILED:"无法与 Codex 启动进程通信，消息未发送。",
@@ -141,10 +142,12 @@ const short = s=>s.slice(s.indexOf("-")+1,s.indexOf("-")+9);
 const readAction=action=>["history","transcript","models"].includes(action);
 const has=action=>current?.actions.includes(action)&&
   // Watch can see another client's new turn before list retires idle commands.
-  !(snapshot?.active_turn&&["compact","review"].includes(action))&&
+  !(snapshot?.active_turn&&(["compact","review","mode"].includes(action)||
+    current.engine==="antigravity"&&action==="rename"))&&
   (!desktopBusy(current)||["history","transcript","models","stream","upload","send_with_model","reviewer","permission"].includes(action))&&
   !(mobile&&catalog?.write===false&&!readAction(action))&&
   !(mobile&&action==="permission"&&!catalog?.sandbox)&&
+  !(mobile&&action==="mode"&&!(catalog?.workspace&&catalog.machine&&catalog.write&&catalog.decide&&catalog.sandbox))&&
   !(mobile&&catalog?.decide===false&&["reviewer","permission","observe","detach","receiving"].includes(action));
 const liveSendable=()=>has("send_peer")||has(snapshot?.active_turn?"steer":"send");
 const json = value=>JSON.stringify(value);
