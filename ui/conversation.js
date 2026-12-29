@@ -1182,6 +1182,7 @@ function replyHandoff(settled,following){
   return ()=>{for(const apply of restore)apply();};
 }
 function draw(view,settled){
+  $("cachePreview")?.remove();
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);

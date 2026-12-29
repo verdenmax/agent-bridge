@@ -1032,6 +1032,97 @@ async def check_acp_history(b, link, browser):
         await page.close()
 
 
+async def offline_history(b,link):
+    """Real host and mobile transport. Only the OS page store is substituted."""
+    folder=b.project/".codex"/"sessions"
+    folder.mkdir(parents=True)
+    log=folder/"recent.jsonl"
+    def message(i):
+        return json.dumps({"type":"response_item","payload":{"type":"message",
+            "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."}]}})
+    log.write_text(json.dumps({"type":"session_meta","payload":{
+        "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000001111"}})+"\n"+
+        "\n".join(message(i) for i in range(170))+"\n")
+    phone=Phone()
+    target=dict(v=1,to=await b.call("address"),relay=False)
+    peer=phone.native(dict(action="identity"))["data"]
+    await b.call("grant",peer,"--machine","--persistent")
+    files,requests,errors={},[],[]
+    offline=False
+    async def native(raw):
+        v=json.loads(raw)
+        action=v["action"]
+        if action=="load":return dict(ok=True,data=target)
+        if action=="historyCache":
+            assert v["peer"]==target["to"]["id"]
+            slot=v.get("slot",-1)
+            if v["op"]=="clear":files.clear()
+            if v["op"]=="write":files[slot]=v["data"]
+            return dict(ok=True,data=files.get(slot) if v["op"]=="read" else True)
+        if action=="takeTour":return dict(ok=True,data=False)
+        if action=="rpc":
+            if offline:return dict(ok=False,error="OFFLINE")
+            result=await asyncio.to_thread(phone.native,v)
+            if v["body"]["op"]=="transcript":requests.append((v["body"],result))
+            return result
+        return dict(ok=False,error="UNSUPPORTED")
+    async with async_playwright() as pw:
+        browser=await pw.chromium.launch(executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
+        try:
+            app=await browser.new_page(viewport={"width":377,"height":730},has_touch=True)
+            app.set_default_timeout(8000)
+            app.on("pageerror",lambda e:errors.append(str(e)))
+            await app.expose_function("osTransport",native)
+            await app.add_init_script("""window.BridgeNative={post:async raw=>{
+                const r=await window.osTransport(raw);window.bridgeResult(JSON.parse(raw).id,r);
+            }}""")
+            await app.goto(link.split("#")[0])
+            async def open_log():
+                await app.wait_for_function("()=>online&&catalog?.grant_revision")
+                await app.locator("#switcher").click()
+                await app.locator("#dialogBody .log").first.click()
+                await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            await open_log()
+            assert not files and "event_base" not in requests[-1][0]
+            await app.locator("#switcher").click()
+            await app.locator("#disconnect").click()
+            await app.locator("#offlineReading").click()
+            await app.get_by_text("开启离线阅读",exact=True).click()
+            await app.locator("#close").click()
+            await app.wait_for_function("()=>!$('localHistory').hidden")
+            await app.evaluate("loadEarlier()")
+            async with asyncio.timeout(8):
+                while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
+            assert not any('"pending"' in data or '"actions"' in data for data in files.values())
+            offline=True
+            await app.reload()
+            await app.locator("#localHistory").click()
+            await app.locator(".cacheReader .settingsItem").first.click()
+            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 169.")
+            await app.get_by_text("加载更早的记录",exact=True).click()
+            await expect(app.locator(".cacheReader")).to_contain_text("Cached message 0.")
+            assert await app.evaluate("()=>!online&&!current&&!snapshot&&!document.querySelector('.cacheReader textarea,.cacheReader .decision')")
+            offline=False
+            await app.reload()
+            await open_log()
+            page=requests[-1][1]["data"]
+            assert page["reused_events"] and not page["events"]
+            log.write_text(log.read_text().replace("Cached message 169.","Updated message 169."))
+            await app.evaluate("readHistory()")
+            await expect(app.locator("#messages")).to_contain_text("Updated message 169.")
+            assert "reused_events" not in requests[-1][1]["data"]
+            await b.call("revoke",peer)
+            await app.evaluate("refresh({verifyScope:true})")
+            await expect(app.locator("#welcome")).to_be_visible()
+            async with asyncio.timeout(6):
+                while files:await asyncio.sleep(.05)
+            assert not errors,errors
+            print("PASS UI28")
+        finally:
+            await browser.close()
+            await asyncio.to_thread(phone.native,{"action":"disconnect"})
+
+
 async def screens(b, link):
     errors = []
     phone = Phone()
@@ -5377,4 +5468,5 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 
 
 if __name__ == "__main__":
+    asyncio.run(main(offline_history))
     asyncio.run(main(screens))

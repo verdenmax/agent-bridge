@@ -1595,3 +1595,12 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .replyFile .fileOpen{column-gap:8px;padding-left:9px}
   .replyFile .fileOpen .excerptImage{margin-left:-9px}
 }
+
+/* Read-only, local pages never inherit composer or file-action controls. */
+.mobile .cachedHistory{min-height:48px}
+.mobile #modal .cacheReader .settingsItem{width:100%;display:flex;align-items:center;padding-inline:4px}
+.cacheReader .settingsItem span{flex:1;min-width:0}
+.cacheReader .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cacheReader .settingsItem small{color:var(--secondary);margin-top:4px}
+.cacheReader .drawerHint,#cachePreview .drawerHint{color:var(--secondary);font-size:14px;margin:10px 0;overflow-wrap:anywhere}
+.cacheItems .bubble{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
