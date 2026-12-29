@@ -345,6 +345,37 @@ async def workspace(b,root,session,other,peer,remote):
     # A healthy preview can go stale before the first send.
     assert not view.get("resume_error")
     bound=await remote("create","--resume",key,"--id","healthy")
+    # The first rename can be acknowledged before the native index catches
+    # up. No list or history read has observed this external title yet.
+    names.write_text(name_line("旧标题"))
+    held=root/"hold-name-index"
+    held.touch()
+    try:
+        receipt=await b.call("control",bound["session"],"rename","--argument","本机确认","--id","delayed-name")
+        assert receipt["state"]=="accepted",receipt
+    finally:
+        held.unlink()
+    async def bound_title():
+        return next(r for r in await remote("list") if r["session"]==bound["session"])["title"]
+    assert await bound_title()=="本机确认"
+    before=await remote("history",bound["session"])
+    assert before["name"]=="本机确认" and not before["active_turn"]
+    with names.open("a") as f:
+        f.write(name_line("其他任务").replace(native,"10000000-0000-4000-8000-000000000009"))
+    assert await bound_title()=="本机确认"
+    # A later external rename can restore the old spelling between polls.
+    with names.open("a") as f:
+        f.write(name_line("本机确认")+name_line("旧标题"))
+    assert (await remote("history",bound["session"]))=={**before,"name":"旧标题"}
+    duplicate=records/"duplicate.jsonl"
+    duplicate.write_text(log("session_meta",id=native,cwd=str(elsewhere)))
+    names.write_text(name_line("不能串到其他项目"))
+    assert await bound_title()=="旧标题"
+    duplicate.unlink()
+    names.write_text(name_line("外部改名"))
+    assert await bound_title()=="外部改名"
+    names.unlink()
+    assert (await remote("history",bound["session"]))=={**before,"name":"外部改名"}
     with path.open("a") as f: f.write("{incomplete\n")
     assert (await remote("create","--resume",key,"--id","damaged"))["detail"]=="CORRUPT_HISTORY"
     late=await remote("send",bound["session"],"do not launch","--id","late-damage")

@@ -254,6 +254,7 @@ struct State {
     model_revision: Option<String>,
     turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
+    indexed_name: Option<(String, usize)>,
     settings: Value,
     native: Option<String>,
     observed: Value,
@@ -319,6 +320,7 @@ impl Task {
                 model_revision: None,
                 turn_commands: None,
                 name: None,
+                indexed_name: None,
                 native: None,
                 observed: Value::Null,
                 opening: Default::default(),
@@ -367,6 +369,36 @@ impl Task {
         self.info().await.thread_ref
     }
 
+    // A successful thread/name/set may precede its on-disk record. Only
+    // a change for this thread can supersede the acknowledged title.
+    fn sync_name(&self, s: &mut State, library: &library::Library) {
+        if self.engine == "codex"
+            && let Some(native) = s.native.as_deref()
+            && let Some(name) = library.cached_name(&self.cfg, native, self.origin.as_deref())
+            && s.indexed_name.as_ref() != Some(&name)
+        {
+            s.name = Some(name.0.clone());
+            s.indexed_name = Some(name);
+        }
+    }
+    pub(crate) async fn refresh_name(&self, library: &library::Library, checked: &mut bool) {
+        if self.engine != "codex" {
+            return;
+        }
+        let mut s = self.state.lock().await;
+        if s.native.is_none() || s.active.is_some() || s.opening.upgrade().is_some() {
+            return;
+        }
+        if !*checked {
+            drop(s);
+            library.refresh_names(&self.cfg).await;
+            *checked = true;
+            s = self.state.lock().await;
+        }
+        if s.active.is_none() && s.opening.upgrade().is_none() {
+            self.sync_name(&mut s, library);
+        }
+    }
     async fn info(&self) -> Info {
         let s = self.state.lock().await;
         let opening = s.opening.upgrade();
@@ -688,6 +720,13 @@ impl Task {
                 json!({"models":list.iter().map(|m|&m["id"]).collect::<Vec<_>>(),"options":list,"current":s.settings["model"],"scope":"session"}),
             );
         }
+        if matches!(op, Op::History { .. } | Op::Transcript { before: None, .. }) {
+            self.refresh_name(library, &mut false).await;
+        } else if self.engine == "codex"
+            && matches!(op, Op::Control {command, ..} if command == "rename")
+        {
+            library.refresh_names(&self.cfg).await;
+        }
         let mut s = self.state.lock().await;
         match op {
             Op::History { .. } | Op::Transcript { .. } => {
@@ -740,6 +779,7 @@ impl Task {
                         argument: Some(name),
                         ..
                     } if command == "rename" && self.engine == "codex" => {
+                        self.sync_name(&mut s, library);
                         (TurnAction::Rename(name.clone()), command)
                     }
                     _ => bail!("BUSY"),
@@ -871,6 +911,7 @@ impl Task {
                 // interrupt handle, decision channel, or synthetic completion.
                 if let Some(name) = rename {
                     let id = opened.as_deref().context("STALE_BINDING")?;
+                    self.sync_name(&mut *self.state.lock().await, library);
                     let (method, params) = codex::rename(id, name);
                     let result = stdio_call(&mut input, &mut output, 3, method, params).await;
                     drop(input);

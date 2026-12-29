@@ -621,6 +621,9 @@ type Entries = HashMap<PathBuf, Entry>;
 struct Index {
     entries: Arc<Entries>,
     names_stamp: Option<Stamp>,
+    // Native ID -> unique log and number of valid records for this thread.
+    // A second rename may restore the same spelling between observations.
+    titled: HashMap<uuid::Uuid, (PathBuf, usize)>,
     // A matching stamp with no visible entry denotes a verified internal thread.
     // Transient IO or parse errors are never memoized.
     stamps: HashMap<PathBuf, Stamp>,
@@ -637,7 +640,8 @@ impl Index {
             if entry.engine == "codex"
                 && let Ok(id) = uuid::Uuid::parse_str(&entry.native)
             {
-                let target = (!entry.subagent).then_some(&mut entry.summary.native_name);
+                let target =
+                    (!entry.subagent).then_some((&entry.path, &mut entry.summary.native_name));
                 targets
                     .entry(id)
                     .and_modify(|slot| *slot = None)
@@ -670,10 +674,15 @@ impl Index {
             else {
                 continue;
             };
-            if let Some(Some(target)) = targets.get_mut(&id)
+            if let Some(Some((path, target))) = targets.get_mut(&id)
                 && let Some(name) = row["thread_name"].as_str().and_then(codex::thread_name)
             {
                 **target = Some(name);
+                let entry = self
+                    .titled
+                    .entry(id)
+                    .or_insert_with(|| (path.to_path_buf(), 0));
+                entry.1 += 1;
             }
         }
         self.names_stamp = Some(stamp);
@@ -719,7 +728,10 @@ type CachedIndex = Option<(Instant, Arc<Index>)>;
 type SavedIndex = Arc<Vec<agy::saved::Saved>>;
 #[derive(Clone, Default)]
 pub struct Library {
-    files: Arc<Mutex<CachedIndex>>,
+    // Serialize scans, but leave the last complete snapshot readable while
+    // another request is doing disk I/O.
+    scan: Arc<Mutex<()>>,
+    files: Arc<std::sync::RwLock<CachedIndex>>,
     saved: Arc<Mutex<Option<(Instant, SavedIndex)>>>,
 }
 #[derive(Default)]
@@ -728,6 +740,47 @@ pub struct Pins {
     pub writable: bool,
 }
 impl Library {
+    // A roster can contain many idle bindings. Check the native name file
+    // once, and reuse the ordinary account index only when it has changed.
+    pub(super) async fn refresh_names(&self, cfg: &Config) {
+        let path = cfg.codex.join("session_index.jsonl");
+        let Ok(Ok(stamp)) = tokio::task::spawn_blocking(move || path_stamp(&path)).await else {
+            return;
+        };
+        let changed = self
+            .files
+            .read()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|(_, index)| index.names_stamp != Some(stamp));
+        if changed {
+            let _ = self.entries(cfg, false).await;
+        }
+    }
+    // Called under the task lock. Never block a turn, or replay an older
+    // index captured before a rename. Index::names excludes ambiguous UUIDs.
+    pub(super) fn cached_name(
+        &self,
+        cfg: &Config,
+        native: &str,
+        origin: Option<&Origin>,
+    ) -> Option<(String, usize)> {
+        let slot = self.files.read().ok()?;
+        let (_, index) = slot.as_ref()?;
+        // A read error can leave a partially decoded prefix. Only use an
+        // index whose scan reached the end of the captured file.
+        index.names_stamp?;
+        let (path, edits) = index.titled.get(&uuid::Uuid::parse_str(native).ok()?)?;
+        let row = index.entries.get(path)?;
+        if row.native != native
+            || Path::new(&row.project) != cfg.project
+            || origin
+                .is_some_and(|source| source.entry.key != row.key || !source.entry.same_source(row))
+        {
+            return None;
+        }
+        Some((row.native_name.clone()?, *edits))
+    }
     // The ACP account directory is independent of local transcript indexing.
     // Coalesce polls and bound discovery failure, including missing credentials.
     async fn saved_rows(&self, cfg: &Config, refresh: bool) -> Result<SavedIndex> {
@@ -764,9 +817,10 @@ impl Library {
         Ok(row.clone())
     }
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
-        let mut slot = self.files.lock().await;
+        let _scan = self.scan.lock().await;
+        let slot = self.files.read().unwrap().clone();
         let names = cfg.codex.join("session_index.jsonl");
-        if let Some((at, data)) = &*slot
+        if let Some((at, data)) = &slot
             && !refresh
             && !data.entries.is_empty()
             && at.elapsed() < Duration::from_secs(15)
@@ -801,7 +855,7 @@ impl Library {
             Arc::new(index)
         })
         .await?;
-        *slot = Some((Instant::now(), data.clone()));
+        *self.files.write().unwrap() = Some((Instant::now(), data.clone()));
         Ok(data.entries.clone())
     }
     // Only the local owner can close. Never select a lookalike by title or list position.

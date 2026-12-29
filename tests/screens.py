@@ -5321,6 +5321,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           }finally{release(previous);rpc=call;nextActivity=next;}
         }""",idle["session"])
         await expect(idle_row.locator(".pinMark")).to_have_count(1)
+        # A resumed idle binding can outlive an external rename. The live
+        # row and open snapshot must follow it without losing the draft.
+        for title in ("另一端重命名","分析输入记录"):
+            names_file.write_text(json.dumps({"id":"10000000-0000-4000-8000-000000000017",
+                                               "thread_name":title})+"\n")
+            await expect(idle_row.locator("b")).to_have_text(title,timeout=12000)
+            await expect(pc.locator("#sessionTitle")).to_have_text(title,timeout=12000)
+            await expect(idle_row.locator(".pinMark")).to_have_count(1)
+            await expect(pc.locator("#text")).to_have_value("最初的草稿")
+        names_file.unlink()
         await b.call("pin",origin["session"],"--pinned","false")
         await pc.evaluate("sidebar.load()")
         await expect(idle_row.locator(".pinMark")).to_have_count(0)

@@ -99,6 +99,12 @@ for line in sys.stdin:
         assert req["params"]["excludeTurns"]
         # The UI can inspect the real lock between preflight and the reply.
         from pathlib import Path
+        if Path("hold-name-index").exists():
+            p=req["params"]
+            assert set(p)=={"threadId","cwd","excludeTurns"}
+            thread={"id":p["threadId"],"cwd":p["cwd"],"status":{"type":"idle"}}
+            print(json.dumps({"id":req["id"],"result":{"thread":thread}}),flush=True)
+            continue
         gate=Path("hold-resume")
         if gate.exists():
             import time
@@ -108,6 +114,10 @@ for line in sys.stdin:
         print(json.dumps({"id":req["id"],"error":{"code":-32600,
             "message":"thread private-native-id already has an active writer"}}),flush=True)
         continue
+    elif req["method"] == "thread/name/set":
+        assert Path("hold-name-index").exists() and req["params"]["threadId"]==thread["id"]
+        # The test controls when the acknowledged edit reaches session_index.
+        result={}
     elif req["method"] == "thread/fork":
         from pathlib import Path
         cwd = Path(req["params"]["cwd"])

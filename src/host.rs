@@ -249,8 +249,19 @@ impl Host {
             .is_ok()
         });
         self.observers.reconcile(&out).await;
-        let managed: Vec<_> = self.managed.lock().await.values().cloned().collect();
+        let managed: Vec<_> = self
+            .managed
+            .lock()
+            .await
+            .iter()
+            .filter(|(key, _)| self.in_scope(a, key))
+            .map(|(_, m)| m.clone())
+            .collect();
+        let mut names_checked = false;
         for m in managed {
+            if let Managed::Cli(task) = &m {
+                task.refresh_name(&self.library, &mut names_checked).await;
+            }
             out.push(m.info().await)
         }
         out.retain(|s| self.in_scope(a, &s.session));
