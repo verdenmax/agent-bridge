@@ -1193,7 +1193,9 @@ function syncPairButtons(){
 let typingOffline;
 function interruptedDraft(error){
   const box=$("text");
-  typingOffline=box===document.activeElement&&!box.disabled&&connectionInterrupted(error)?version:null;
+  // A local transcription can still be finishing when a watch times out.
+  const editing=box===document.activeElement||mobile&&phone.recording();
+  typingOffline=editing&&!box.disabled&&connectionInterrupted(error)?version:null;
 }
 function controls(){
 
@@ -1329,7 +1331,7 @@ function controls(){
   syncPlainText($("hint"),running?"执行中":has("send_peer")?(active?"发送将排队":"协作消息"):(active&&has("steer")?"追加指令":""));
   showSettings();syncPickers(ready,lock);
   if(dialogSession===version)$("dialogBody").querySelector(".sessionInfo")?.sync();
-  if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly);
+  if(mobile)phone.controls(ready,active,lock,sendable||waiting||draftOnly,localDraft);
   messageFiles.sync();receipt();focusOpenedTask();
 }
 let receiptKey;

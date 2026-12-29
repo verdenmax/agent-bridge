@@ -808,16 +808,20 @@ const copyDenied="浏览器未允许复制，请检查剪贴板权限";
 // a later copy through the synchronous fallback.
 let copyAttempt=0;
 function beginCopy(){return ++copyAttempt;}
+// System selection commands also replace the clipboard. Do not recover
+// an older permission denial over a newer copy, cut or background visit.
+for(const type of ["copy","cut"])document.addEventListener(type,beginCopy,true);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)beginCopy();});
 const staleCopy=Error("复制已取消");
 async function copyText(text,parent){
   // Only discard a prior clipboard error in the same reading surface.
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");
   if(dialog===$("modal")&&$("dialogError").textContent===copyDenied)$("dialogError").textContent="";
-  const attempt=beginCopy();
+  const attempt=beginCopy(),page=sheetPage;
   function check(){
     const dialog=document.activeElement?.closest("dialog");
-    if(attempt!==copyAttempt||document.hidden||!parent?.isConnected||
+    if(attempt!==copyAttempt||page!==sheetPage||document.hidden||!parent?.isConnected||
        parent.closest("[hidden],dialog:not([open])")||dialog&&!dialog.contains(parent))throw staleCopy;
   }
   try{await navigator.clipboard.writeText(text);}

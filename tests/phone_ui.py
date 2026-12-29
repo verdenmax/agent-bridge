@@ -1119,7 +1119,8 @@ class Device:
           BridgeNative.post=raw=>{
             const {action,id,token}=JSON.parse(raw);
             if(action==="dictate"){
-              touchTest.finish=()=>bridgeResult(id,{ok:true,data:"转写"});
+              touchTest.answer=data=>bridgeResult(id,{ok:true,data});
+              touchTest.finish=()=>touchTest.answer("转写");
               voicePreview(token,"转写");
             }else if(action==="finishVoice")bridgeResult(id,{ok:true,data:true});
             else return touchTest.post(raw);
@@ -1165,12 +1166,40 @@ class Device:
             await page.evaluate("touchTest.finish()")
             await menu.get_by_text("引用路径",exact=True).tap()
             await expect(page.locator("#text")).to_have_value("草稿转写转写转写转写 @plan.md ")
+            # Finishing a local edit does not need a live connection. Preserve
+            # the words at the new insertion point and never dispatch on recovery.
+            await self.local_voice_edit()
         finally:
             await page.evaluate("""()=>{
               pickers.close();phone.cancel();touchTest.row.remove();
               ({current,snapshot,submit,post:BridgeNative.post,draft:$("text").value}=touchTest);
               delete window.touchTest;resize();
             }""")
+
+    async def local_voice_edit(self):
+        page=self.page
+        box=page.locator("#text")
+        draft="原文\n"*54
+        await box.fill(draft)
+        start=draft.index("原文",90)
+        old=await box.evaluate("""(e,start)=>{
+          e.focus();e.setSelectionRange(start,start+2);
+          e.scrollTop=e.scrollHeight/2;
+          return e.scrollTop;
+        }""",start)
+        await page.locator("#mic").tap()
+        await page.locator("#finishVoice").press("Enter")
+        try:
+            await page.evaluate("()=>{failedWatch(Error('OFFLINE'));controls();}")
+            await expect(page.locator("#dictation")).to_be_visible()
+            result="分段转写\n"*9+"结尾"
+            await page.evaluate("text=>touchTest.answer(text)",result)
+            await expect(box).to_have_value(draft[:start]+result+draft[start+2:])
+            assert await box.evaluate("(e,old)=>e.scrollTop>old+100",old)
+            await expect(page.locator("#send")).to_be_disabled()
+        finally:
+            await page.evaluate("()=>{watchError='';recovered('watch');controls();}")
+        assert await page.evaluate("touchTest.writes")==["send"]
 
     async def message_actions(self,capture):
         page=self.page
@@ -1187,6 +1216,12 @@ class Device:
         await page.wait_for_timeout(550)
         await expect(panel).to_be_hidden()
         await bubble.dispatch_event("pointerdown",touch)
+        # A permission error can cover the held row before the timer fires.
+        await page.evaluate("sessionModal('语音输入',el('p','麦克风权限未开启'))")
+        await page.wait_for_timeout(550)
+        await expect(panel).to_be_hidden()
+        await page.locator("#close").click()
+        await bubble.dispatch_event("pointerdown",touch)
         # A compatibility mouse event may reuse the touch ID in a WebView.
         await bubble.dispatch_event("pointermove",dict(pointerType="mouse",isPrimary=True,pointerId=1,clientX=10,clientY=50))
         await expect(panel.locator(".actionRow")).to_have_text(["复制","选择文本","朗读","分享"])
@@ -1202,6 +1237,15 @@ class Device:
         await field.evaluate("e=>e.setSelectionRange(1,3)")
         copy=page.get_by_text("复制所选",exact=True)
         await expect(copy).to_be_in_viewport(ratio=1)
+        await page.set_viewport_size({"width":568,"height":185})
+        await expect(copy).to_be_in_viewport(ratio=1)
+        await page.set_viewport_size({"width":320,"height":250})
+        await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='150%'")
+        try:
+            await expect(copy).to_be_in_viewport(ratio=1)
+            await expect(field).to_be_in_viewport(ratio=1)
+        finally:
+            await page.evaluate("document.documentElement.style.webkitTextSizeAdjust=''")
         await copy.click()
         await page.set_viewport_size(viewport)
         assert await page.evaluate("navigator.clipboard.readText()")=="编辑"
@@ -1229,6 +1273,16 @@ class Device:
             await field.fill("等待复制时继续编辑")
             await page.evaluate("copies[3].ok()")
             await expect(field).to_have_value("等待复制时继续编辑")
+            # A newer system copy also supersedes the old button's fallback.
+            await field.evaluate("e=>e.setSelectionRange(0,2)")
+            await copy.click()
+            await field.evaluate("""e=>{
+              e.focus();e.setSelectionRange(3,5);
+              e.addEventListener("copy",event=>event.preventDefault(),{once:true});
+            }""")
+            await page.keyboard.press("Control+c")
+            await page.evaluate("copies[4].no()")
+            assert await page.evaluate("copies.length===5&&!copies.fallback")
         finally:
             await page.evaluate("delete navigator.clipboard.writeText;delete document.execCommand;delete window.copies")
         await page.locator("#close").click()
@@ -1240,6 +1294,12 @@ class Device:
         # and separate touch targets while speech is in progress.
         await page.set_viewport_size({"width":320,"height":680})
         await touch_targets(page,"header .readStop")
+        await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'")
+        try:
+            assert await page.locator("header .readStop").evaluate(
+                "el=>el.clientHeight<=2*parseFloat(getComputedStyle(el).lineHeight)+1")
+        finally:
+            await page.evaluate("document.documentElement.style.webkitTextSizeAdjust=''")
         assert await page.evaluate("""()=>{
           const live=$("live"),agents=$("agentToggle"),before=[live.hidden,live.textContent,agents.hidden];
           try{

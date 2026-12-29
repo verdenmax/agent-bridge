@@ -177,6 +177,13 @@ bridge-formula .katex{font-size:1.1em;overflow-wrap:normal}
 bridge-formula>.katex{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;padding:.1em 0}
 bridge-formula .katex-display{max-width:100%;overflow-x:auto;margin:.3em 0;padding:.25em 0}
 bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-width:100%}
+/* WebView text inflation grows glyphs but leaves KaTeX's em offsets behind.
+   Use the adjusted parent line as a common unit for glyphs and geometry. */
+@supports (font-size:1lh){
+  bridge-formula:has(.katex){line-height:1}
+  bridge-formula .katex{-webkit-text-size-adjust:100%;text-size-adjust:100%;font-size:1.1lh}
+  bridge-formula .katex-display>.katex{font-size:1.22lh}
+}
 .bubble h3,.bubble h4{font-size:1.08em;line-height:1.5;margin:7px 0}
 .bubble h4{font-size:1em}
 .bubble ul{margin:3px 0;padding-left:1.4em}
@@ -669,7 +676,7 @@ body:not(.mobile) #agents[open]{
   #agentDialog .dialogTop{gap:4px;padding-inline:8px}
   #agentTitle{font-size:17px}
   #agentDialog .readStop,.mobile header .readStop{
-    flex:none;width:max(48px,2.1em);padding:0;white-space:normal;line-height:1.25
+    flex:none;width:max(48px,2.1em);width:max(48px,1.7lh);padding:0;white-space:normal;line-height:1.25;text-wrap:balance
   }
   #agentDialog .readStop svg,.mobile header .readStop svg{display:none}
 }
@@ -1117,7 +1124,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
    the editor. Use the same palette as the other menus in both themes. */
 .messageFooter .messageMore{color:inherit;border-radius:50%;padding:6px}
 .messageMore svg{stroke-width:3}
-.mobile .msg .bubble:has(+ .messageFooter .messageMore){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.mobile .msg .bubble:has(~ .messageFooter .messageMore){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .mobile .messageFooter :is(.messageMore,.copyAnswer){width:48px;height:48px;padding:10px}
 .mobile .messageFooter{gap:2px;margin-top:0}
 #choicePanel[aria-label="消息操作"]{width:min(224px,100vw - 32px);padding:4px;border-radius:18px}
@@ -1143,6 +1150,13 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
   max-height:min(52dvh,max(52px,var(--visible-height,100dvh) - 180px))
 }
 .mobile #modal .messageEditActions{margin-top:0;flex:none}
+.mobile #modal .messageEditActions button{padding-inline:clamp(1px,10vw - 27px,12px)}
+.mobile.shortViewport #modal:has(.messageEdit){padding-block:10px 6px}
+.mobile.shortViewport #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:2px}
+.mobile.shortViewport #modal:has(.messageEdit) .dialogTop:before{top:-6px}
+.mobile.shortViewport #modal #dialogBody:has(.messageEdit)>p{display:none}
+.mobile.shortViewport #modal textarea.messageEdit{padding:4px 8px}
+.mobile.shortViewport #modal .messageEditActions{gap:3px}
 .messageEditActions{gap:6px;justify-content:flex-start}
 .messageEditActions button{min-height:44px}
 .messageEditActions .primary{margin-left:auto;border-radius:24px}

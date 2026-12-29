@@ -28,12 +28,12 @@ const phone=(()=>{
       el("p",help),...actions);
   }
   let dictation=null;
-  function sync(ready,active,lock,sendable){
+  function sync(ready,active,lock,sendable,localDraft){
     $("mic").hidden=!sendable;
     $("mic").disabled=!ready||lock;
     $("send").disabled||=!!dictation;
     $("redirect").disabled||=!!dictation;
-    if(dictation&&(!sendable||!ready))cancel();
+    if(dictation&&(!sendable||!ready&&!localDraft))cancel();
   }
   function stopUI(transcript){
     const ctx=dictation;
@@ -49,7 +49,9 @@ const phone=(()=>{
       if(selection?.anchorNode===$("composer"))selection.removeAllRanges();
       box.setRangeText(transcript,ctx.start,ctx.end,"end");
       resize();
-      if(ctx.end===ctx.draft.length)box.scrollTop=box.scrollHeight;
+      // Keep the unchanged suffix at the same distance below the editor.
+      // A long replacement can otherwise leave the new caret off screen.
+      box.scrollTop=ctx.end===ctx.draft.length?box.scrollHeight:box.scrollHeight-box.clientHeight-ctx.below;
     }else if(current)controls();
     ctx.refreshMenu?.();
   }
@@ -126,7 +128,8 @@ const phone=(()=>{
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
-    const ctx={token:nonce(),system,offline,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd};
+    const ctx={token:nonce(),system,offline,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd,
+      below:box.scrollHeight-box.clientHeight-box.scrollTop};
     dictation=ctx;
     $("composer").classList.add("listening");$("dictation").hidden=false;
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;
@@ -193,6 +196,7 @@ const phone=(()=>{
       const clipped=viewport.scale===1&&viewport.height>0&&viewport.height<innerHeight-1;
       const h=clipped?Math.floor(viewport.height)+"px":"";
       const top=clipped?Math.round(viewport.offsetTop)+"px":"";
+      document.body.classList.toggle("shortViewport",(clipped?viewport.height:innerHeight)<=292);
       if(style.height!==h||style.top!==top){
         const follow=current&&nearEnd();
         style.height=h;style.top=top;
@@ -230,7 +234,12 @@ const phone=(()=>{
       if(top<0)footer.scrollTop+=Math.floor(top);
       else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);
     }
-    const observer=new ResizeObserver(fit);
+    const hearing=$("hearing");
+    const observer=new ResizeObserver(entries=>{
+      if(dictation&&entries.some(e=>e.target===hearing))hearing.scrollTop=hearing.scrollHeight;
+      fit();
+    });
+    observer.observe(hearing);
     observer.observe(footer);observer.observe($("composer"));observer.observe($("dictation"));
     text.addEventListener("focus",()=>requestAnimationFrame(fit));
   }

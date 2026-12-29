@@ -22,6 +22,13 @@
        ![...document.fonts].some(f=>f.family==="KaTeX_Main"&&f.status==="loaded"))
       throw Error("offline math or fonts missing");
     if(!wide||wide.scrollWidth<=wide.clientWidth||body.scrollWidth>body.clientWidth+1)throw Error("wide formula escaped");
+    // The numerator, denominator and line must scale with their glyphs.
+    const fraction=body.querySelector(".katex-display .mfrac");
+    const metrics=()=>fraction.getBoundingClientRect().height/parseFloat(getComputedStyle(fraction).fontSize);
+    const before=metrics();
+    host.style.webkitTextSizeAdjust="175%";
+    if(!before||Math.abs(metrics()/before-1)>.12)throw Error("large text compressed the fraction");
+    host.style.webkitTextSizeAdjust="";
     wide.scrollLeft=35;
     const more=text+"\n~~~tex\n$x$\n~~~\n`\\(k\\)` 价格 $10 到 $20。\\$5 \\(\\unknown{x}\\)";
     assistantRow(row,{role:"assistant"},more+"\n\\(\\href{https://example.org}{x}\\)",thread);
