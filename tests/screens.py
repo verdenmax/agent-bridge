@@ -1346,11 +1346,17 @@ async def offline_history(b,link):
     peer=phone.native(dict(action="identity"))["data"]
     await b.call("grant",peer,"--machine","--persistent")
     files,requests,errors={},[],[]
+    saved=target
     offline=fail_clear=False
     async def native(raw):
+        nonlocal saved
         v=json.loads(raw)
         action=v["action"]
-        if action=="load":return dict(ok=True,data=target)
+        if action=="load":return dict(ok=True,data=saved)
+        if action=="save":
+            assert v["routeOnly"] and v["target"]["entries"][0]["target"]==target
+            saved=v["target"]
+            return dict(ok=True,data=True)
         if action=="historyCache":
             assert v["peer"]==target["to"]["id"]
             slot=v.get("slot",-1)
@@ -1382,30 +1388,15 @@ async def offline_history(b,link):
                 await app.locator("#switcher").click()
                 await app.locator("#dialogBody .log").first.click()
                 await expect(app.locator("#messages")).to_contain_text(expected)
+            async def toggle(label,after):
+                await app.locator("#switcher").click()
+                await app.locator("#disconnect").click()
+                await app.locator("#offlineReading").click()
+                await app.get_by_text(label,exact=True).click()
+                await expect(app.get_by_text(after,exact=True)).to_be_visible()
+                await app.locator("#close").click()
             await open_log()
-            assert not files and "event_base" not in requests[-1][0]
-            await app.locator("#switcher").click()
-            await app.locator("#disconnect").click()
-            await app.locator("#offlineReading").click()
-            enable=app.get_by_text("开启离线阅读",exact=True)
-            await enable.click()
-            # Never claim a successful deletion if the device refused it.
-            fail_clear=True
-            await app.get_by_text("关闭并清空",exact=True).click()
-            retry=app.get_by_text("重试清空",exact=True)
-            await expect(retry).to_be_visible()
-            await app.locator("#dialogBack").click()
-            await expect(app.locator("#cacheStatus")).to_have_text("清空失败")
-            assert files
-            fail_clear=False
-            await app.locator("#offlineReading").click()
-            await retry.click()
-            await expect(enable).to_be_enabled()
-            assert not files
-            await enable.click()
-            await app.locator("#close").click()
-            async with asyncio.timeout(6):
-                while not json.loads(files.get(-1,'{"rows":[]}'))["rows"]:await asyncio.sleep(.05)
+            assert requests[-1][0]["event_base"]=="0"
             await app.evaluate("loadEarlier()")
             async with asyncio.timeout(8):
                 while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
@@ -1452,6 +1443,19 @@ async def offline_history(b,link):
             assert requests[-1][1]["data"]["reused_events"]>0
             await app.evaluate("loadEarlier()")
             assert requests[-1][0]["event_base"]=="0"
+            # Turning storage off clears all pages and survives a cold start.
+            fail_clear=True
+            await toggle("关闭并清空","重试清空")
+            assert files
+            fail_clear=False
+            await toggle("重试清空","开启离线阅读")
+            assert not files
+            await app.reload()
+            await open_log("Updated message 169.")
+            assert not files and "event_base" not in requests[-1][0]
+            await toggle("开启离线阅读","关闭并清空")
+            async with asyncio.timeout(6):
+                while not json.loads(files.get(-1,'{"rows":[]}'))["rows"]:await asyncio.sleep(.05)
             await b.call("revoke",peer)
             await app.evaluate("refresh({verifyScope:true})")
             await expect(app.locator("#welcome")).to_be_visible()

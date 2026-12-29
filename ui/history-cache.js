@@ -29,7 +29,8 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0,home=$("localHistory");
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.busy||state?.error||(state?.book?`已用 ${entries().length}/${slots} 页`:"未开启");
+    if(status)status.textContent=state?.busy||state?.error||(!state?.enabled?"已关闭":
+      state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`);
     if($("cacheAction")&&state)syncPolicy(state);
     const showHome=!current&&!online&&visible&&!$("shell").hidden;
     const key=showHome&&json(items.map(r=>[r.session,r.time]));
@@ -110,9 +111,10 @@ const historyCache=(()=>{
   }
   function mount(peer){
     detach();
-    const s=state={peer,hot:new Map(),epoch:0,reads:0,busy:"正在读取…"};
+    const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0,busy:"正在读取…"};
     s.ready=serial(async()=>{
       if(uncleared.has(peer)){erase(peer).catch(()=>{});return;}
+      if(!s.enabled)return;
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch||!raw)return;
       const book=JSON.parse(raw);
@@ -128,14 +130,15 @@ const historyCache=(()=>{
   }
   function syncPolicy(s){
     const action=$("cacheAction"),hint=$("cacheHint");
-    const clear=s.book||s.error,available=s.grant&&validTime(s.until);
+    const clear=s.enabled||s.error,available=s.grant&&validTime(s.until);
     action.disabled=!!s.busy||(!clear&&!available);
     action.className=clear?"border danger wide":"primary wide";
     action.textContent=s.busy||(s.error==="清空失败"?"重试清空":clear?"关闭并清空":"开启离线阅读");
     hint.textContent=s.busy?"":
       s.error==="清空失败"?"未能清空离线记录，手机上可能仍有副本。请检查应用存储后重试。":
       s.error?"离线记录"+s.error+"，请检查应用存储和可用空间。":
-      !clear&&!available?"请连接支持离线阅读的电脑端后再开启。":"";
+      s.grant===null?"当前电脑端不支持离线阅读，更新后可同步。":
+      !clear&&!available?"请先连接电脑，再开启离线阅读。":"";
     hint.hidden=!hint.textContent;
   }
   function policy(back){
@@ -145,24 +148,22 @@ const historyCache=(()=>{
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button("","wide",async()=>{
       if(state!==s||s.busy)return;
-      if(s.book||s.error)return erase(s.peer).catch(()=>{});
-      if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
-      const book={grant:s.grant,until:s.until,rows:[]},epoch=++s.epoch;
-      s.busy="正在开启…";refresh();
+      const enable=!s.enabled&&!s.error;
+      if(enable&&(!s.grant||!validTime(s.until)))throw Error("请先连接已更新的电脑端。");
+      s.busy=enable?"正在开启…":"正在关闭…";refresh();
       try{
-        await serial(()=>disk(s.peer,"write",-1,json(book)));
-        if(epoch!==s.epoch)return;
-        if(s.grant!==book.grant||book.until>s.until){await erase(s.peer).catch(()=>{});return;}
-        if(s!==state)return;
-        s.book=book;expire(s);
-      }catch{
-        if(s.epoch===epoch)s.error="保存失败";
-        return;
+        await computers.setOfflineReading(s.peer,enable);
+        if(state!==s)return;
+        s.enabled=enable;
+        if(!enable){
+          await erase(s.peer).catch(()=>{});
+          return;
+        }
       }finally{
-        if(s===state&&s.epoch===epoch){s.busy=null;refresh();}
+        if(s===state){s.busy=null;refresh();}
       }
       // Only refresh the visible page. No background transcript crawl.
-      if(current&&online&&s.book===book){
+      if(current&&online){
         restartObservations();
         if(current.state==="history"&&snapshot)readHistory();
       }
@@ -236,11 +237,14 @@ const historyCache=(()=>{
   // Reassemble it before exposing the response to any live consumer.
   async function request(op,args,call){
     const s=state,row=current,view=version,revision=observationRevision;
-    if(!s||!s.grant||!row||row.session!==args.session)
+    if(!s?.enabled||!s.grant||!row||row.session!==args.session)
       return call(args);
     await s.ready;
-    const book=s.book;
-    if(s!==state||!book||book.grant!==s.grant||!validTime(book.until))return call(args);
+    if(s!==state||!s.enabled||s.error||s.busy||!s.grant||!validTime(s.until))return call(args);
+    // A fresh pairing needs no setup write. Save the index with the first
+    // authorized page, after the local preference and host scope are known.
+    const book=s.book??={grant:s.grant,until:s.until,rows:[]};
+    if(book.grant!==s.grant||!validTime(book.until))return call(args);
     const before=args.before??null,seq=++s.reads;
     const old=entries().find(item=>item.session===row.session&&item.before===before&&
       item.engine===row.engine&&item.thread===row.thread_ref&&item.project===row.project);

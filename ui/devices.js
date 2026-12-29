@@ -240,6 +240,19 @@ const computers=(()=>{
     if(!entry||idOf(entry)!==next.to.id)throw Error("STALE_BINDING");
     await persist(book.entries.map(e=>e===entry?{...e,target:route(next)}:e),book.active,book.preferred);
   }
+  // Keep the local preference outside both the transport target and the
+  // encrypted pages. Clearing a grant must not undo an explicit opt-out.
+  function offlineReading(id){
+    const entry=find(id);
+    return !!entry&&entry.offlineReading!==false;
+  }
+  async function setOfflineReading(id,enabled){
+    const entry=find(id);
+    if(!entry||id!==book.active)throw Error("STALE_BINDING");
+    if(offlineReading(id)===enabled)return;
+    const entries=book.entries.map(e=>e===entry?{...e,offlineReading:enabled}:e);
+    await persist(entries,id,book.preferred);
+  }
   async function choose(entry){
     if(saving)throw Error("BUSY");
     const id=idOf(entry);
@@ -366,7 +379,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,updateRoute,title,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.
