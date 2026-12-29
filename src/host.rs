@@ -249,11 +249,16 @@ impl Host {
             .is_ok()
         });
         self.observers.reconcile(&out).await;
-        let managed: Vec<_> = self.managed.lock().await.values().cloned().collect();
-        for m in managed {
+        out.retain(|s| self.in_scope(a, &s.session));
+        let managed = self.managed.lock().await.clone();
+        for (key, m) in managed {
+            if !self.in_scope(a, &key) {
+                continue;
+            }
+            // A failed metadata refresh must not hide the live binding.
+            let _ = m.refresh(None).await;
             out.push(m.info().await)
         }
-        out.retain(|s| self.in_scope(a, &s.session));
         let mut archived = None;
         for item in &mut out {
             if item.managed
@@ -502,6 +507,14 @@ impl Host {
                     && self.in_scope(a, &info.session),
                 "DENIED"
             );
+            let binding = self
+                .managed
+                .lock()
+                .await
+                .get(&info.session)
+                .cloned()
+                .context("STALE_BINDING")?;
+            binding.refresh(Some(&prior.origin)).await?;
             return Ok(accepted(info.session));
         }
         // A running log forbids a second writer, not reuse of the original one.

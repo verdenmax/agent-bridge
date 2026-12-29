@@ -116,11 +116,11 @@ const tour=(()=>{
     if(!phone.recording()&&!(shown(focus)&&focus.matches("input,textarea,button:not(#switcher)")))start();
   }
   function replay(){
-    if(!online)throw Error("连接电脑后，再点「使用教程」。");
+    if(!online)return false;
     // A manual visit can precede the first snapshot or follow a pending
     // decision. It still counts if the last computer is later forgotten.
     if(!recorded)recordOffer();
-    dismiss();start();
+    dismiss();start();return true;
   }
   function start(){
     stop();
