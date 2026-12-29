@@ -585,6 +585,11 @@ function restoreSetting(item,top){
   item.focus({preventScroll:true});
   item.scrollIntoView({block:"nearest"});
 }
+function visibleSetting(item){
+  if(!item)return false;
+  const row=item.getBoundingClientRect(),view=$("dialogBody").getBoundingClientRect();
+  return row.top<view.bottom&&row.bottom>view.top;
+}
 function modal(title,...children) {
   messageActions.cancelShare();
   sheetPage++;
@@ -945,13 +950,23 @@ new ResizeObserver(()=>{
 if(mobile){
   const body=$("dialogBody");
   const reader=()=>$("modal").open&&body.firstElementChild?.offlineReader;
+  const focusedRow=()=>document.activeElement?.matches(".cacheRows .settingsItem:focus-visible")&&
+    body.contains(document.activeElement)?document.activeElement:null;
+  const screen={};
+  let followRow=false;
+  body.addEventListener("focusin",()=>{followRow=!!focusedRow();});
   body.addEventListener("scroll",()=>{
     const state=reader();
     if(state&&!reflowing(body,state))rememberReading(body,state,atTail(body));
+    // Manual scrolling away is intentional. A rotation can also move the
+    // focused row out of view, before the resize callback runs.
+    if(!state&&!reflowing(body,screen))followRow=visibleSetting(focusedRow());
   },{passive:true});
   new ResizeObserver(()=>{
     const state=reader();
     if(state&&reflowing(body,state))reflowReader(body,state);
+    else if(followRow)focusedRow()?.scrollIntoView({block:"nearest"});
+    screen.width=body.clientWidth;screen.height=body.clientHeight;
   }).observe(body);
 }
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
