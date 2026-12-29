@@ -109,7 +109,6 @@ enum ObservedTurn {
 struct NativeName {
     edits: usize,
     text: String,
-    offset: u64,
 }
 impl Summary {
     fn title(&self) -> &str {
@@ -679,7 +678,15 @@ impl Origin {
                 .view_entries(&self.config, &self.entry.key)
                 .await?
         };
-        let entry = self.entry.current(&entries)?;
+        let mut entry = self.entry.current(&entries)?;
+        // A missing or ambiguous index supplies no new name. Preserve this
+        // binding's last observation without writing into the shared index.
+        if entry.native_name.is_none() {
+            entry
+                .summary
+                .native_name
+                .clone_from(&self.entry.native_name);
+        }
         let renamed = entry.native_name != self.entry.native_name;
         if !writing && !renamed && entry.version == self.entry.version {
             return Ok(None);
@@ -785,7 +792,6 @@ impl Index {
         // A bounded line buffer also lets us skip malformed or oversized
         // records without losing the rest of a long-lived account index.
         let mut input = BufReader::new(file.take(stamp.len));
-        let mut offset = 0;
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -796,9 +802,8 @@ impl Index {
             if read == 0 {
                 break;
             }
-            offset += read as u64;
             if !line.ends_with(b"\n") && read == 64 * 1024 {
-                offset += input.skip_until(b'\n')? as u64;
+                input.skip_until(b'\n')?;
                 continue;
             }
             let Ok(row) = serde_json::from_slice::<Value>(&line) else {
@@ -814,11 +819,7 @@ impl Index {
                 && let Some(name) = row["thread_name"].as_str().and_then(codex::thread_name)
             {
                 let edits = target.as_ref().map_or(1, |n| n.edits + 1);
-                **target = Some(NativeName {
-                    text: name,
-                    offset,
-                    edits,
-                });
+                **target = Some(NativeName { text: name, edits });
             }
         }
         self.names_stamp = Some(stamp);

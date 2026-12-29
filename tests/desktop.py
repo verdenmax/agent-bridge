@@ -361,8 +361,13 @@ async def workspace(b,root,session,other,peer,remote):
     assert await bound_title()=="本机确认"
     before=await remote("history",bound["session"])
     assert before["name"]=="本机确认" and not before["active_turn"]
-    with names.open("a") as f:
-        f.write(name_line("其他任务").replace(native,"10000000-0000-4000-8000-000000000009"))
+    names.unlink()
+    assert await bound_title()=="本机确认"
+    names.write_text(name_line("旧标题"))
+    assert await bound_title()=="本机确认"
+    # Moving the old row in a rebuilt index is not a new edit.
+    other_name=name_line("其他任务").replace(native,"10000000-0000-4000-8000-000000000009")
+    names.write_text(other_name+name_line("旧标题"))
     assert await bound_title()=="本机确认"
     with names.open("a") as f:
         f.write(name_line("中间名称"))
