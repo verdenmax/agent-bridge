@@ -705,12 +705,40 @@ function header(){
   if(meta.title!==details)meta.title=details;
 }
 
+// Split only on structural pipes. A literal or a probability such as P(A|B)
+// must reach the inline renderer as one cell.
+function tableCells(line){
+  const text=line.trim(),cells=[],tokens=/\\[\\$(\[|]|\$\$?|``[^\n]*?``|`[^`\n]+`|\|/g;
+  let start=0,match;
+  while((match=tokens.exec(text))){
+    const [token]=match;
+    if(token==="|"){
+      if(match.index)cells.push(text.slice(start,match.index).trim());
+      start=tokens.lastIndex;
+    }else{
+      const source=replyMath.sourceAt(text,match.index,token);
+      if(source)tokens.lastIndex=match.index+source.length;
+    }
+  }
+  if(start<text.length)cells.push(text.slice(start).trim());
+  return cells;
+}
 // A deliberately small block renderer. Tool and model content never become HTML.
 function renderResponse(node,text,thread,cwd,refs,quoted=false){
   const inline=(element,value)=>messageFiles.inline(element,value,thread,cwd,refs);
   const fenceStart=/^[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(~{3,}|`{3,})(.*)$/;
-  const lines=text.split(/\r\n?|\n/),cells=line=>line.trim().replace(/^\||\|$/g,"").split("|").map(s=>s.trim());
-  for(let i=0;i<lines.length;i++){
+  const lines=text.split(/\r\n?|\n/);
+  let i=0;
+  function display(root,line){
+    const block=replyMath.block(lines,i,line);
+    if(!block)return false;
+    if(block.prefix)inline(root,block.prefix);
+    root.append(block.node);
+    if(block.suffix.trim())inline(root,block.suffix);
+    i=block.last;
+    return true;
+  }
+  for(;i<lines.length;i++){
     const line=lines[i],heading=line.match(/^(#{1,5})\s+(.+)/);
     const fence=line.match(fenceStart);
     // Treat examples inside quotations and indented code as inert source,
@@ -735,18 +763,16 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
       bar.append(copy);
       block.append(bar,pre);node.append(block);continue;
     }
-    const display=replyMath.block(lines,i);
-    if(display){
-      node.append(display.node);
-      if(display.suffix.trim())inline(node,display.suffix);
-      i=display.last;
+    if(display(node,line)){
+      if(i+1<lines.length)node.append("\n");
       continue;
     }
-    if(line.includes("|")&&lines[i+1]?.includes("|")&&cells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
+    if(line.includes("|")&&lines[i+1]?.includes("|")&&lines[i+1].includes("--")&&
+       tableCells(lines[i+1]).every(s=>/^:?-{2,}:?$/.test(s))){
       const wrap=el("div",null,"markdownTable"),table=el("table");
       const add=(line,tag)=>{
         const row=el("tr");
-        for(const s of cells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
+        for(const s of tableCells(line)){const cell=el(tag);inline(cell,s);row.append(cell);}
         table.append(row);
       };
       add(line,"th");i++;
@@ -758,7 +784,11 @@ function renderResponse(node,text,thread,cwd,refs,quoted=false){
     }
     if(/^\s*[-*] /.test(line)){
       const list=el("ul");
-      do{const li=el("li");inline(li,lines[i].replace(/^\s*[-*] /,""));list.append(li);}
+      do{
+        const li=el("li"),item=lines[i].replace(/^\s*[-*] /,"");
+        if(!display(li,item))inline(li,item);
+        list.append(li);
+      }
       while(/^\s*[-*] /.test(lines[i+1])&&!fenceStart.test(lines[i+1])&&++i);
       node.append(list);continue;
     }
@@ -1398,7 +1428,7 @@ function extendResponse(parent,next){
           extendResponse(pre,part.lastChild);
           old.querySelector("button").textContent="复制";
         }
-      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code")){
+      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code,strong")){
         extendResponse(old,part);
       }else break;
     }
