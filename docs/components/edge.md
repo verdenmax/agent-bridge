@@ -2,6 +2,8 @@
 
 [上层架构](../architecture.md) · [权限矩阵](../security.md) · [字段和错误](../protocol.md) · [关联测试](../impact.md)
 
+`agent-bridge --version` 与[电脑端设置](clients.md)读取同一个构建标签，保留 Beta 序号。协议兼容性仍按引擎协商结果判定。
+
 ## 先确定请求来自谁
 
 | 入口 | 函数和输入 | 信任依据 | 能决定的事 |

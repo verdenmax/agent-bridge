@@ -23,6 +23,9 @@ use tokio::{
     time::{Duration, timeout},
 };
 
+// The same release tag as the Web console, including the Beta suffix.
+const RELEASE_TAG: &str = include_str!("../mobile/ios/version.txt");
+
 #[derive(Clone, Copy, ValueEnum, PartialEq, Default)]
 enum Network {
     #[default]
@@ -31,7 +34,7 @@ enum Network {
     Relay,
 }
 #[derive(Parser)]
-#[command(version, about = "A local owner bridge for running coding agents")]
+#[command(version = RELEASE_TAG.trim().trim_start_matches('v'), about = "A local owner bridge for running coding agents")]
 struct Cli {
     #[arg(long, env = "BRIDGE_STATE")]
     state: Option<PathBuf>,

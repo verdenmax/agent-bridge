@@ -5,9 +5,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{env, time::Duration};
 
-// The release pipeline already checks this tag against the Android manifest.
-// Cargo's protocol version alone cannot distinguish preview releases.
-const VERSION: &str = include_str!("../../mobile/ios/version.txt");
 const REPOSITORY: &str = "https://github.com/verdenmax/agent-bridge/releases";
 const API: &str = "https://api.github.com/repos/verdenmax/agent-bridge/releases?per_page=30";
 const LIMIT: usize = 2 * 1024 * 1024;
@@ -28,7 +25,7 @@ pub(super) fn build_info() -> Value {
     let arch = env::consts::ARCH;
     // A manually installed Linux binary inside WSL still uses the Linux package.
     let launcher = os == "linux" && env::var("BRIDGE_WSL_PACKAGE").as_deref() == Ok("1");
-    json!({"version":VERSION.trim(),"platform":if launcher {"wsl2"} else {os},
+    json!({"version":crate::RELEASE_TAG.trim(),"platform":if launcher {"wsl2"} else {os},
            "arch":arch,"package":package(os,arch,launcher)})
 }
 
@@ -145,7 +142,7 @@ pub(super) async fn check() -> Result<Value> {
 
 #[test]
 fn desktop_release_contract() {
-    let tag = VERSION.trim();
+    let tag = crate::RELEASE_TAG.trim();
     assert!(version(tag).is_some());
     assert_eq!(
         include_str!("../../docs/releases/desktop.md")

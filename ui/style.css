@@ -1745,7 +1745,8 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
 @media(hover:hover){
   body:not(.mobile) .settingsPage :is(a.settingsItem,button.settingsItem:enabled):hover{background:var(--chip-hover)}
 }
-.desktopRelease{padding:25px 18px 19px;text-align:center;border-radius:17px;background:var(--bg);overflow-wrap:anywhere}
+#modal.settingsPage #dialogBody:has(.desktopRelease){display:flex;flex-direction:column}
+.desktopRelease{min-height:4em;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:25px 18px 19px;text-align:center;border-radius:17px;background:var(--bg);overflow-wrap:anywhere}
 .desktopRelease i{display:inline-grid;place-items:center;width:46px;height:46px;background:var(--pale);color:var(--accent);border-radius:50%}
 .desktopRelease i svg{width:23px;height:23px}
 .desktopRelease h3{margin:10px auto 1px;font-size:17px;line-height:1.5;outline:0}
@@ -1753,8 +1754,8 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
 .releaseLinks:not(:empty){display:flex;flex-direction:column;align-items:center;gap:7px;margin-top:17px}
 .releaseLinks small{font-size:12px;color:var(--secondary)}
 .releaseLinks a.primary{display:flex;align-items:center;gap:8px;padding:10px 19px;text-decoration:none;border-radius:11px;font-weight:500}
-.releaseFoot{margin-top:16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-.releaseFoot a,.releaseLinks a:not(.primary){color:var(--accent);font-size:13px;text-underline-offset:3px;overflow-wrap:anywhere;padding:3px}
+.releaseFoot{flex:none;margin-top:16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.releaseFoot a,.desktopRelease a:not(.primary){color:var(--accent);font-size:13px;text-underline-offset:3px;overflow-wrap:anywhere;padding:3px}
 @media(max-width:490px){
   body:not(.mobile) #modal.settingsPage{padding:14px}
   .desktopVersion{padding:12px;gap:9px;flex-wrap:wrap}

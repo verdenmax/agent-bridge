@@ -443,6 +443,11 @@ document.addEventListener("click",event=>{
   if(repeatedVoiceCancel(event)&&event.target.closest("#composer")){
     event.preventDefault();event.stopImmediatePropagation();return;
   }
+  // A fast update check can put a download or release link under Retry.
+  if(lastSurfaceTap?.checkingUpdate&&event.target.closest?.(".desktopRelease a,.releaseFoot a")&&
+     (lastSurfaceTap.held||repeatTap(lastSurfaceTap,event))){
+    event.preventDefault();event.stopImmediatePropagation();return;
+  }
   if(!control&&event.target!==dialog){lastSurfaceTap=null;return;}
   // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
   // The guide already restricts clicks to its highlighted control, which
@@ -481,6 +486,7 @@ document.addEventListener("click",event=>{
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
+    checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
     composer,back,removing,submission,paging:control?.matches(".results .more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
@@ -3517,7 +3523,7 @@ const desktopUpdates=(()=>{
     const card=el("section",null,"desktopRelease"),heading=el("h3"),mark=el("i");
     const status=el("p"),details=el("div",null,"releaseLinks");
     heading.setAttribute("role","status");heading.tabIndex=-1;
-    const again=button("重新检查","border",lookup,{keepFocus:true});
+    const again=button("重新检查","border",()=>lookup(performance.now()),{keepFocus:true});
     again.id="recheckUpdate";
     const visit=githubLink("GitHub 发布页",releases);
     const foot=el("div",null,"releaseFoot");foot.append(visit,again);
@@ -3528,22 +3534,21 @@ const desktopUpdates=(()=>{
       const {available,latest,download,release,size,checksums}=result;
       heading.textContent=available?"发现新版本 "+latest:latest===result.version?"已是最新版本":"当前版本高于已发布版本";
       mark.replaceChildren(icon(available?"download":"check"));
-      visit.href=release;visit.textContent="查看 "+latest+" 发布说明";
       if(!available){
         status.textContent="已检查 GitHub 上的正式版和 Beta 版。";
       }else if(!download){
-        status.textContent="暂未找到适合这台电脑的完整更新包，请查看发布说明。";
+        status.textContent="暂未找到适合这台电脑的完整更新包。";
       }else{
         status.textContent="下载后请核对校验值。等受管任务结束，再退出并替换电脑端程序，保留原状态目录。";
         const link=githubLink("下载更新 · "+(size/1048576).toFixed(1)+" MiB",download,"primary");
         link.prepend(icon("download"));
         details.append(link,el("small",result.package),githubLink("SHA256 校验清单",checksums));
       }
+      if(available)status.append(" ",githubLink("查看发布说明",release));
     }
-    async function lookup(){
+    async function lookup(tapped){
       again.disabled=true;
       details.replaceChildren();mark.replaceChildren(icon("refresh"));
-      visit.href=releases;visit.textContent="GitHub 发布页";
       heading.textContent="正在检查更新…";status.textContent="正在读取 GitHub 发布列表。";
       last=null;
       pending??=rpc("check_update").finally(()=>{pending=null;});
@@ -3564,8 +3569,10 @@ const desktopUpdates=(()=>{
         })[error.message]||"请确认电脑端服务仍在运行，然后重试。";
       }finally{
         again.disabled=false;
-        if(inDialog(card)&&[document.body,$("dialogTitle"),again].includes(document.activeElement))
-          heading.focus();
+        if(inDialog(card)){
+          if(tapped!==undefined)guardRepeat(again,tapped);
+          if([document.body,$("dialogTitle"),again].includes(document.activeElement))heading.focus();
+        }
       }
     }
     if(last?.available)show(last);else lookup();

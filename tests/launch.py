@@ -62,8 +62,11 @@ def check(root, binary, mode, fallback=False):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Assertions required")
+    binary = Path(os.environ["BRIDGE_BIN"]).resolve()
+    version = Path("mobile/ios/version.txt").read_text().strip().removeprefix("v")
+    assert subprocess.check_output([binary, "--version"], text=True).strip() == f"agent-bridge {version}"
     for mode in ("linux", "wsl"):
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="ab-") as temp:
-            check(Path(temp), Path(os.environ["BRIDGE_BIN"]).resolve(), mode)
+            check(Path(temp), binary, mode)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="ab-") as temp:
-        check(Path(temp), Path(os.environ["BRIDGE_BIN"]).resolve(), "wsl", True)
+        check(Path(temp), binary, "wsl", True)
