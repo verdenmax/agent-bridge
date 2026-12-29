@@ -37,7 +37,11 @@ const computers=(()=>{
     const code=id.slice(0,length);
     return compact?code+" · "+title:title+" · "+code;
   }
-  const title=(compact=false)=>label(find(book.active),compact);
+  function sourceName(peer,compact=false){
+    const entry=find(peer);
+    return entry?label(entry,compact):"电脑 · "+peer.slice(0,6);
+  }
+  const title=(compact=false)=>sourceName(book.active,compact);
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
@@ -370,7 +374,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,updateRoute,offlineReading,setOfflineReading,title,sourceName,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

@@ -297,10 +297,16 @@ function confirmation(...args){
 }
 function banner(message,source="action"){
   const node=$("banner");
+  // A single outage can interrupt both polls. Announce it once, and keep
+  // the conversation error available if only the task list recovers.
+  if(source==="watch"&&node.dataset.source==="list")return;
+  if(node.dataset.source===source&&node.textContent===message)return;
   node.dataset.source=source;node.textContent=message;node.hidden=!message;
 }
 function recovered(source){
-  if($("banner").dataset.source===source)banner("");
+  if($("banner").dataset.source!==source)return;
+  banner("");
+  if(source==="list"&&watchError&&current)showWatchError();
 }
 // A press belongs to the original surface, enabled button and turn.
 // Avoid retaining detached approval forms while the contact is pending.
@@ -1206,14 +1212,15 @@ function controls(){
   $("showSessions").hidden=!!current||!!sidebar||!catalog?.workspace;
   if(!current){
     $("draftError").hidden=$("writerNotice").hidden=true;
+    status(online?"":isConnecting()?"同步中":"离线",online?"":"off");
+    if(mobile&&historyCache.refresh())return;
     const missingTask=mobile&&catalog&&!catalog.workspace;
     const readOnly=catalog&&!catalog.write;
     $("emptyTitle").textContent=missingTask?"暂未找到已配对的任务":readOnly?"查看对话":"继续对话，或开始新任务";
     $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
       readOnly?"从任务菜单选择对话，当前设备仅可查看。":
       mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"点击左侧「新建任务」开始，或选择已有会话继续对话。";
-    if(mobile)historyCache.refresh();
-    status(online?"":isConnecting()?"同步中":"离线",online?"":"off");return;
+    return;
   }
   const active=!!snapshot?.active_turn;
   const lock=busy.has(current.session);
@@ -1621,11 +1628,14 @@ function record(r,res,queried=false){
   if(r.op==="create"&&res.state==="accepted")r.message="任务已连接，消息尚未发送。请在任务列表核对。";
 }
 let firstDraft="",watchError="",awaitingResume=false;
+function showWatchError(){
+  banner(watchError.replace(/。$/,"")+"，正在重新读取会话…","watch");
+}
 function failedWatch(err){
   interruptedDraft(err);
   watchError=current?.state==="history"&&err.message==="NO_HISTORY"?
     "找不到原会话，请刷新任务列表":failure(err);
-  banner(watchError.replace(/。$/,"")+"，正在重新读取会话…","watch");
+  showWatchError();
 }
 // Reading a newer external reply swaps the idle binding for its log.
 // The next visit to that row opens the binding again, even via another task.
@@ -1762,7 +1772,7 @@ async function models(session,id){
   }
 }
 async function watch(session,active,initialText=""){
-  let since,backoff=900,permission=decisionRevision;
+  let since,backoff=900,permission=watchScopeRevision;
   const initialWrite=writeRevision;
   function releaseDraft(){
     if(!firstDraft||!active())return;
@@ -1776,7 +1786,7 @@ async function watch(session,active,initialText=""){
     // A retry, intervening edit, or session switch leaves a draft for manual review.
     const first=initialText,client=agentClient;initialText="";
     try{
-      if(permission!==decisionRevision){permission=decisionRevision;since=undefined;}
+      if(permission!==watchScopeRevision){permission=watchScopeRevision;since=undefined;}
       // A short turn may start and end between watches. The first read
       // started after the empty frame can confirm there is no active turn.
       const waiting=snapshot?.active_turn?[]:[...streamedReplies.values()].filter(r=>r.waiting);
@@ -1790,7 +1800,7 @@ async function watch(session,active,initialText=""){
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
       // restored between two watches and the pending request ID is unchanged.
-      if(permission!==decisionRevision||history&&history!==pages)continue;
+      if(permission!==watchScopeRevision||history&&history!==pages)continue;
       // Only a poll started after acceptance can confirm unchanged settings.
       if(checking&&checking===awaitingSettings)awaitingSettings=null;
       if(data.snapshot){
@@ -1826,7 +1836,9 @@ async function watch(session,active,initialText=""){
     }catch(e){
       if(!active())return;
       releaseDraft();
-      if(history&&history!==pages)continue;
+      // A read started under the previous grant can fail after a newer
+      // scope has been confirmed. Retry the read under the current grant.
+      if(permission!==watchScopeRevision||history&&history!==pages)continue;
       if(history&&!connectionInterrupted(e))resetPages();
       if(client!==agentClient){since=undefined;continue;}
       if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){streamReady=false;renderFlow([]);}
@@ -3247,7 +3259,7 @@ function invalidateTaskCatalog(){
   catalogAt=null;
   if(catalogRequest)catalogRequest.expired=true;
 }
-let scopeRead=0,appliedScope=0,decisionRevision=0,writeRevision=0;
+let scopeRead=0,appliedScope=0,watchScopeRevision=0,writeRevision=0;
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
   const generation=cycle,promise=rpc("configure",spec);
@@ -3313,8 +3325,10 @@ function applyScope(data,full=false,request=++scopeRead){
     if(catalog.defaults)data.defaults=catalog.defaults;
   }
   appliedScope=Math.max(appliedScope,request);
-  if(pages.resuming&&previous&&grantKey(previous)!==grantKey(data))resetPages();
-  if(previous&&!!previous.decide!==!!data.decide)++decisionRevision;
+  if(previous&&grantKey(previous)!==grantKey(data)){
+    if(pages.resuming)resetPages();
+    ++watchScopeRevision;
+  }
   const replaced=previous&&(previous.workspace!==data.workspace||!!previous.machine!==!!data.machine||
     (data.workspace&&previous.project!==data.project));
   // Both clients keep file previews. Re-reading unchanged engine options
@@ -3794,8 +3808,12 @@ async function recheckGrant(){
       if(!attempt&&e.message==="DENIED")continue;
       if(e.message==="DENIED")historyCache.erase(target.to.id).catch(()=>{});
       try{computers.suspended(connectionInterrupted(e));}
-      finally{await leaveForPairing(e.message==="DENIED"?"当前授权已失效，请重新配对。":
-        "无法确认当前权限，请稍后从已配对的电脑重新连接。");}
+      finally{
+        const peer=target.to.id,computer=computers.sourceName(peer);
+        const help=computers.offlineReading(peer)?" 如已保存离线文件，可从「已配对的电脑」中该电脑右侧的菜单打开。":"";
+        await leaveForPairing(e.message==="DENIED"?"「"+computer+"」的授权已失效，请重新配对。"+help:
+          "无法确认当前权限，请稍后从已配对的电脑重新连接。");
+      }
     }
   }
 }

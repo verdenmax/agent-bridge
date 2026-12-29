@@ -1398,6 +1398,12 @@ async def offline_history(b,link):
             # Turning storage off clears all pages and survives a cold start.
             await toggle("关闭并清空","开启离线阅读")
             assert not files and not stored
+            offline=True
+            await app.reload()
+            await expect(app.locator("#emptyTitle")).to_have_text("离线阅读已关闭")
+            await app.evaluate("refresh()")
+            await expect(app.locator("#emptyBody")).to_contain_text(await app.evaluate("computers.title()"))
+            offline=False
             await app.reload()
             await open_log(f"Cached message {count-1}.")
             assert not files and "event_base" not in requests[-1][0]
@@ -1416,8 +1422,14 @@ async def offline_history(b,link):
             await app.locator("#savedDevices").click()
             await app.locator(".deviceEdit").first.click()
             await app.get_by_role("button",name="离线文件",exact=True).click()
+            source=await app.evaluate("computers.title()")
+            await expect(app.locator(".copyList")).to_contain_text(source)
+            await app.get_by_role("button",name="清空离线文件",exact=True).click()
+            await expect(app.locator("#dialogBody")).to_contain_text(source)
+            await app.get_by_role("button",name="取消",exact=True).click()
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody pre")).to_contain_text("final revision")
+            await expect(app.locator("#fileBody .fileInfo")).to_contain_text(source)
             assert not errors,errors
             print("PASS UI28")
         finally:

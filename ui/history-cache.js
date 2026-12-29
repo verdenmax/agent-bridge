@@ -71,14 +71,15 @@ const historyCache=(()=>{
     if(changed){publish(s);refresh();}
   }
   function refresh(){
-    const home=$("localHistory"),hadCopies=!$("savedFileList").hidden;
+    const home=$("localHistory");
     offlineFiles.refresh();
     const items=heads(),visible=items.length>0;
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
     if(status)status.textContent=state?.loading?"正在读取…":state?.error?"读取或保存失败":!state?.enabled?"已关闭":
       state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`;
-    const showHome=!current&&!online&&visible&&!$("shell").hidden;
+    const offline=state&&!current&&!online&&!$("shell").hidden;
+    const showHome=offline&&visible;
     $("cachePolicy")?.sync();
     const buttons=$("dialogBody").querySelectorAll(".cacheReader.cacheRows .settingsItem");
     if(buttons.length){
@@ -92,16 +93,15 @@ const historyCache=(()=>{
       if(showHome)rows(home,items);
     }
     const copies=!$("savedFileList").hidden;
-    if((!home.hidden||hadCopies)&&!copies&&!visible&&!current&&!online){
-      $("emptyTitle").textContent="暂无离线记录";
-      $("emptyBody").textContent="联网后可重新打开会话。";
-    }
     home.hidden=!showHome;
-    if(showHome||copies){
-      $("empty").hidden=false;
-      $("emptyTitle").textContent=showHome?"最近查看":"已保存到手机";
-      $("emptyBody").textContent=computers.title()+" · 本机只读";
-    }
+    if(!offline||!visible&&!copies&&isConnecting())return false;
+    $("empty").hidden=false;
+    const reason=state.loading?"正在读取离线记录…":!state.enabled?"离线阅读已关闭":
+      state.error?"暂时无法读取离线记录":"暂无离线记录";
+    syncPlainText($("emptyTitle"),visible?"最近查看":copies?"已保存到手机":reason);
+    const hint=visible||copies?"本机只读":"可从左上角菜单的设置中切换电脑";
+    syncPlainText($("emptyBody"),computers.title()+" · "+hint);
+    return true;
   }
   function clearView(stale){
     const affected=node=>node&&(!stale||stale.some(r=>node.localPage&&same(node.localPage,r)));
@@ -198,9 +198,9 @@ const historyCache=(()=>{
     restore(s);
   }
   function restore(s){
-    const {peer,epoch}=s;
+    const {peer,epoch}=s,waitingForScope=s.grant===undefined;
     s.loading=true;s.unread=false;
-    s.ready=serial(async()=>{
+    return s.ready=serial(async()=>{
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch!==epoch)return;
       s.error=false;
@@ -214,7 +214,11 @@ const historyCache=(()=>{
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
     }).catch(()=>{
-      if(s===state&&s.epoch===epoch)s.error=s.unread=true;
+      if(s!==state||s.epoch!==epoch)return;
+      s.error=s.unread=true;
+      // The scope update may have raced the failed read. Apply its retry
+      // once, just as if it arrived immediately after the read failed.
+      if(waitingForScope&&s.grant!==undefined&&s.enabled)return restore(s);
     }).finally(()=>{
       if(s===state){s.loading=false;refresh();}
     });
@@ -288,6 +292,13 @@ const historyCache=(()=>{
   }
   function write(s,book,row,body){
     const rows=book.rows.filter(item=>item.slot!==row.slot);
+    // Publish via a spare slot when possible. If the OS suspends us between
+    // the two writes, the previous index still points to the previous body.
+    const replaced=rows.length<book.rows.length&&book.rows.length<slots?row.slot:null;
+    if(replaced!==null){
+      s.hot.delete(replaced);
+      row.slot=availableSlot(book.rows,row);
+    }
     rows.unshift(row);book.rows=rows;
     prune(s);
     // The renderer may reconcile a streamed reply in-place.
@@ -298,6 +309,7 @@ const historyCache=(()=>{
       if(s.book!==book||s.error)return;
       await disk(s.peer,"write",row.slot,body);
       await publish();
+      if(replaced!==null&&s.book===book)await disk(s.peer,"write",replaced,"");
     }).catch(()=>{if(s===state&&s.book===book){s.error=true;refresh();}});
     expire(s);refresh();
   }

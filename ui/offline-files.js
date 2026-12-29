@@ -11,8 +11,9 @@ const offlineFiles=(()=>{
     queue=job.catch(()=>{});
     return job;
   }
+  const available=s=>!!(s?.enabled&&!s.clearing&&(s.rows.length||s.failed));
   function refresh(){
-    const have=!!(currentStore?.enabled&&(currentStore.rows.length||currentStore.failed));
+    const have=available(currentStore);
     for(const b of document.querySelectorAll(".offlineCopies"))b.hidden=!have;
     const home=$("savedFileList");
     home.hidden=!(have&&!current&&!online&&!$("shell").hidden);
@@ -69,9 +70,9 @@ const offlineFiles=(()=>{
       }
     });
   }
-  async function erase(peer){
-    const s=currentStore?.peer===peer?currentStore:null;
-    if(s){s.epoch++;s.clearing=true;}
+  async function erase(peer,store){
+    const s=currentStore?.peer===peer?currentStore:store;
+    if(s){s.epoch++;s.clearing=true;refresh();}
     try{
       await serial(()=>disk(peer,"clear"));
       if(s){s.rows=[];s.failed=false;}
@@ -205,19 +206,20 @@ const offlineFiles=(()=>{
     return true;
   }
   function list(s,back){
-    if(!s?.enabled||!computers.offlineReading(s.peer))return;
+    if(!available(s)||!computers.offlineReading(s.peer))return;
+    const computer=computers.sourceName(s.peer);
     const body=el("div",null,"cacheRows copyList");
     if(s.failed){
       const retry=button("重新读取","border wide",async()=>{
         await restore(s);
         if(inDialog(retry))list(s,back);
       });
-      body.append(el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
+      body.append(el("p",computer,"computerName"),el("p","暂时无法读取离线文件。请先重试，清空会删除本机副本。"),retry);
     }else{
       const usage=el("p","","drawerHint"),buttons=new Map();
       body.sync=()=>{
         const labels=projects(s),items=[usage];
-        usage.textContent=s.rows.length+" 个文件 · "+messageFiles.size(total(s.rows))+" / 512 MiB · 本机副本";
+        syncPlainText(usage,computer+" · "+s.rows.length+" 个文件 · "+messageFiles.size(total(s.rows))+" / 512 MiB");
         for(const row of s.rows){
           const key=row.key;
           let b=buttons.get(key);
@@ -246,12 +248,18 @@ const offlineFiles=(()=>{
       body.sync();
     }
     const clear=button("清空离线文件","quiet danger wide",()=>{
-      const cancel=()=>list(s,back);
+      const cancel=()=>s.clearing?back():list(s,back);
+      const skip=button("取消","quiet wide",cancel);
       const ok=button("确认清空","border danger wide",async()=>{
-        await erase(s.peer);
-        if(inDialog(ok))back();
+        skip.disabled=true;ok.textContent="正在清空…";
+        try{
+          await erase(s.peer,s);
+          if(inDialog(ok))back();
+        }finally{
+          skip.disabled=false;ok.textContent="确认清空";
+        }
       });
-      settingsModal("清空离线文件？",el("p","仅移除此电脑在手机上的文件副本。电脑原件和对话记录都会保留。"),ok,button("取消","quiet wide",cancel));
+      settingsModal("清空离线文件？",el("p","仅移除「"+computer+"」在这部手机上的文件副本。电脑原件和对话记录都会保留。"),ok,skip);
       parentPage(cancel);
     });
     settingsModal("离线文件",body,...(s.rows.length||s.failed?[clear]:[]));
@@ -261,7 +269,7 @@ const offlineFiles=(()=>{
     const s=peer&&currentStore?.peer!==peer?
       {peer,rows:[],epoch:0,detached:true,enabled:computers.offlineReading(peer)}:currentStore;
     const b=button("离线文件","sideButton",()=>list(s,back));
-    b.prepend(icon("folder"));b.hidden=!s?.enabled||!(s.rows.length||s.failed);
+    b.prepend(icon("folder"));b.hidden=!available(s);
     if(!peer||s===currentStore)b.classList.add("offlineCopies");
     else if(s.enabled)restore(s).then(()=>{b.hidden=!computers.offlineReading(peer)||!(s.rows.length||s.failed);});
     return b;
