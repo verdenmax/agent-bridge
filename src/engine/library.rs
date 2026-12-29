@@ -934,6 +934,11 @@ impl Index {
             if let Some(previous) = old.entries.get(&path) {
                 if e.same_file(previous) {
                     e.inherit(previous);
+                    // A watch may already have read this exact new version before
+                    // the periodic index caught up. Never reuse a stale digest.
+                    if previous.prefix.confirmed(e.version) {
+                        e.prefix.clone_from(&previous.prefix);
+                    }
                 }
             } else if engine == "codex"
                 && let Some(packed) = old.entries.get(&rollout::sibling(&path))
@@ -1723,6 +1728,7 @@ fn verify_project(entry: &Entry) -> Result<()> {
 }
 struct HistoryFile {
     file: Log,
+    stamp: Stamp,
     len: u64,
     inherited_scope: Option<String>,
 }
@@ -1790,6 +1796,7 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
         };
         files.push(HistoryFile {
             file: f,
+            stamp: meta,
             len: end,
             inherited_scope: boundary.map(|_| row.pin().scoped),
         });
@@ -2013,11 +2020,8 @@ fn read_since(
     // For an ordinary file use only bytes already in the latest page, never
     // a frozen ancestor or a partial tail. No extra full-file read on open.
     if before.is_none() && entry.engine == "codex" {
-        entry.prefix.remember(
-            &files.last().context("CORRUPT_HISTORY")?.file,
-            entry.version,
-            &data,
-        )?;
+        let current = files.last().context("CORRUPT_HISTORY")?;
+        entry.prefix.remember(&current.file, current.stamp, &data)?;
     }
     // After the visible page fills, metadata lookup can still reach the
     // left edge of the byte window. Only the pagination cursor freezes.
