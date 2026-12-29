@@ -1953,7 +1953,7 @@ async def offline_history(b,link):
     folder.mkdir(parents=True)
     log=folder/"recent.jsonl"
     def message(i):
-        hint=" [查看材料](offline.txt#L1)" if i==169 else ""
+        hint=" [查看材料](offline.txt#L1)" if i in (13,169) else ""
         return json.dumps({"type":"response_item","payload":{"type":"message",
             "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."+hint}]}})
     def trace():
@@ -2181,8 +2181,16 @@ async def offline_history(b,link):
             anchor=app.get_by_text("Cached message 12.",exact=True)
             await anchor.evaluate("e=>e.scrollIntoView({block:'center'})")
             await app.wait_for_function("()=>!pages.following&&!refreshing")
+            # A saved link on an older page must keep the same reader through
+            # reconnection. Only closing it should resume the selected log.
+            await app.locator("#previous").get_by_role("button",name="查看材料").click()
+            await expect(app.locator("#fileBody pre")).to_contain_text("first revision")
+            document=await app.locator("#fileBody pre").element_handle()
             offline=False
             await app.evaluate("refresh()")
+            await app.wait_for_function("()=>online&&!pages.local?.checking")
+            assert await document.is_visible() and not transfers
+            await app.locator("#fileClose").click()
             await app.wait_for_function("id=>online&&current?.session===id&&!!snapshot",arg=session)
             await expect(anchor).to_be_in_viewport()
             assert not writes

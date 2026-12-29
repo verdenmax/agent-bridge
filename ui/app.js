@@ -696,6 +696,13 @@ function revealConversation(){
 }
 $("fileClose").onclick=messageFiles.close;
 $("fileParent").onclick=messageFiles.back;
+function readingOfflineFiles(){
+  return $("fileViewer").open||$("modal").open&&!!$("dialogBody").querySelector(".copyList");
+}
+$("fileViewer").addEventListener("close",()=>{
+  // Returning from a ZIP member may already have reopened the reader.
+  if(mobile&&!current&&online&&pages.local&&!readingOfflineFiles())refresh();
+});
 $("fileViewer").oncancel=e=>{
   if(!e.cancelable)return messageFiles.close();
   e.preventDefault();messageFiles.back();
@@ -2488,15 +2495,14 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     // A single-task grant opens its only conversation directly. The workspace
     // must not acknowledge the first unread task merely by restoring the list.
     const single=mobile&&catalog?.workspace===false;
+    const reading=!current&&mobile&&readingOfflineFiles();
     // A cold-start reader has no writer. Resolve that exact source before
     // the default first task can take its place or restore another draft.
     if(mobile&&!current&&pages.local){
-      historyCache.reconnect(list);
+      if(!reading)historyCache.reconnect(list);
       if(!writerCheck)refreshDesktop();
       controls();return true;
     }
-    const reading=!current&&mobile&&($("fileViewer").open||
-      $("modal").open&&$("dialogBody").querySelector(".copyList"));
     if(!next&&current)select(null);
     else if(!current&&!reading&&list.length&&(single||!taskReplies.unread(threadKey(list[0]))))select(list[0]);
     else if(next){
