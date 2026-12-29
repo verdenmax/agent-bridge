@@ -3340,7 +3340,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",refreshed)
         await pc.locator("#close").click()
         await pc.get_by_role("button",name="放弃修改并退出").click()
-        scan_ready,release_scan=asyncio.Event(),asyncio.Event()
+        scan_ready,wsl_ready,release_scan=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        scans=[]
         async def engine_check(route):
             op=route.request.post_data_json["op"]
             if op=="about":
@@ -3348,12 +3349,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 body=await response.json()
                 body["data"]["windows"]=True
                 return await route.fulfill(response=response,json=body)
+            if op in ("engine_check","check_wsl"):
+                scans.append(op)
             if op=="engine_check":
                 scan_ready.set()
                 await release_scan.wait()
                 data={"codex":dict(status="found",selected="npm",sources=["npm","desktop"],
                                    path="C:/Users/Example/npm/node_modules/@openai/codex/bin/codex.exe")}
             elif op=="check_wsl":
+                wsl_ready.set()
+                await release_scan.wait()
                 data={"items":[dict(distribution="Ubuntu",harnesses=["codex"])]}
             else:
                 return await route.continue_()
@@ -3369,11 +3374,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await asyncio.wait_for(scan_ready.wait(),6)
             await expect(pc.get_by_role("button",name="重新检测")).to_be_disabled()
+            assert scans==["engine_check"]
+            await pc.get_by_text("检查 WSL",exact=True).click()
+            await asyncio.wait_for(wsl_ready.wait(),6)
+            await pc.locator("#dialogBack").click()
+            await pc.locator("#engineCheck").click()
+            await expect(pc.get_by_text("检查 WSL",exact=True)).to_be_disabled()
         finally:
             release_scan.set()
         await expect(pc.locator(".detectedEngine")).to_contain_text("npm")
-        await pc.get_by_text("检查 WSL",exact=True).click()
         await expect(pc.locator("#dialogBody")).to_contain_text("Ubuntu · Codex")
+        assert scans==["engine_check","check_wsl"]
         await capture(pc,"windows-engines")
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#engineCheck")).to_be_visible()

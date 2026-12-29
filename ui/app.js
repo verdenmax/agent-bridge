@@ -3278,14 +3278,21 @@ function installationText(name,info,standalone=true){
   const cli={codex:"codex.exe",claude:"claude.exe",antigravity:"agy.exe"}[name];
   return "未找到 "+cli+"。请安装 Windows 版 "+names[name]+" CLI。"+(standalone?"若装在 WSL 中，请在对应发行版内启动 Bridge。":"");
 }
-// Only the owner can see executable paths or explicitly start a WSL check.
+// A page can be closed before the owner-only scans finish. Reopening observes
+// the same reads. Only an explicit WSL request may start a distribution.
+let checkingInstallations,checkingWsl;
 function engineSettings(){
   const list=el("div"),wsl=el("div");
   const active=()=>$("modal").open&&list.isConnected;
   async function inspect(){
-    const result=await rpc("engine_check");
-    quota.recheckInstallations();
-    invalidateTaskCatalog();
+    checkingInstallations??=rpc("engine_check").then(result=>{
+      quota.recheckInstallations();
+      return result;
+    }).finally(()=>{
+      checkingInstallations=null;
+      invalidateTaskCatalog();
+    });
+    const result=await checkingInstallations;
     if(!active())return;
     list.replaceChildren();
     for(const [name,info] of Object.entries(result).sort(([,a],[,b])=>Number(!!b.selected)-Number(!!a.selected))){
@@ -3301,7 +3308,8 @@ function engineSettings(){
   const scan=button("检查 WSL","border",async()=>{
     wsl.textContent="正在检查 WSL…";
     try{
-      const report=await rpc("check_wsl");
+      checkingWsl??=rpc("check_wsl").finally(()=>{checkingWsl=null;});
+      const report=await checkingWsl;
       if(!active())return;
       wsl.replaceChildren();
       for(const row of report.items){
@@ -3314,15 +3322,21 @@ function engineSettings(){
     }catch(e){wsl.textContent=failure(e);}
     if(active())wsl.scrollIntoView({block:"nearest"});
   });
-  list.setAttribute("aria-live","polite");wsl.setAttribute("role","status");
+  list.setAttribute("aria-live","polite");list.tabIndex=-1;
+  wsl.setAttribute("role","status");
   const retry=button("重新检测","border wide",async()=>{
     list.textContent="正在读取 CLI 安装位置…";
+    // A disabled button loses focus. Keep the next result in view even when
+    // the previous long paths had pushed this control several screens down.
+    if(document.activeElement===retry)list.focus({preventScroll:true});
+    $("dialogBody").scrollTop=0;
     try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
   });
   modal("引擎检测",el("p","仅检查这台电脑上的 CLI 安装位置。登录状态和模型可用性在使用时确认。"),list,retry,
     ...(about?.windows?[el("p","若引擎装在 WSL 中，请在对应发行版内启动 Bridge。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
   parentPage(desktopSettings);
   retry.click();
+  if(checkingWsl&&about?.windows)scan.click();
 }
 const desktopLayout=mobile?null:layout();
 // Presentation belongs to this viewer, even when switching computers.
@@ -4254,6 +4268,12 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         loading.textContent="正在保存默认设置…";
         // The prompt remains editable. An uncertain write forces a fresh read.
         await defaultsWrite.promise.catch(()=>{});
+        if(!open())return;
+      }
+      if(checkingInstallations){
+        loading.textContent="正在核对引擎安装…";
+        // A failed installation read still needs a fresh catalog.
+        await checkingInstallations.catch(()=>{});
         if(!open())return;
       }
       loading.textContent="正在读取任务选项…";
