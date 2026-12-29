@@ -128,7 +128,9 @@ async function subagents(extend=false){
   if(!ref||!catalog?.workspace||current.engine!=="codex")return;
   if(extend?previous?.next==null:childPoll>Date.now())return;
   childPoll=Date.now()+16000;
-  const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous;
+  const scope=grantKey(catalog),observation=observationRevision;
+  const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous&&
+    scope===grantKey(catalog)&&observation===observationRevision;
   try{
     const depth=panel.open||selectedChild()?previous?.items.length:0;
     let page=await libraryRange({parent:ref},active,depth,extend?previous:null);
@@ -142,7 +144,8 @@ async function subagents(extend=false){
       if(!page||!active())return;
     }
     $("agentsError").textContent="";
-    if(json(page)===json(previous))return;
+    // A covered reader may have skipped the last confirmed change.
+    if(json(page)===json(previous))return childReading?.refresh();
     if(!page.total){
       clearChildren();childPoll=Date.now()+16000;return;
     }
@@ -157,6 +160,7 @@ async function subagents(extend=false){
     agentRows(list,page,childView,()=>subagents(true));
     if(restore)restore();
     syncChildLinks();
+    return childReading?.refresh();
   }catch(err){
     if(!active())return;
     if(err.message==="DENIED")clearChildren();
@@ -389,12 +393,14 @@ function childView(row,listTop,source){
     rememberReading(scroll,up,atTail(scroll));
     up.frame.hidden=true;
   }
-  const position=childReading={row,frame,up,listTop,source,load,top:0,following:true};
+  const position=childReading={row,frame,up,listTop,source,load,refresh,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
-  let cursor,loading=false,failed=false;
+  let cursor,tail,loading=false,refreshing=false,failed=false;
+  const latest=button("查看最新记录","quiet earlier",()=>refresh(true),{keepFocus:true});
+  latest.hidden=true;
   childHeader(position);
   dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
-  frame.append(more,older,body);scroll.append(frame);
+  frame.append(more,older,body,latest);scroll.append(frame);
   if(!dialog.open)presentDialog(dialog);
   else $("agentBack").focus({preventScroll:true});
   if(keyboard){
@@ -407,6 +413,63 @@ function childView(row,listTop,source){
     rememberReading(scroll,position,atTail(scroll));
     if(up&&position.top<90&&cursor!=null&&!failed)load();
   };
+  // Use the parent's ordinary list poll. A nested reader only needs its own
+  // entry from its immediate parent, never the transcripts of hidden layers.
+  async function refresh(jump=false){
+    if(!tail||loading||refreshing||!active()||!jump&&!latest.hidden)return;
+    const index=childPage,grant=grantKey(catalog),observation=observationRevision;
+    const valid=()=>active()&&index===childPage&&observation===observationRevision&&grant===grantKey(catalog);
+    const visible=()=>valid()&&online&&!document.hidden&&!document.querySelector("dialog[open]:not(#agents,#agentDialog)");
+    if(!visible())return;
+    const origin=rootReader().row;
+    const root=index?.items.find(item=>sameCodexLog(item,origin));
+    if(!root?.actions?.includes("transcript"))return;
+    refreshing=true;
+    try{
+      const next=up?(await rpc("library",{parent:up.row.thread_ref,query:row.session})).items
+        .find(item=>sameCodexLog(item,row)):root;
+      if(!visible()||loading||!next?.actions?.includes("transcript"))return;
+      if(next.title!==row.title){
+        row=position.row={...row,title:next.title};
+        $("agentTitle").title=row.title;syncPlainText($("agentTitle"),agentName(row));
+      }
+      if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status)return;
+      const page=await rpc("transcript",{session:row.session});
+      if(!visible()||loading)return;
+      const events=page.events;
+      const selection=getSelection();
+      const follow=jump||atTail(scroll)&&!frame.contains(document.activeElement)&&
+        (selection.isCollapsed||!scroll.contains(selection.anchorNode));
+      const offset=tail.length?tail.findIndex(e=>e.position===events[0]?.position):0;
+      const overlap=offset>=0&&continuesPage(tail,offset,events);
+      // Never stitch a gap or replace a page being read without a choice.
+      if(!overlap&&!jump&&(!follow||older.childElementCount)){
+        latest.hidden=false;return;
+      }
+      const anchor=!follow&&transcriptAnchor(body,scroll),interaction=readingInteraction(body);
+      if(!overlap||jump){
+        older.replaceChildren();position.rows=null;
+      }else if(offset&&(!follow||older.childElementCount)){
+        const moved=tail.slice(0,offset).map(e=>({...e,pageEnd:page.before}));
+        older.append(...messageNodes(moved,{},{thread:row,container:body,prior:position.rows}));
+      }
+      if(!older.childElementCount){cursor=page.before;more.hidden=cursor==null;}
+      row=position.row=next;tail=events;
+      updateRows(body,messageNodes(events,page,{thread:row,container:body,reader:position}));
+      if(!events.length&&!older.childElementCount&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
+      interaction?.();
+      if(jump){scroll.tabIndex=-1;scroll.focus({preventScroll:true});}
+      latest.hidden=true;
+      if(follow)scroll.scrollTop=scroll.scrollHeight;
+      else anchor?.();
+      rememberReading(scroll,position,follow);
+      $("agentError").textContent="";
+    }catch(e){
+      if(!valid())return;
+      if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
+      else if(visible())$("agentError").textContent=failure(e);
+    }finally{refreshing=false;}
+  }
   async function load(){
     if(loading||!active())return;
     loading=true;more.setAttribute("aria-disabled","true");failed=false;
@@ -420,8 +483,10 @@ function childView(row,listTop,source){
       }
       if(cursor!=null&&page.before===cursor)throw Error("BAD_CURSOR");
       const height=scroll.scrollHeight,y=scroll.scrollTop;
-      const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,{thread:row,container:body});
       const first=cursor==null;
+      if(first)tail=page.events;
+      const events=first?tail:page.events.map(e=>({...e,pageEnd:cursor}));
+      const rows=messageNodes(events,page,{thread:row,container:body,reader:first?position:null});
       const keyboard=pagingFocus(more,scroll);
       if(first)body.replaceChildren(...rows);
       else older.prepend(...rows);
@@ -1197,9 +1262,9 @@ function readingAnchor(rows,viewport=$("scroll"),tasks=false,reference=readingRe
   }
   return restore;
 }
-function transcriptAnchor(container){
+function transcriptAnchor(container,viewport){
   const rows=container.querySelectorAll(":scope > :not(.steps,.activityLog), .steps > summary, .activityLog > *");
-  return readingAnchor(container===$("messages")&&!$("flow").hidden?[...rows,...$("flow").children]:rows);
+  return readingAnchor(container===$("messages")&&!$("flow").hidden?[...rows,...$("flow").children]:rows,viewport);
 }
 // Reparenting during folding or pagination can clear focus and native selection.
 // Restore only nodes that actually survived in this transcript.
@@ -1505,12 +1570,12 @@ function transcriptNote(e,previous){
   syncPlainText(note.lastElementChild,e.text||"");
   return note;
 }
-function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,prior=liveWindow?pages.rows:null,replies}={}){
+function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,reader=liveWindow?pages:null,prior=reader?.rows,replies}={}){
   const out=[];
   // Scope reuse to one page and one binding. Use position when available.
   // Interactive question cards have their own request-based lifecycle.
   const rows=new Map();
-  const scope=liveWindow||prior?json([thread.session,thread.engine]):null;
+  const scope=reader||prior?json([thread.session,thread.engine]):null;
   function row(event,index,content,render){
     if(!scope){
       const node=render();
@@ -1550,13 +1615,14 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       const tail=i===events.length-1;
       // External logs can report progress without an app-server turn handle.
       const active=view.active_turn?(!turn||turn===view.active_turn):
-        liveWindow&&(view.desktop_running||thread.desktop_running||desktopBusy(thread));
+        liveWindow?(view.desktop_running||thread.desktop_running||desktopBusy(thread)):
+          reader&&thread.agent_status==="running";
       const live=tail&&active&&(thread!==current||!liveAssistant);
       const start=i-group.length+1;
       // A page boundary can split a group. Reuse its calls by their own
       // positions, independently of which step is first in the new group.
       const step=(event,offset,content,build)=>row(event,start+offset,content,old=>{
-        const revision=liveWindow&&json(event);
+        const revision=reader&&json(event);
         if(old&&old.stepRevision===revision)return old;
         const node=build(old);
         node.stepRevision=revision;
@@ -1580,7 +1646,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
     }
     if(liveWindow)echoRows.set(e,out.at(-1));
   }
-  if(liveWindow)pages.rows=rows;
+  if(reader)reader.rows=rows;
   return out;
 }
 // Only extend an unchanged message identity and text prefix. Reparse Markdown

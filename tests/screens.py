@@ -266,9 +266,29 @@ async def check_spawn_return(page):
     await page.evaluate("""async()=>{
       const original=rpc,worker=childPage.items[0],parent=current.thread_ref;
       const sibling={...worker,session:"other-child",thread_ref:"other-thread"};
-      rpc=async(op,args)=>op==="library"&&args?.parent===parent?
-        {items:[args.offset?worker:sibling],next:args.offset?null:1,total:2}:original(op,args);
-      try{childPoll=0;await subagents();}finally{rpc=original;}
+      const stopped={...worker,agent_status:"stopped",updated:worker.updated+1};
+      const group=$("agentMessages").querySelector(".steps");
+      group.open=true;
+      const summary=group.querySelector("summary");
+      summary.focus();
+      let reads=0;
+      rpc=async(op,args)=>{
+        if(op==="library"&&args?.parent===parent)
+          return {items:[args.offset?stopped:sibling],next:args.offset?null:1,total:2};
+        const page=await original(op,args);
+        if(op==="transcript"&&args.session===worker.session){
+          reads++;
+          page.events.push({kind:"tool",id:"later",name:"read",status:"running",position:"later"},
+            {role:"system",text:"本轮已中断",position:"end"});
+        }
+        return page;
+      };
+      try{
+        for(let i=0;i<2;i++){childPoll=0;await subagents();}
+        if(reads!==1||!$("agentMessages").querySelector(".steps .turnEnd"))
+          throw Error("missing or repeated child update");
+        if(!group.open||document.activeElement!==summary)throw Error("child refresh reset reading");
+      }finally{rpc=original;}
     }""")
     await page.evaluate("""()=>{
       sampleSteps[0].output="worker";sampleSteps[1].status="done";

@@ -690,6 +690,7 @@ body:not(.mobile) #agents[open]{
 }
 @media(prefers-reduced-motion:reduce){.mobile #live.working:before{animation:none}}
 .agentRow{display:flex;width:100%;text-align:left;justify-content:flex-start;gap:10px;padding:12px 10px;border-radius:14px;min-height:48px}
+.agentRow>*{pointer-events:none}
 @media(hover:hover){.agentRow:hover{background:var(--bg)}}
 .agentRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agentRow time,.agentRow small{flex:none;font-size:12px;color:var(--muted)}
