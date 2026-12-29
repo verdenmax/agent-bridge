@@ -1507,17 +1507,28 @@ function outgoingReview(){
   const attempt=attempts.get(current.session);
   if(attempt?.outgoing?.reviewLabel&&!attempt.accepted)return attempt.outgoing;
 }
+function historyDraftFree(session){
+  const r=attempts.get(session);
+  // A refused resume never acquired a binding. A pending status check,
+  // by contrast, still owns the original draft.
+  return !busy.has(session)&&(!r||r.session===session&&r.rejection&&!r.check&&!r.accepted&&
+    !r.resumeTarget&&!r.draftSource&&!r.outgoing&&!r.missingAttachments&&!r.unsent?.length);
+}
+function historyDraftProof(session){
+  // Both task and computer switches can hide a history row that another
+  // reader resumes. Remember its original proof, never a writable handle.
+  if(session===current.session&&current.state==="history"&&current.thread_ref&&current.can_resume&&
+    ["codex","claude"].includes(current.engine)&&!connected(current)&&historyDraftFree(session)&&
+    online&&catalog?.write&&!watchError&&snapshot?.observation&&!snapshot.resume_error){
+    return {binding:pinBinding(current),grant:grantKey(catalog),since:snapshot.observation,session};
+  }
+}
 function saveEditorDraft(session,text,store=drafts){
   const mode=$("reviewer");
   const warning=withdrawnReview||(mode.value&&text.trim()&&!outgoingReview()?mode.selectedOptions[0].text:"");
   saveDraft(session,text,warning,store);
-  // Both task and computer switches can hide a history row that another
-  // reader resumes. Remember its original proof, never a writable handle.
-  if(text&&session===current.session&&current.state==="history"&&current.thread_ref&&current.can_resume&&
-    ["codex","claude"].includes(current.engine)&&!connected(current)&&!attempts.has(session)&&!busy.has(session)&&
-    online&&catalog?.write&&!watchError&&snapshot?.observation&&!snapshot.resume_error){
-    store.get(session).history={binding:pinBinding(current),grant:grantKey(catalog),since:snapshot.observation};
-  }
+  const proof=text&&historyDraftProof(session);
+  if(proof)store.get(session).history=proof;
 }
 function withdrawReviewer(){
   const menu=$("reviewer");
@@ -2863,7 +2874,15 @@ function clearEmptyDraftWarnings(){
     withdrawnReview="";
   }
 }
+let editedBindingVersion;
 $("text").oninput=event=>{
+  // An automatically selected live task may be edited before its first
+  // explicit visit. Clearing that new edit must not revive an older log draft.
+  if(drafts.size&&current?.thread_ref&&current.state!=="history"&&editedBindingVersion!==version){
+    editedBindingVersion=version;
+    const binding=pinBinding(current);
+    for(const saved of drafts.values())if(saved.history?.binding===binding)delete saved.history;
+  }
   if(!event?.isComposing)clearEmptyDraftWarnings();
   recovered("action");recovered("voice");resize();
 };
@@ -3307,8 +3326,12 @@ function finishOutgoing(r,late=false){
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
       keepUnsentForSession(r.session,draft.text,undefined,missing);
-    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session))saveDraft(r.session,draft.text,draft.warning);
-    else{
+    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session)){
+      saveDraft(r.session,draft.text,draft.warning);
+      // A definite refusal may arrive after leaving the original editor.
+      if(draft.proof?.session===r.session&&historyDraftFree(r.session))
+        drafts.get(r.session).history=draft.proof;
+    }else{
       // A late status result can belong to a receipt that is no longer shown.
       keepUnsent(attempts.get(r.session)||r,draft.text,undefined,missing);
     }
@@ -3449,11 +3472,12 @@ async function submit(op,reply){
   const returnToDraft=!mobile&&source.state==="history"&&document.activeElement===$("text");
   if(returnToDraft)$("scroll").focus({preventScroll:true});
   $("sentNotice")?.remove();
+  const proof=!reply&&op==="send"&&!files.length&&historyDraftProof(session);
   busy.add(session);setAttempt(session,r);
   if(op!=="interrupt"){
     if(files.length)r.message="正在检查附件…";
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
-    r.outgoing={text,caption,files:files.length,local:files,afterFlow:!$("flow").hidden};
+    r.outgoing={text,caption,files:files.length,local:files,proof,afterFlow:!$("flow").hidden};
     if(args.permission||args.reviewer)r.outgoing.reviewLabel=$("reviewer").selectedOptions[0].text;
     if(!reply){projectFilesRemoved=false;drafts.delete(session);$("text").value="";$("attachments").hidden=true;}
     syncOutgoing();resize();end();
@@ -6279,10 +6303,23 @@ function resumeIssue(row,page,ignoreActivity=false){
 // Only an explicit visit to a new live binding can claim a saved log draft.
 // Recheck the original file key. A duplicate or replaced file can have the
 // same thread reference, project and title as the one we left.
+function historyDraftSource(key,binding){
+  // An old log may be outside the first page. Its stored file key still
+  // has to pass watch, and any contradictory index entry vetoes recovery.
+  const log=namesByThread.get(key);
+  let source;
+  for(const [session,saved] of drafts){
+    if(saved.history?.binding!==binding)continue;
+    if(source||log&&(session!==log.session||pinBinding(log)!==binding))return;
+    source=session;
+  }
+  return source;
+}
 async function recoverHistoryDraft(row){
-  const key=threadKey(row),log=namesByThread.get(key),source=log?.session;
-  const saved=drafts.get(source),history=saved?.history;
-  if(!history||history.binding!==pinBinding(row)||history.binding!==pinBinding(log))return;
+  if(!drafts.size||!row.thread_ref)return;
+  const key=threadKey(row),source=historyDraftSource(key,pinBinding(row));
+  if(!source)return;
+  const saved=drafts.get(source),history=saved.history;
   // A newer saved edit still wins if the user subsequently clears it.
   if(drafts.has(row.session)){delete saved.history;return;}
   const stale=historyReadGuard(),scope=watchScopeRevision;
@@ -6292,17 +6329,13 @@ async function recoverHistoryDraft(row){
     if(matches.length!==1||live.session!==row.session||pinBinding(live)!==history.binding||
        !live.actions.some(a=>a==="send"||a==="steer"))return false;
     if(mobile&&(!catalog.grant_revision||live.grant_revision!==catalog.grant_revision))return false;
-    return namesByThread.get(key)?.session===source&&drafts.get(source)===saved&&saved.history===history&&
-      !drafts.has(row.session)&&!editingDraft()&&![source,row.session].some(id=>attempts.has(id)||busy.has(id));
+    return historyDraftSource(key,history.binding)===source&&drafts.get(source)===saved&&saved.history===history&&
+      !drafts.has(row.session)&&!editingDraft()&&historyDraftFree(source)&&!attempts.has(row.session)&&!busy.has(row.session);
   }
   if(!valid())return;
-  // Typing and then clearing the editor is also an intentional edit.
-  const edited=()=>{if(!stale())delete saved.history;};
-  $("text").addEventListener("input",edited);
   let change;
   try{change=await rpc("watch",{session:source,since:history.since});}
   catch{return;} // Leave the original draft with its log if verification failed.
-  finally{$("text").removeEventListener("input",edited);}
   if(!valid())return;
   const {snapshot:page,cursor}=change;
   if(page?page.resume_error||page.can_resume===false||!page.observation||page.observation!==cursor:
@@ -6325,7 +6358,8 @@ async function openTask(row,{keepDialog=false}={}){
       if(next.state==="history"&&current.reply_at>(snapshot?.reply_at||0))refreshDesktop();
     }
     if(next.state==="history"&&(watchError||snapshot?.resume_error))return readHistory();
-    return retryMissingModels();
+    if(next.state!=="history")return Promise.all([retryMissingModels(),recoverHistoryDraft(next)]);
+    return;
   }
   if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
   if(next.state!=="history"){

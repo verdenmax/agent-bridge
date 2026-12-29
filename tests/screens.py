@@ -267,9 +267,8 @@ async def check_history_reply(b,pc):
       try{await openTask(button.task);return checked&&!$("text").value;}
       finally{rpc=call;}
     }""",source)
-    await query.fill("Passive task")
-    await pc.locator("#recent .entry").click()
-    await query.fill("新建后完成")
+    # A second explicit visit can recover even before the old index page loads.
+    await pc.evaluate("namesByThread.delete(threadKey(current))")
     await live.click()
     await expect(pc.locator("#text")).to_have_value("接续前的草稿")
     assert await pc.evaluate("key=>!drafts.has(key)",source)
