@@ -127,7 +127,7 @@
       throw Error("a star in TeX broke the surrounding emphasis");
     const limits=assistantRow(null,{role:"assistant"},"在 [0,1) 上：\\[\n\\text{[例](src/raw.md)}\n\\]\n"+
       "|区间|价格|文件|结果|\n|--|--|--|--|\n|[0,1)|$5|[单价](src/price.md)|$(x+1)y$|\n"+
-      "|[1,2)|$12.00|[明细](src/total.csv)|$-\\alpha$|\n"+
+      "|[1,2)|$12.00|[明细](src\\total.csv)|$-\\alpha$|\n"+
       "在 [2,3) 内参考 [资料](src/ref.md)，$2|x|$。\n"+
       "[0,1) 与 [说明](src/raw.md)](https://example.org) 和 `[0,1) [说明](src/raw.md)`",thread);
     host.replaceChildren(limits);

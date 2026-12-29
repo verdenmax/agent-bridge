@@ -55,9 +55,13 @@ const replyMath=(()=>{
       const next=text[stop+1];
       if(next==="\\"&&/[|，。、；：！？]/.test(body))return;
       const price=body.match(/^\d[\d,.]*\|/)?.[0];
-      if(price&&(price===body||body.endsWith("|")&&!body.includes("\\")&&
-         (next!=="|"||body.includes("]("))&&next&&!/[\s，。、；：！？]/.test(next)&&
-         close(text,stop+1,"$")>stop+1))return;
+      if(price===body)return;
+      if(price&&body.endsWith("|")&&next&&!/[\s，。、；：！？]/.test(next)){
+        // A Markdown destination in a separate cell can contain native
+        // path separators. They do not turn the price into a TeX command.
+        const link=/\|\s*!?\[[^\]\n]*\]\([^\n]*\)\s*\|/.test(body);
+        if((link||next!=="|"&&!body.includes("\\"))&&close(text,stop+1,"$")>stop+1)return;
+      }
     }
     return text.slice(at,stop+end.length);
   }
