@@ -469,6 +469,7 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .entry div:has(>.taskCode)>b{flex:1 0 auto;max-width:100%}
 .entry div:has(>.taskCode)>small{order:1;flex-basis:100%}
 .entry .taskCode{font-size:11px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.entry .taskPlace{display:block;order:1;flex-basis:100%;min-width:0;white-space:break-spaces;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
 .historyPanel .log{gap:9px;padding:9px 8px;margin:0;border-radius:12px;align-items:center}
 .historyPanel .log .badge{width:27px;height:27px;border-radius:9px}
 .historyPanel .log .badge svg{width:15px;height:15px}
@@ -1696,6 +1697,9 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .cacheRows .settingsItem span{flex:1;min-width:0}
 .cacheRows .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cacheRows .settingsItem b{font-size:16px;font-weight:550}
+:is(.cacheRows .settingsItem,.entry) b.splitTitle{display:flex}
+.splitTitle>span{min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:pre}
+.splitTitle>span+span{flex:none;max-width:50%}
 .copyList .settingsItem :is(b,small){white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem .copyFolder{white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem small{color:var(--secondary);margin-top:4px;white-space:normal;overflow-wrap:anywhere}

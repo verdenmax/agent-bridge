@@ -622,6 +622,34 @@ function sessionMarkers(rows,markers=new Map()){
   rows.forEach((r,i)=>markers.set(r.session,labels.get(ids[i])));
   return markers;
 }
+// Preserve the distinguishing part of a long name. A shared prefix
+// is contiguous in lexical order, so only adjacent titles need comparing.
+function titleBreaks(titles){
+  const cuts=new Map();
+  const names=[...new Set(titles.filter(t=>t?.length>10))].sort();
+  for(let i=1;i<names.length;i++){
+    const a=names[i-1],b=names[i];
+    let n=0;
+    while(n<a.length&&a[n]===b[n])n++;
+    if(n<10)continue;
+    for(const text of [a,b])if(n<text.length)cuts.set(text,Math.max(n,cuts.get(text)||0));
+  }
+  return cuts;
+}
+let graphemes;
+function syncTaskTitle(field,text,cut){
+  if(cut>=text.length)cut=undefined;
+  if(field.cut===cut&&field.textContent===text)return;
+  field.cut=cut;
+  if(cut&&Intl.Segmenter){
+    graphemes??=new Intl.Segmenter();
+    cut=graphemes.segment(text).containing(cut)?.index;
+  }else if(cut&&/[\uDC00-\uDFFF]/.test(text[cut]))cut--;
+  field.classList.toggle("splitTitle",!!cut);
+  if(cut)field.replaceChildren(el("span",text.slice(0,cut)),el("span",text.slice(cut)));
+  else if(field.firstElementChild)field.textContent=text;
+  else syncPlainText(field,text);
+}
 function taskMarkers(rows){
   function duplicates(items,key){
     const groups=new Map();
@@ -634,9 +662,21 @@ function taskMarkers(rows){
   }
   // Only format the clock labels of names that would otherwise collide.
   const markers=new Map();
-  const name=r=>json([visibleTaskName(taskTitle(r)),r.engine,r.project]);
-  for(const group of duplicates(rows,name))
-    for(const peers of duplicates(group,r=>clockLabel(taskTime(r))))sessionMarkers(peers,markers);
+  const name=r=>json([visibleTaskName(taskTitle(r)),r.engine]);
+  for(const group of duplicates(rows,name)){
+    for(const peers of duplicates(group,r=>clockLabel(taskTime(r)))){
+      // Status and time can consume the entire subtitle on a narrow screen.
+      const paths=new Set(peers.map(r=>r.project).filter(Boolean));
+      const places=paths.size>1?projectLabels(paths):null,codes=new Map();
+      for(const same of duplicates(peers,r=>r.project))sessionMarkers(same,codes);
+      for(const r of peers)markers.set(r.session,{place:places?.get(r.project),code:codes.get(r.session)});
+    }
+  }
+  const cuts=titleBreaks(rows.map(taskTitle));
+  if(cuts.size)for(const r of rows){
+    const cut=cuts.get(taskTitle(r));
+    if(cut)markers.set(r.session,{...markers.get(r.session),cut});
+  }
   return markers;
 }
 function taskEntries(list,markers,panel){
@@ -650,8 +690,10 @@ function taskEntries(list,markers,panel){
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
     const state=r.archived?"已归档":log?"":r.readonly_reason==="WRITER_BUSY"?"其他应用占用":r.desktop_running?"运行中 · 仅查看":taskOffline(r)?"离线":r.pending_count?"待处理":r.state!=="history"&&!actionable(r)?"仅查看":"";
     const source=log?"":connectionSource(r),pinned=r.pinned;
-    const marker=panel?.marker(r.session)||markers.get(r.session);
-    const label=json([marker,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
+    const shared=panel?.marker(r.session),local=markers.get(r.session);
+    const marker=shared?.code||local?.code,place=shared?.place||local?.place;
+    const cut=local?.cut||shared?.cut;
+    const label=json([marker,place,cut,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
       // Give a collision marker its own line if the title needs the width.
@@ -662,10 +704,18 @@ function taskEntries(list,markers,panel){
         }
         if(b.taskCode.textContent!==marker)b.taskCode.textContent=marker;
       }else if(b.taskCode){b.taskCode.remove();b.taskCode=null;}
+      if(place){
+        if(!b.taskPlace){
+          b.taskPlace=el("span",null,"taskPlace");
+          b.querySelector("small").before(b.taskPlace);
+        }
+        syncPlainText(b.taskPlace,place);
+      }else if(b.taskPlace){b.taskPlace.remove();b.taskPlace=null;}
       // WebKit also keeps the hit-tested text node during a press.
-      const info=[state,source,project||(!log&&names[r.engine])].filter(Boolean).join(" · ");
+      const info=[state,source,!place&&(project||(!log&&names[r.engine]))].filter(Boolean).join(" · ");
       const stamp=clockLabel(time);
-      for(const [tag,text] of [["b",title],[".taskInfo",info],[".taskWhen",stamp&&info?" · "+stamp:stamp]]){
+      syncTaskTitle(b.querySelector("b"),title,cut);
+      for(const [tag,text] of [[".taskInfo",info],[".taskWhen",stamp&&info?" · "+stamp:stamp]]){
         const field=b.querySelector(tag);
         if(!field.firstChild)field.textContent=text;
         else if(field.firstChild.data!==text)field.firstChild.data=text;

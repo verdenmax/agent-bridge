@@ -227,8 +227,14 @@ async def check_running_order(page):
         const tags=()=>[...list.querySelectorAll(".taskCode")].map(n=>n.textContent).join(" ");
         if(tags()!=="#12345678a #12345678b"||list.querySelector('[data-session="task-12345678a"] b').textContent!==left.title)
           throw Error("ambiguous task labels");
+        if([...list.querySelectorAll(".taskPlace")].map(n=>n.textContent).sort().join(" ")!=="other sample sample")
+          throw Error("ambiguous project labels");
         draw(left,{...right,title:"已改名"},other);
         if(tags())throw Error("obsolete task label");
+        const common="同一个项目中多个相似任务的长标题";
+        draw({...left,title:common+"东区"},{...right,title:common+"西区"});
+        const ends=[...list.querySelectorAll(".splitTitle span:last-child")].map(el=>el.textContent);
+        if(ends.sort().join(" ")!=="东区 西区")throw Error("indistinguishable truncated task names");
         return [first,stream,restart];
       }finally{
         Object.assign(panel,{pins,observed,matches});roster=previous;renderList();
@@ -2281,15 +2287,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             const saved=roster,log=[...namesByThread.values()].find(r=>r.project===original);
             const moved={...log,title:"工作终端",session:"terminal",state:"idle",managed:false,project,actions:[]};
             try{
+                // A live same-project rename wins while the title index lags.
+                roster=[{...moved,project:original,managed:true}];$("filter").value=log.title;
+                await sidebar.load();
+                if($("sessionPane").querySelector(".entry"))throw Error("stale name reopened a log");
                 namesByThread.delete(threadKey(log));
                 roster=[moved];$("sideProject").value=project;$("filter").value=log.title;
                 await sidebar.load();
-                return [...$("sessionPane").querySelectorAll(".entry")].map(el=>el.dataset.session);
+                const found=scope=>[...scope.querySelectorAll(".entry")].map(el=>el.dataset.session);
+                const rail=found($("sessionPane"));
+                namesByThread.delete(threadKey(log));
+                const panel=historyPanel(null,null,{project,query:log.title,sort:"recent"});
+                modal("会话",panel.root);
+                await panel.start();
+                return [rail,found(panel.root)];
             }finally{
+                if($("modal").open)dismiss();
                 roster=saved;$("sideProject").value=$("filter").value="";
                 await sidebar.load();
             }
-        }""",[str(b.project),other_project])==["terminal"]
+        }""",[str(b.project),other_project])==[["terminal"],["terminal"]]
         await capture(pc,"empty-session")
         bar=pc.locator("#splitter")
         x=int(await bar.get_attribute("aria-valuenow"))

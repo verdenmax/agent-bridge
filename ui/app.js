@@ -1500,9 +1500,9 @@ function controls(){
       return;
     }
     const readOnly=catalog&&!catalog.write;
-    $("emptyTitle").textContent=missingTask?"暂未找到已配对的任务":readOnly?"查看对话":"继续对话，或开始新任务";
+    $("emptyTitle").textContent=missingTask?"暂未找到已配对的任务":readOnly?"当前设备仅可查看":"继续对话，或开始新任务";
     $("emptyBody").textContent=missingTask?"正在自动重试。若任务已结束，请在电脑上重新选择会话并配对。":
-      readOnly?"从任务菜单选择对话，当前设备仅可查看。":
+      readOnly?"已有对话可从任务菜单打开。新任务请在电脑上创建。":
       mobile||!sidebar?"从左上角选择任务，或新建一个任务。":"点击左侧「新建任务」开始，或选择已有会话继续对话。";
     return;
   }
@@ -4788,7 +4788,7 @@ function historyPanel(search,filtersState,initial=filtersState){
   let aliasRead=0,moreAliases;
   async function movedAliases(offset=0){
     const query=q.value.trim(),revision=namesRevision,view=observationRevision,read=++aliasRead;
-    if(!query||!project.value||revision==null||!atTop())return;
+    if(!query||!project.value||revision==null)return;
     const pending=row=>{
       if(row.engine!=="codex"||row.project!==project.value||!row.thread_ref||matches(row,false))return false;
       const log=namesByThread.get(threadKey(row));
@@ -4798,7 +4798,7 @@ function historyPanel(search,filtersState,initial=filtersState){
     let page;
     try{page=await rpc("library",{query,offset});}
     catch{return;}
-    if(read!==aliasRead||!mounted()||!atTop()||view!==observationRevision||
+    if(read!==aliasRead||!mounted()||view!==observationRevision||
       page.names_revision!==revision||namesRevision!==revision)return;
     const keys=new Set(roster.filter(pending).map(threadKey));
     rememberLogs(page.items.filter(r=>keys.has(threadKey(r))&&!r.subagent),revision);
@@ -4814,7 +4814,6 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(!list.firstChild)list.append(el("p","正在读取任务…","drawerHint"));
       return;
     }
-    filters.hidden=false;
     markers=taskMarkers(rows);
     const nodes=[],live=bindings(roster),taskEntry=taskEntries(list,markers);
     const paths=[...new Set([...projects,...roster.map(r=>r.project).filter(Boolean),...(project.value?[project.value]:[])])].sort();
@@ -4840,12 +4839,30 @@ function historyPanel(search,filtersState,initial=filtersState){
         nodes.push(taskEntry(current,folder(current.project)));
     }
     const headings=list.querySelectorAll(".period");
-    let previous="",hidden=0,period=0;
+    let previous="",shown=total,period=0;
+    // The live title can precede the Codex search index. A history search
+    // may supplement a finished page only with the actual live binding.
+    const renamed=(binding,log)=>binding?.engine==="codex"&&binding.title&&log&&
+      log.project===binding.project&&!log.desktop_running&&!log.archived&&binding.title!==log.title;
+    if(!atTop()&&q.value.trim()&&!loading&&!loadError&&next==null){
+      const found=new Set(rows.map(threadKey));
+      for(const [key,binding] of live){
+        const alias=namesByThread.get(key);
+        if(found.has(key)||!alias||!matches(binding))continue;
+        if(alias.project===binding.project&&!renamed(binding,alias))continue;
+        nodes.push(taskEntry(binding,folder(binding.project)));shown++;
+      }
+    }
     for(const row of rows){
       const key=threadKey(row),binding=live.get(key);
-      if(promoted.has(key)){hidden++;continue;}
-      if(binding&&binding.project!==row.project&&(atTop()||!matches(binding))){hidden++;continue;}
-      const r=terminal(binding)?binding:historyRow(row);
+      if(promoted.has(key)){shown--;continue;}
+      const moved=binding&&binding.project!==row.project;
+      if(moved&&(atTop()||!matches(binding))){shown--;continue;}
+      // During a confirmed rename the Codex index may still match the
+      // old title. Do not expose it as a second, read-only way in.
+      const newer=renamed(binding,row);
+      if(newer&&!matches(binding)){shown--;continue;}
+      const r=terminal(binding)||moved||newer?binding:historyRow(row);
       const label=group(r);
       if(label&&label!==previous){
         const heading=headings[period++]||el("div",null,"period");
@@ -4877,11 +4894,13 @@ function historyPanel(search,filtersState,initial=filtersState){
     else if(moreAliases)nodes.push(moreAliases);
     // Pinned, running and connected results already appear above the filters.
     // Keep the filters usable even when there is no second group to label.
+    const filtered=q.value.trim()||project.value;
+    filters.hidden=!loading&&!filtered&&!promoted.size&&!nodes.length&&total===0;
     if(!loading)caption.hidden=!nodes.length;
     if(!nodes.length&&!promoted.size)nodes.push(loading?el("p","正在读取历史…","drawerHint"):
-      el("p",q.value.trim()||project.value?"没有匹配的会话":"尚无历史会话"));
+      el("p",filtered?"没有匹配的会话":catalog?.write===false?"尚无会话，请先在电脑上新建任务。":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();
-    if(total!=null)syncPlainText(count,String(total-hidden));
+    if(total!=null)syncPlainText(count,String(shown));
   }
   function syncActivity(page){
     // The last page carries activity for the entire query, including rows

@@ -84,8 +84,8 @@ const historyCache=(()=>{
     const showHome=offline&&visible;
     const buttons=$("dialogBody").querySelectorAll(".cacheReader.cacheRows .settingsItem");
     if(buttons.length){
-      const labels=projects(items);
-      for(const b of buttons)b.sync?.(items,labels);
+      const labels=projects(items),cuts=titleBreaks(items.map(item=>item.title));
+      for(const b of buttons)b.sync?.(items,labels,cuts);
     }
     const reader=$("dialogBody").querySelector(".cacheReader");
     if(reader?.reading){
@@ -562,21 +562,21 @@ const historyCache=(()=>{
     return source+" "+sessionMarkers([row,...same]).get(row.session);
   }
   function rows(root,items,back){
-    const labels=projects(items);
+    const labels=projects(items),cuts=titleBreaks(items.map(item=>item.title));
     for(const row of items){
       // The live watch can replace a slot while the chooser is still open.
       const b=button("","settingsItem",()=>{
         const latest=heads().find(item=>same(item,row));
         const top=$("dialogBody").scrollTop;
         if(latest)return show(latest,back&&(()=>back(b,top)));
-      });
+      },{keepFocus:true});
       const label=el("span"),title=el("b"),time=el("small"),folder=el("small",null,"copyFolder");
       label.append(title,folder,time);
-      b.sync=(items,labels)=>{
+      b.sync=(items,labels,cuts)=>{
         const latest=items.find(item=>same(item,row));
         b.hidden=!latest;
         if(!latest)return;
-        if(title.textContent!==latest.title)title.textContent=latest.title;
+        syncTaskTitle(title,latest.title,cuts.get(latest.title));
         const path=labels.get(row.project)||"";
         if(folder.textContent!==path)folder.textContent=path;
         folder.hidden=!path;
@@ -586,7 +586,7 @@ const historyCache=(()=>{
         time.textContent=[names[row.engine],source,new Date(latest.time).toLocaleString("zh-CN",
           {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · ");
       };
-      b.sync(items,labels);
+      b.sync(items,labels,cuts);
       b.append(badge(row.engine),label,icon("chevron"));root.append(b);
     }
   }
