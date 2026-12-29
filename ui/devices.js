@@ -26,17 +26,18 @@ const computers=(()=>{
   const idOf=entry=>entry.target.to.id;
   const find=id=>book.entries.find(e=>idOf(e)===id);
   const name=entry=>entry?.name||"电脑 · "+idOf(entry).slice(0,6);
+  const visibleName=entry=>name(entry).normalize("NFC").trim().replace(/\s+/g," ");
   // A short public ID disambiguates identical labels without changing a nickname.
   function label(entry,compact=false){
-    const title=name(entry),id=idOf(entry);
-    const others=book.entries.filter(e=>idOf(e)!==id&&name(e)===title);
+    const title=name(entry),id=idOf(entry),rendered=visibleName(entry);
+    const others=book.entries.filter(e=>idOf(e)!==id&&visibleName(e)===rendered);
     if(!others.length)return title;
     let length=6;
     while(length<id.length&&others.some(e=>idOf(e).startsWith(id.slice(0,length))))length++;
     const code=id.slice(0,length);
     return compact?code+" · "+title:title+" · "+code;
   }
-  const title=(compact=false)=>label(find(book.active),compact);
+  const title=(compact=false,id=book.active)=>label(find(id),compact);
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
@@ -109,6 +110,7 @@ const computers=(()=>{
       $("savedDevices").hidden=!next.entries.length;
       // The editor can close and another view can open during the native
       // write. Update only its label, preserving navigation and scroll.
+      if(keepAlerts&&book.active&&!online)historyCache.refresh();
       if(keepAlerts&&book.active&&$("modal").open){
         if($("modal").classList.contains("navDrawer"))$("dialogTitle").textContent=title(true);
         const caption=$("dialogBody").querySelector(".computerName");
@@ -289,23 +291,24 @@ const computers=(()=>{
     field.setAttribute("aria-label","电脑名称");field.autocomplete="off";
     const done=()=>manage(visit);
     async function apply(preferred){
+      if(field.readOnly)return;
       const value=field.value.trim();
       if(!value)throw Error("请填写电脑名称");
       const entries=value===name(entry)?book.entries:book.entries.map(e=>idOf(e)===id?{...e,name:value}:e);
-      field.readOnly=true;
+      field.readOnly=true;sync();
       try{await persist(entries,book.active,preferred);}
-      finally{field.readOnly=false;}
+      finally{field.readOnly=false;sync();}
       if(inDialog(field))done();
     }
     const save=button("保存","primary wide",()=>apply(book.preferred));
     const prefer=button("设为默认电脑","border wide",()=>apply(id));
     function sync(){
       const value=field.value.trim(),changed=value!==name(entry);
-      save.disabled=!value||!changed;
-      prefer.disabled=!value;
+      save.disabled=field.readOnly||!value||!changed;
+      for(const b of options)b.disabled=field.readOnly||b===prefer&&!value;
       prefer.textContent=changed?"保存并设为默认电脑":"设为默认电脑";
     }
-    field.oninput=sync;sync();
+    field.oninput=sync;
     field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing)save.click();};
     const options=id===book.preferred?[]:[prefer];
     options.push(offlineFiles.shortcut(()=>edit(entry,field.value,visit),id));
@@ -324,6 +327,7 @@ const computers=(()=>{
       editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);
     }));
+    sync();
     const detail=label(entry);
     editorModal(()=>true,"管理电脑",el("p",detail===name(entry)?"电脑名称仅在本机显示":detail),field,save,...options);
     parentPage(done);

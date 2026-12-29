@@ -68,6 +68,7 @@ class Device:
             self.tour_offers+=1
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
+        if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
         if action=="historyCache":return self.history.call(req)
         body=req.get("body",{})
@@ -594,6 +595,8 @@ class Device:
         self.save_gate=asyncio.Event()
         try:
             await page.get_by_text("保存",exact=True).click()
+            await expect(page.get_by_text("保存并设为默认电脑",exact=True)).to_be_disabled()
+            await expect(page.get_by_label("电脑名称")).not_to_be_editable()
             await page.locator("#dialogBack").click()
             # A second editor must not load the address book before the save commits.
             await expect(page.locator("#dialogTitle")).to_have_text("我的电脑")
