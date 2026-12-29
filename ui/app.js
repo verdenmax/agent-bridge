@@ -826,7 +826,9 @@ const taskReplies=(()=>{
         // confirms it by completion time, a shared CLI by the exact turn.
         // Keep the opening fallback only for legacy unreferenced replies.
         const at=snapshot.reply_at||(entry.ref?0:opening);
-        if(ref&&entry.ref?ref!==entry.ref:entry.at>at)return;
+        const visible=entry.ref&&!ref&&Array.isArray(snapshot.visible_reply_refs)&&
+          snapshot.visible_reply_refs.includes(entry.ref);
+        if(!visible&&(ref&&entry.ref?ref!==entry.ref:entry.at>at))return;
       }
       // In a shared CLI the completed watch often precedes the library by
       // one poll. Remember that exact turn, never a guessed completion time.

@@ -3,7 +3,7 @@
 use super::*;
 use crate::platform;
 use futures_util::{SinkExt, StreamExt};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
 /// An idle turn may still have an exclusive rollout writer in a different app-server.
@@ -732,6 +732,7 @@ pub(super) fn reply_ref(turn: &Value) -> Option<String> {
 #[derive(Default)]
 struct Recent {
     rows: Vec<Value>,
+    visible_reply_refs: BTreeSet<String>,
     media_bytes: usize,
     seek: Option<u64>,
     more: bool,
@@ -797,6 +798,21 @@ impl Recent {
                 self.more = true;
                 return;
             }
+            // After a stop the last turn cannot attest to a completed reply.
+            // A reader can still match its own receipt against older answers
+            // on this page. Never include the cursor, overflow or partial turn.
+            if let Some(last) = &self.last
+                && matches!(last["status"].as_str(), Some("interrupted" | "failed"))
+                && last["id"].as_str().is_some_and(identifier)
+                && turn != &last["id"]
+                && event["role"] == "assistant"
+                && event["text"].as_str().is_some_and(|s| !s.trim().is_empty())
+                && event["followup"].is_null()
+                && i["streaming"] != true
+                && let Some(key) = reply_ref(turn)
+            {
+                self.visible_reply_refs.insert(key);
+            }
             event["position"] = json!(pos);
             if let Some(id) = turn.as_str() {
                 event["turn"] = json!(clean(id));
@@ -840,6 +856,9 @@ impl Recent {
                 view["reply_ref"] = json!(key);
             }
             view["last_turn"] = last;
+        }
+        if !self.visible_reply_refs.is_empty() {
+            view["visible_reply_refs"] = json!(self.visible_reply_refs);
         }
         Ok(view)
     }

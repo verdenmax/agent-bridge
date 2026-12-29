@@ -487,6 +487,7 @@ async def codex_receipts(b, _link):
     writes, full, retries, actions = [], [], [], []
     version, resumed = "99.42.0", None
     stop = "never"
+    head = "old"
     missing, misses, reviews = {"thread/compact/start"}, [], []
     observer = None
 
@@ -526,7 +527,7 @@ async def codex_receipts(b, _link):
                     result = {"thread":dict(thread,turns=[{"text":"x"*(16<<20)}])}
             elif method == "thread/turns/list":
                 assert params["itemsView"] == "notLoaded" and params["limit"] == 1
-                result = {"data":[dict(id="old",rootTurnId="old",status=latest)]}
+                result = {"data":[dict(id=head,rootTurnId=head,status=latest)]}
             elif method == "review/start":
                 reviews.append(stop)
                 result = {"reviewThreadId":thread["id"],"turn":{"id":"old"}}
@@ -703,6 +704,32 @@ async def codex_receipts(b, _link):
         assert len(retries) == 1 and len(writes) == sent_before_move
         assert [int(e["text"]) for e in older["events"]+recent["events"]] == list(range(151))
         assert not older.get("before")
+        # A stopped CLI turn may follow an unread answer. Only assistant
+        # messages on this page can confirm a reply already known to the UI.
+        stop,previous,head="never",entries,"new"
+        entries=[dict(turnId=head,item=dict(type="agentMessage",id="128",text="Partial")),
+                 dict(turnId="blank",item=dict(type="agentMessage",id="127",text=" ")),
+                 dict(turnId="user",item=dict(type="userMessage",id="126",content=[dict(type="text",text="hi")])),
+                 dict(turnId="stream",item=dict(type="agentMessage",id="125",text="Draft",streaming=True))]
+        entries.extend(dict(turnId="old" if i else "older",item=dict(type="agentMessage",id=str(i),text=str(i)))
+                       for i in reversed(range(125)))
+        latest="unknown"
+        prior=await b.call("watch",key)
+        assert "visible_reply_refs" not in prior["snapshot"]
+        latest="inProgress"
+        thread["status"]={"type":"active","activeFlags":["waitingOnApproval"]}
+        prior=await b.call("watch",key,"--since",prior["cursor"])
+        active=prior["snapshot"]
+        assert active["active_turn"]==head and active["waiting_on"]=="approval" and "visible_reply_refs" not in active
+        thread["status"]={"type":"idle"}
+        for latest in ("interrupted","failed"):
+            prior=await b.call("watch",key,"--since",prior["cursor"])
+            stopped=prior["snapshot"]
+            assert stopped["last_turn"]=={"id":head,"status":latest} and not stopped["active_turn"]
+            assert "reply_ref" not in stopped and stopped["visible_reply_refs"]==[recent["reply_ref"]]
+        tail=await b.call("transcript",key,"--before",str(stopped["before"]))
+        assert len(tail["visible_reply_refs"])==1 and recent["reply_ref"] not in tail["visible_reply_refs"]
+        entries,head,latest=previous,"old","completed"
         # The item proving that a next page exists must not evict the newest
         # attachment from a full page of 128 messages with eight images each.
         def image(n,j):
@@ -847,6 +874,7 @@ async def codex_receipts(b, _link):
         thread["status"]={"type":"active","activeFlags":["waitingOnApproval"]}
         native=await b.call("history",key)
         assert not native["active_turn"] and native["waiting_on"]=="approval"
+        assert "visible_reply_refs" not in native
         assert any(e.get("text")=="text" for e in native["events"])
         active,=await b.call("list")
         assert {"stream","observe","rename","models"} <= set(active["actions"])
