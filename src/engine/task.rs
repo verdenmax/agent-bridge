@@ -132,6 +132,12 @@ impl Managed {
         }
     }
 
+    pub async fn refresh(&self, prior: Option<&library::Origin>) -> Result<()> {
+        if let Self::Cli(task) = self {
+            task.catch_up(false, prior).await?;
+        }
+        Ok(())
+    }
     pub async fn info(&self) -> Info {
         match self {
             Self::Acp(m) => m.info().await,
@@ -159,8 +165,6 @@ pub struct Task {
     decisions: Decisions,
     state: Arc<Mutex<State>>,
     thread_ready: Arc<Notify>,
-    // A resumed file is part of the binding for every launch, including controls.
-    origin: Option<Arc<library::Origin>>,
     fork: Option<Arc<library::Origin>>,
 }
 // Only the live driver owns stdio. Metadata changes share its bounded queue
@@ -228,6 +232,8 @@ struct State {
     model_revision: Option<String>,
     turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
+    // A resumed or newly materialized session stays bound to its verified source.
+    origin: Option<Arc<library::Origin>>,
     settings: Value,
     native: Option<String>,
     observed: Value,
@@ -284,7 +290,6 @@ impl Task {
             cfg: cfg.clone(),
             live: live::Feed::default(),
             decisions,
-            origin: None,
             fork: fork.map(Arc::new),
             thread_ready: Arc::default(),
             state: Arc::new(Mutex::new(State {
@@ -293,6 +298,7 @@ impl Task {
                 model_revision: None,
                 turn_commands: None,
                 name: None,
+                origin: None,
                 native: None,
                 observed: Value::Null,
                 opening: Default::default(),
@@ -307,7 +313,7 @@ impl Task {
         })
     }
     pub async fn resume(mut prior: library::Conversation, decisions: Decisions) -> Result<Self> {
-        let mut task = Self::new(
+        let task = Self::new(
             &prior.cfg,
             json!({"harness":prior.engine,"model":"","effort":""}),
             decisions,
@@ -323,9 +329,83 @@ impl Task {
             s.name = Some(prior.title);
             s.partial = prior.page["partial"] == true;
             s.events.tail = serde_json::from_value(prior.page["events"].take())?;
+            s.origin = Some(Arc::new(prior.origin));
         }
-        task.origin = Some(Arc::new(prior.origin));
         Ok(task)
+    }
+
+    // Reads are optimistic. Recheck the checkpoint after blocking IO so a
+    // simultaneous watch cannot replay rows or overwrite a new driver.
+    async fn catch_up(&self, writing: bool, resume: Option<&library::Origin>) -> Result<()> {
+        let origin = {
+            let s = self.state.lock().await;
+            let Some(origin) = &s.origin else {
+                return Ok(());
+            };
+            if let Some(target) = resume {
+                ensure!(origin.same_binding(target), "STALE_BINDING");
+            }
+            if s.active.is_some() || s.opening.upgrade().is_some() {
+                return Ok(());
+            }
+            origin.clone()
+        };
+        if self.engine != "codex" {
+            return if writing {
+                origin.verify().await
+            } else {
+                Ok(())
+            };
+        }
+        let Some(update) = origin.extension(writing).await? else {
+            return Ok(());
+        };
+        let mut s = self.state.lock().await;
+        if s.active.is_some()
+            || s.opening.upgrade().is_some()
+            || !s.origin.as_ref().is_some_and(|o| Arc::ptr_eq(o, &origin))
+        {
+            return Ok(());
+        }
+        if let Some(name) = update.rename {
+            s.name = Some(name);
+        }
+        for event in update.events {
+            s.events.import(event);
+        }
+        s.events.reply_at = update.reply_at.max(s.events.reply_at);
+        s.partial |= update.partial;
+        s.origin = Some(Arc::new(update.next));
+        Ok(())
+    }
+
+    async fn checkpoint(&self, library: &library::Library) {
+        if self.engine != "codex" {
+            return;
+        }
+        let (native, prior) = {
+            let s = self.state.lock().await;
+            (s.native.clone(), s.origin.clone())
+        };
+        if let Some(next) = prior.as_ref().and_then(|o| o.after_turn()) {
+            self.state.lock().await.origin = Some(Arc::new(next));
+            return;
+        }
+        let Some(native) = native else { return };
+        let Ok(view) = library.codex_history(&self.cfg, &native, false).await else {
+            return;
+        };
+        if prior
+            .as_ref()
+            .is_some_and(|old| !old.same_binding(&view.origin))
+        {
+            return;
+        }
+        let mut s = self.state.lock().await;
+        if s.name.is_none() || view.origin.named() && prior.is_none() {
+            s.name = Some(view.title);
+        }
+        s.origin = Some(Arc::new(view.origin));
     }
     // Claude publishes its UUID asynchronously, after accepting the first
     // input. Do not guess an identity or delay acknowledgement of the turn.
@@ -504,7 +584,9 @@ impl Task {
             .codex_history(&self.cfg, &id, false)
             .await
             .context("VERIFY_BRANCH")?;
-        if let Some(source) = &self.fork {
+        if let Some(source) = &self.fork
+            && !prior.origin.named()
+        {
             prior.title = format!("分支 · {}", source.title().trim_start_matches("分支 · "));
         }
         // The copied log can end in the parent's turn_context. This unpublished
@@ -613,6 +695,11 @@ impl Task {
             ensure!(preset.confirmed(&result), "CODEX_PERMISSION_UNCONFIRMED");
         }
         if matches!(options.purpose, Opening::Turn) {
+            if native.is_none()
+                && let Some(name) = t["name"].as_str().and_then(codex::thread_name)
+            {
+                self.state.lock().await.name = Some(name);
+            }
             self.live.settings(&result);
         }
         Ok(id.to_owned())
@@ -632,6 +719,9 @@ impl Task {
             return Ok(
                 json!({"models":list.iter().map(|m|&m["id"]).collect::<Vec<_>>(),"options":list,"current":s.settings["model"],"scope":"session"}),
             );
+        }
+        if matches!(op, Op::History { .. } | Op::Transcript { before: None, .. }) {
+            let _ = self.catch_up(false, None).await;
         }
         let mut s = self.state.lock().await;
         match op {
@@ -734,6 +824,7 @@ impl Task {
                 // The session queue owns startup. Let history readers through while checking
                 // the selected model and the original native conversation.
                 let native = s.native.clone();
+                let bound = s.origin.is_some();
                 let mut settings = s.settings.clone();
                 let choices = s.claude_models.clone();
                 drop(s);
@@ -765,12 +856,10 @@ impl Task {
                     );
                 }
                 // A fork depends on its parent only until it gets an ID of its own.
-                let source = self
-                    .origin
-                    .as_ref()
-                    .or_else(|| self.fork.as_ref().filter(|_| native.is_none()));
-                if let Some(origin) = source {
-                    origin.verify().await?;
+                if bound {
+                    self.catch_up(true, None).await?;
+                } else if let Some(parent) = self.fork.as_ref().filter(|_| native.is_none()) {
+                    parent.verify().await?;
                 } else {
                     check_project(&self.cfg.project)?;
                     if self.engine == "codex"
@@ -837,6 +926,7 @@ impl Task {
                     s.events.append(received(files::outgoing(op)));
                 }
                 let task = self.clone();
+                let library = library.clone();
                 let op = op.clone();
                 tokio::spawn(async move {
                     let result = {
@@ -903,6 +993,7 @@ impl Task {
                     {
                         let _ = child.kill().await;
                     }
+                    task.checkpoint(&library).await;
                     let mut s = task.state.lock().await;
                     s.turn_commands = None;
                     s.active = None;

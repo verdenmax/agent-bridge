@@ -441,7 +441,8 @@ async def workspace(b,root,session,other,peer,remote):
     # Activity in a Desktop log is observable but never a shared server binding.
     desktop=root/".codex"/"sessions"/"desktop.jsonl"
     desktop.parent.mkdir(exist_ok=True)
-    data=log("session_meta",id="10000000-0000-4000-8000-000000000006",cwd=str(root),
+    desktop_id="10000000-0000-4000-8000-000000000006"
+    data=log("session_meta",id=desktop_id,cwd=str(root),
              source="vscode",originator="Codex Desktop",thread_source="user")
     data+=log("event_msg",type="user_message",message="desktop-active")
     started=log("event_msg",type="task_started",turn_id="first")
@@ -493,6 +494,25 @@ async def workspace(b,root,session,other,peer,remote):
     refused=await b.call(*message)
     assert refused["state"]=="rejected" and refused["detail"]=="WRITER_BUSY",refused
     assert await b.call(*message)==refused and await b.call("history",binding)==prior
+    # An outside turn may publish a name before the reply is complete.
+    with desktop.open("a") as out:
+        out.write(started+log("response_item",type="message",role="assistant",content=[{"text":"Outside reply"}]))
+    with (root/".codex"/"session_index.jsonl").open("a") as out:
+        print(json.dumps(dict(id=desktop_id,thread_name="desktop-active renamed")),file=out)
+    active=await b.call("history",binding)
+    assert active["name"]=="desktop-active renamed" and active["events"]==prior["events"]
+    with desktop.open("a") as out:
+        out.write(log("event_msg",type="task_complete",turn_id="first"))
+    await activity()
+    received=await b.call("history",binding)
+    assert received["events"][:-1]==prior["events"]
+    assert received["events"][-1]["text"]=="Outside reply"
+    # Same path and UUID on a replacement file do not revive an old handle.
+    replaced=desktop.with_suffix(".tmp")
+    replaced.write_text(data)
+    replaced.replace(desktop)
+    assert (await b.call("send",binding,"do not redirect","--id","replaced"))["detail"]=="STALE_BINDING"
+    assert (await b.call("history",binding))["events"]==received["events"]
     await b.call("close",binding)
     # A CLI-origin user thread can continue outside the loaded server.
     for origin,source in (("codex-tui","vscode"), ("codex-tui","cli"), ("other","exec"),

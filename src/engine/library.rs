@@ -72,7 +72,7 @@ struct Summary {
     project: String,
     engine: &'static str,
     title: String,
-    native_name: Option<String>,
+    native_name: Option<NativeName>,
     stamp: u64,
     can_fork: bool,
 }
@@ -97,9 +97,16 @@ enum ObservedTurn {
     },
     Stopped,
 }
+// The index can lag an accepted rename. A new line for another thread
+// must not overwrite the acknowledged value with our own old name.
+#[derive(Clone, PartialEq, Eq)]
+struct NativeName {
+    text: String,
+    offset: u64,
+}
 impl Summary {
     fn title(&self) -> &str {
-        self.native_name.as_deref().unwrap_or(&self.title)
+        self.native_name.as_ref().map_or(&self.title, |n| &n.text)
     }
     fn acp(row: &agy::saved::Saved) -> Self {
         Self {
@@ -579,12 +586,20 @@ pub struct Conversation {
 #[derive(Clone)]
 pub struct Origin {
     entry: Entry,
+    // Logical bytes of this rollout only. Ancestors have frozen fork offsets.
+    end: u64,
     library: Library,
     config: Config,
 }
 impl Origin {
     pub(super) fn title(&self) -> &str {
         self.entry.title()
+    }
+    pub(super) fn named(&self) -> bool {
+        self.entry.native_name.is_some()
+    }
+    pub(super) fn same_binding(&self, other: &Self) -> bool {
+        self.entry.key == other.entry.key && self.entry.same_source(&other.entry)
     }
     pub fn native(&self) -> &str {
         &self.entry.native
@@ -612,6 +627,105 @@ impl Origin {
             ensure!(!fresh.desktop_running(), "BUSY");
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(())
+        })
+        .await?
+    }
+}
+// Only import a verified extension written while the managed driver was
+// absent. The driver's own events, including failures, stay in memory.
+pub(super) struct Extension {
+    pub next: Origin,
+    pub rename: Option<String>,
+    pub events: Vec<Value>,
+    pub reply_at: Option<u64>,
+    pub partial: bool,
+}
+impl Origin {
+    // After our own turn the in-memory events already cover these bytes.
+    // A different file (including materialized zstd) requires fresh discovery.
+    pub(super) fn after_turn(&self) -> Option<Self> {
+        if rollout::packed(&self.entry.path) {
+            return None;
+        }
+        let stamp = path_stamp(&self.entry.path).ok()?;
+        let old = self.entry.version;
+        if stamp.dev != old.dev || stamp.ino != old.ino || stamp.len < self.end {
+            return None;
+        }
+        let mut next = self.clone();
+        next.end = stamp.len;
+        Some(next)
+    }
+
+    pub(super) async fn extension(&self, writing: bool) -> Result<Option<Extension>> {
+        let entries = self.library.entries(&self.config, writing).await?;
+        let entry = self.entry.current(&entries)?;
+        let renamed = entry.native_name != self.entry.native_name;
+        if !writing && !renamed && entry.version == self.entry.version {
+            return Ok(None);
+        }
+        let mut next = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let fresh = verify_identity(&entry)?;
+            check_source(&fresh, &entries)?;
+            // An external writer can rename during a turn. Publish metadata
+            // now, keeping the byte boundary until the turn has finished.
+            if fresh.desktop_running() {
+                ensure!(!writing, "BUSY");
+                if !renamed {
+                    return Ok(None);
+                }
+                next.entry.summary.native_name = entry.native_name.clone();
+                return Ok(Some(Extension {
+                    next,
+                    rename: Some(entry.title().to_owned()),
+                    events: Vec::new(),
+                    reply_at: None,
+                    partial: false,
+                }));
+            }
+            let mut files = history_files(&entry, &entries)?;
+            let (current, parents) = files.split_last().context("CORRUPT_HISTORY")?;
+            let end = current.len;
+            ensure!(end >= next.end, "STALE_BINDING");
+            let from = parents.iter().map(|part| part.len).sum::<u64>() + next.end;
+            let mut pages = vec![];
+            let mut before = None;
+            let mut partial = false;
+            if end == next.end && writing {
+                // Revalidate the tail even for an in-place, same-size rewrite.
+                let page = read_window(&mut files, &entry, None)?;
+                ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+            }
+            // At most one complete in-memory scrollback (12 × 96 events).
+            if end > next.end {
+                for _ in 0..12 {
+                    let mut page = read_since(&mut files, &entry, before, from)?;
+                    ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+                    let events = page["events"].take();
+                    pages.push(serde_json::from_value::<Vec<Value>>(events)?);
+                    before = page["before"].as_u64();
+                    partial = page["partial"] == true;
+                    if before.is_none() {
+                        break;
+                    }
+                }
+            }
+            let events = pages.into_iter().rev().flatten().collect();
+            let reply_at = match &fresh.turn {
+                ObservedTurn::Completed { at, .. } if end > next.end => *at,
+                _ => None,
+            };
+            let rename = renamed.then(|| entry.title().to_owned());
+            next.entry = entry;
+            next.end = end;
+            Ok(Some(Extension {
+                next,
+                rename,
+                events,
+                reply_at,
+                partial,
+            }))
         })
         .await?
     }
@@ -647,6 +761,7 @@ impl Index {
         // A bounded line buffer also lets us skip malformed or oversized
         // records without losing the rest of a long-lived account index.
         let mut input = BufReader::new(file.take(stamp.len));
+        let mut offset = 0;
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -657,8 +772,9 @@ impl Index {
             if read == 0 {
                 break;
             }
+            offset += read as u64;
             if !line.ends_with(b"\n") && read == 64 * 1024 {
-                input.skip_until(b'\n')?;
+                offset += input.skip_until(b'\n')? as u64;
                 continue;
             }
             let Ok(row) = serde_json::from_slice::<Value>(&line) else {
@@ -673,7 +789,7 @@ impl Index {
             if let Some(Some(target)) = targets.get_mut(&id)
                 && let Some(name) = row["thread_name"].as_str().and_then(codex::thread_name)
             {
-                **target = Some(name);
+                **target = Some(NativeName { text: name, offset });
             }
         }
         self.names_stamp = Some(stamp);
@@ -870,11 +986,14 @@ impl Library {
             let fresh = verify_identity(&entry)?;
             check_source(&fresh, &data)?;
             config.project = PathBuf::from(&entry.project);
-            let page = read_page(&entry, None, &data)?;
+            let mut files = history_files(&entry, &data)?;
+            let page = read_window(&mut files, &entry, None)?;
+            let end = files.last().context("CORRUPT_HISTORY")?.len;
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(Conversation {
                 running: fresh.desktop_running(),
                 origin: Origin {
+                    end,
                     entry: entry.clone(),
                     library,
                     config: config.clone(),
@@ -1139,7 +1258,7 @@ impl Library {
                 let names = data
                     .values()
                     .filter(|e| allowed(e))
-                    .filter_map(|e| e.native_name.as_deref().map(|name| (&e.key, name)))
+                    .filter_map(|e| e.native_name.as_ref().map(|name| (&e.key, &name.text)))
                     .collect::<std::collections::BTreeMap<_, _>>();
                 result["names_revision"] = json!(digest(serde_json::to_vec(&names)?));
                 if parent.is_some() {
@@ -1521,6 +1640,14 @@ impl ArchiveCalls {
 }
 
 fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) -> Result<Value> {
+    read_since(files, entry, before, 0)
+}
+fn read_since(
+    files: &mut [HistoryFile],
+    entry: &Entry,
+    before: Option<u64>,
+    after: u64,
+) -> Result<Value> {
     let engine = entry.engine;
     let native = entry.native.as_str();
     let inherited = entry.inherited;
@@ -1534,7 +1661,10 @@ fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) ->
     }
     let end = before.unwrap_or(size);
     ensure!(end <= size && size < MEMORY_BASE, "BAD_CURSOR");
-    let floor = files[0].file.prefix_len(end, inherited.unwrap_or(0))?;
+    let floor = files[0]
+        .file
+        .prefix_len(end, inherited.unwrap_or(0))?
+        .max(after);
     // Images can occupy more than one normal page. Only widen the window
     // when even the final record would otherwise be lost. Leave room for
     // base64 expansion of an 8 MiB upload and the preceding line delimiter.
@@ -1623,6 +1753,7 @@ fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) ->
                 tools.codex(&v, next, &mut rows)
             }
         } else if !line.iter().all(u8::is_ascii_whitespace) {
+            ensure!(after == 0, "CORRUPT_HISTORY");
             malformed = true;
             skipped = true;
         }
