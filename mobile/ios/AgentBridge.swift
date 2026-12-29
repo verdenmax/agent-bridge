@@ -76,7 +76,7 @@ enum HistoryCache {
             if files.fileExists(atPath:folder.path) {try files.removeItem(at:folder)}
             return true
         }
-        guard let slot=request["slot"] as? Int, (-1..<12).contains(slot) else {throw URLError(.badURL)}
+        guard let slot=request["slot"] as? Int, (-1..<48).contains(slot) else {throw URLError(.badURL)}
         let url=folder.appendingPathComponent(String(slot))
         if op=="read" && !files.fileExists(atPath:url.path){return NSNull()}
         guard let bytes=Device.secret("history-v1") else {throw URLError(.cannotCreateFile)}

@@ -1095,6 +1095,14 @@ async def offline_history(b,link):
             async with asyncio.timeout(8):
                 while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
             assert not any('"pending"' in data or '"actions"' in data for data in files.values())
+            # Age just the older page without changing the host or phone clock.
+            def age_older(days):
+                book=json.loads(files[-1])
+                older=next(r for r in book["rows"] if r["before"] is not None)
+                older["time"]-=days*86400000
+                files[-1]=json.dumps(book)
+                return older["slot"]
+            age_older(29)
             offline=True
             await app.reload()
             await app.locator("#localHistory .settingsItem").first.click()
@@ -1121,6 +1129,14 @@ async def offline_history(b,link):
             assert requests[-1][0]["event_base"]=="0"
             await app.evaluate("loadEarlier()")
             assert requests[-1][1]["data"]["reused_events"]>0
+            stale=age_older(2)
+            await app.reload()
+            await open_log("Updated message 169.")
+            async with asyncio.timeout(5):
+                while files[stale]:await asyncio.sleep(.05)
+            assert requests[-1][1]["data"]["reused_events"]>0
+            await app.evaluate("loadEarlier()")
+            assert requests[-1][0]["event_base"]=="0"
             await b.call("revoke",peer)
             await app.evaluate("refresh({verifyScope:true})")
             await expect(app.locator("#welcome")).to_be_visible()

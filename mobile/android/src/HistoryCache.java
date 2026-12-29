@@ -18,7 +18,7 @@ import org.json.JSONObject;
 // Called on the serial local-state executor. The bridge accepts no paths.
 final class HistoryCache {
     private static final String ALIAS="bridge.history.v1";
-    private static final int LIMIT=300*1024, SLOTS=12;
+    private static final int LIMIT=300*1024, SLOTS=48;
     private static SecretKey key() throws Exception {
         KeyStore keys=KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
