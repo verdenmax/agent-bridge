@@ -351,8 +351,9 @@ async def workspace(b,root,session,other,peer,remote):
     held=root/"hold-name-index"
     held.touch()
     try:
-        receipt=await b.call("control",bound["session"],"rename","--argument","本机确认","--id","delayed-name")
-        assert receipt["state"]=="accepted",receipt
+        for i,title in enumerate(("中间名称","本机确认")):
+            receipt=await b.call("control",bound["session"],"rename","--argument",title,"--id",f"delayed-name-{i}")
+            assert receipt["state"]=="accepted",receipt
     finally:
         held.unlink()
     async def bound_title():
@@ -362,6 +363,9 @@ async def workspace(b,root,session,other,peer,remote):
     assert before["name"]=="本机确认" and not before["active_turn"]
     with names.open("a") as f:
         f.write(name_line("其他任务").replace(native,"10000000-0000-4000-8000-000000000009"))
+    assert await bound_title()=="本机确认"
+    with names.open("a") as f:
+        f.write(name_line("中间名称"))
     assert await bound_title()=="本机确认"
     # A later external rename can restore the old spelling between polls.
     with names.open("a") as f:

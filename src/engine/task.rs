@@ -230,7 +230,7 @@ impl TurnAction {
                     bail!(codex::refusal(error));
                 }
                 ensure!(response["result"].is_object(), "INVALID_RESPONSE");
-                state.name = codex::thread_name(&name);
+                state.renamed(&name);
             }
         }
         Ok(())
@@ -255,6 +255,7 @@ struct State {
     turn_commands: Option<mpsc::Sender<TurnRequest>>,
     name: Option<String>,
     indexed_name: Option<(String, usize)>,
+    pending_names: Vec<String>,
     settings: Value,
     native: Option<String>,
     observed: Value,
@@ -270,6 +271,16 @@ struct State {
     streaming: String,
 }
 impl State {
+    fn renamed(&mut self, raw: &str) {
+        self.name = codex::thread_name(raw);
+        if let Some(name) = &self.name {
+            // Keep only recent acknowledgements if the native index is unavailable.
+            if self.pending_names.len() == 16 {
+                self.pending_names.remove(0);
+            }
+            self.pending_names.push(name.clone());
+        }
+    }
     fn record(&mut self, mut event: Value) {
         if event["kind"] == "tool"
             && let Some(id) = event["id"].as_str()
@@ -321,6 +332,7 @@ impl Task {
                 turn_commands: None,
                 name: None,
                 indexed_name: None,
+                pending_names: Vec::new(),
                 native: None,
                 observed: Value::Null,
                 opening: Default::default(),
@@ -377,7 +389,20 @@ impl Task {
             && let Some(name) = library.cached_name(&self.cfg, native, self.origin.as_deref())
             && s.indexed_name.as_ref() != Some(&name)
         {
-            s.name = Some(name.0.clone());
+            // Several writes can finish before their index records arrive.
+            // Ignore only a known intermediate spelling. Native writers may
+            // coalesce edits, and a different external name wins immediately.
+            let seen = s.indexed_name.as_ref().map_or(0, |(_, count)| *count);
+            if name.1 > seen
+                && name.1 - seen < s.pending_names.len()
+                && s.name.as_ref() != Some(&name.0)
+                && let Some(i) = s.pending_names.iter().position(|n| n == &name.0)
+            {
+                s.pending_names.drain(..=i);
+            } else {
+                s.pending_names.clear();
+                s.name = Some(name.0.clone());
+            }
             s.indexed_name = Some(name);
         }
     }
@@ -926,7 +951,7 @@ impl Task {
                         _ => err,
                     })?;
                     ensure!(result.is_object(), "INVALID_RESPONSE");
-                    self.state.lock().await.name = codex::thread_name(name);
+                    self.state.lock().await.renamed(name);
                     return Ok(json!({"state":"accepted","detail":"rename"}));
                 }
                 let mut s = self.state.lock().await;
