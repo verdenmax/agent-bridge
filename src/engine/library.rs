@@ -1179,6 +1179,19 @@ impl Library {
                     .context("NO_HISTORY")?
                     .clone();
                 ensure!(allowed(&entry), "DENIED");
+                // A different client may have resumed a cold rollout between
+                // two watch reads. Don't wait for the full directory cache to
+                // expire, or keep serving its old cursor after the first append.
+                let (entry, data) = if rollout::packed(&entry.path)
+                    && tokio::fs::symlink_metadata(entry.path.with_extension(""))
+                        .await
+                        .is_ok()
+                {
+                    let updated = self.entries(cfg, true).await?;
+                    (entry.current(&updated)?, updated)
+                } else {
+                    (entry, data)
+                };
                 let (before, watch) = match op {
                     Op::Transcript { before, .. } => (*before, None),
                     Op::Watch { since, .. } => (None, Some(since.clone())),

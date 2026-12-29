@@ -250,7 +250,23 @@ async fn compressed_history() -> Result<()> {
     assert!(!branch["events"].to_string().contains("detail"));
     fs::remove_file(&child)?;
     // Codex can write the plain sibling and append before deleting .zst.
-    fs::write(&plain, format!("{data}{{}}\n"))?;
+    let appended = json!({"type":"response_item","payload":{"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"continued after thaw"}]}});
+    fs::write(&plain, format!("{data}{appended}\n"))?;
+    // The user may still have the original tab open while Codex restores the file.
+    let watch = Op::Watch {
+        session: key.clone(),
+        since: None,
+        settled: false,
+    };
+    let update = library
+        .run(&cfg, &watch, None, true, Pins::default())
+        .await?;
+    assert!(
+        update["events"]
+            .to_string()
+            .contains("continued after thaw")
+    );
     view.origin.verify().await?;
     let entries = library.entries(&cfg, true).await?;
     assert_eq!(entries.len(), 1);
