@@ -994,6 +994,10 @@ body:not(.mobile) #agents[open]{
 }
 .quotaRing:after{content:"";position:absolute;width:8px;height:8px;border-radius:2px;background:currentColor;transform:rotate(45deg)}
 .quotaRing.unknown:after{background:transparent;border:1.5px solid var(--secondary)}
+@media(forced-colors:active){
+  .railFooter .quotaRing:before{forced-color-adjust:none;background:conic-gradient(ButtonText var(--quota),GrayText 0)}
+  .railFooter .quotaRing:after{border:1.5px solid ButtonText}
+}
 #modal.navDrawer .railFooter{padding-right:var(--gutter)}
 /* A landscape keyboard can leave no room below a sticky search bar.
    Use the drawer's visible height even when the layout viewport stays tall. */

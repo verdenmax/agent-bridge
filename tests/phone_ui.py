@@ -265,6 +265,9 @@ class Device:
             await expect(page.locator(".downloadMeter")).to_contain_text("25%")
             await expect(page.locator(".downloadMeter")).to_contain_text("512.0 KiB/s")
             await capture(page,"phone-download")
+            await page.locator("#phoneReleases").click()
+            await expect(page.locator("#phoneReleases")).to_be_enabled()
+            assert self.steps.pop()==("openLink","https://github.com/verdenmax/agent-bridge/releases/tag/v0.1.0-beta.10")
             await page.get_by_text("暂停下载",exact=True).click()
             # A pause can be acknowledged while a blocking native read unwinds.
             await expect(page.locator("#dialogBody")).to_contain_text("正在暂停")

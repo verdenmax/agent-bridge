@@ -577,8 +577,9 @@ const phone=(()=>{
         offer(install);
       }
       async function follow(transfer){
-        status.textContent="正在下载并校验 "+transfer.tag+"…";
         const tag=transfer.tag;
+        link.url=releases+"/tag/"+tag;
+        status.textContent="正在下载并校验 "+tag+"…";
         let timer,finished=false;
         const pause=button("暂停下载","border wide",()=>{
           transfer.pause=native({action:"pauseUpdate",tag});

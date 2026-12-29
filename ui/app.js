@@ -71,7 +71,7 @@ Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent 
   HARNESS_WRAPPER_ONLY:"仅找到启动脚本或不完整的安装包，请检查原生程序是否已安装。",
   HARNESS_DESKTOP_ONLY:"已发现桌面应用，但没有找到可用的 Codex CLI。请安装独立版。",
   WSL_UNAVAILABLE:"未能列出 WSL 发行版，请在电脑上用 wsl --list --verbose 检查安装状态。",UNSUPPORTED:"该引擎当前不支持此操作",NATIVE_REJECTED:"引擎拒绝了此操作"});
-let catalog, modelOptions=[];
+let catalog, modelOptions=[],rejectedSelection=false;
 Object.assign(errors,{
   SHARE_FAILED:"无法分享，请检查可用空间和分享应用。",
   IMAGE_TOO_LONG:"图片过长，请选择 PDF 或分享文本。",
@@ -1434,7 +1434,9 @@ $("modelPicker").onclick=async()=>{
   }
   const id=version,rows=modelOptions,seen=sessionSettings(),allowed=has("send_with_model");
   // If the capability disappeared, offer only the action that clears the override.
-  pickers.models($("modelPicker"),allowed?rows:[],$("model"),$("effort"),seen,controls,()=>{
+  pickers.models($("modelPicker"),allowed?rows:[],$("model"),$("effort"),seen,()=>{
+    rejectedSelection=false;controls();
+  },()=>{
     // A different client can change the default without changing the catalog.
     const latest=sessionSettings();
     return version===id&&rows===modelOptions&&allowed===has("send_with_model")&&!$("modelPicker").hidden&&
@@ -1977,7 +1979,11 @@ async function checkReceipt(r,onSettled){
         updateTaskChecks();
       }
     }
-    if(r.outgoing)finishOutgoing(r,true);
+    if(r.outgoing){
+      finishOutgoing(r,true);
+      // A different draft can keep its text while losing the offered menu.
+      if(current&&attempts.get(current.session)===r)controls();
+    }
   }catch(e){if(generation!==cycle)return;r.message=failure(e);}
   finally{r.checking=null;}
   if(r.request)finishDecision(r);
@@ -2146,7 +2152,7 @@ function keepDraftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   draftModels.delete(row.session);
   if(!text||!model||catalog?.write===false||mainDraftBusy(row.session))return;
-  draftModels.set(row.session,{text,model,effort,ref:row.thread_ref||null,engine:row.engine,project:row.project});
+  draftModels.set(row.session,{text,model,effort,rejectedSelection,ref:row.thread_ref||null,engine:row.engine,project:row.project});
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
 function restoreDraftModel(row,text){
@@ -2158,9 +2164,13 @@ function restoreDraftModel(row,text){
   // Until that succeeds modelNeedsReview keeps Send disabled.
   showDraftChoice(choice);
 }
-function showDraftChoice({model,effort}){
-  $("model").add(new Option(model,model,false,true));
-  if(effort)$("effort").add(new Option(effort,effort,false,true));
+function showDraftChoice(choice){
+  const {model,effort}=choice,menu=$("model"),level=$("effort");
+  rejectedSelection=!!choice.rejectedSelection;
+  menu.value=model;
+  if(!menu.value)menu.add(new Option(model,model,false,true));
+  efforts(level,modelOptions,model,effort);
+  if(effort&&!level.value)level.add(new Option(effort,effort,false,true));
 }
 function select(row,{initialText="",initialModels,createdAtRevision,resuming=false}={}){
   $("sentNotice")?.remove();
@@ -2213,6 +2223,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
   $("cachePreview")?.remove();
+  rejectedSelection=false;
   current=row;snapshot=null;observing=null;watchError="";historyModels=null;modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
@@ -2255,13 +2266,14 @@ function observeSession(row,initialText=""){
   if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active);
 }
 function clearModelChoice(){
+  rejectedSelection=false;
   $("model").value="";efforts($("effort"),modelOptions,"");
 }
 function modelNeedsReview(){
   const id=$("model").value,level=$("effort").value;
   if(!id)return !!snapshot?.model_choice_required;
   const row=modelOptions.find(m=>m.id===id);
-  return !has("send_with_model")||!row||!!level&&!row.efforts?.includes(level);
+  return rejectedSelection||!has("send_with_model")||!row||!!level&&!row.efforts?.includes(level);
 }
 function installModels(rows){
   if(modelOptions===rows||json(modelOptions)===json(rows))return;
@@ -2586,6 +2598,7 @@ $("new").onclick=$("create").onclick=()=>taskDialog();
 $("showSessions").onclick=$("switcher").onclick=()=>workspaceMenu();
 $("commands").onclick=()=>commandMenu();
 $("model").onchange=()=>{
+  rejectedSelection=false;
   efforts($("effort"),modelOptions,$("model").value);controls();
 };
 const fitDraft=(()=>{
@@ -3018,14 +3031,22 @@ function finishOutgoing(r,late=false){
     // A resume receipt can replace the status later. Keep only the count
     // with the receipt, without retaining files or inspecting a new draft.
     if(draft.files&&(late||editing||!here))r.missingAttachments=draft.files;
+    // Invalidate the refused menu even if a new draft owns the editor.
+    // The earlier choice may only return with its own text and authority.
+    const choice=draft.pendingChoice;
+    const refused=here&&choice&&rejectsChoice(r.rejection)&&choice.guard===version&&
+      choice.writeAtStart===writeRevision&&choice.grant===catalog?.grant_revision&&has("send_with_model");
+    if(refused&&choice.offered===modelOptions){
+      retireOfferedModels(choice.offered);
+      if(editing&&$("model").value===choice.model&&
+         (r.rejection==="BAD_MODEL"||$("effort").value===(choice.effort||"")))rejectedSelection=true;
+    }
     if(r.followup){
       // The next watch may retire this form after rejection. Keep its answer
       // with the original receipt, independent of the main draft.
       keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
     }else if(here&&!editing){
-      const choice=draft.pendingChoice;
-      if(choice&&rejectsChoice(r.rejection)&&choice.guard===version&&choice.writeAtStart===writeRevision&&
-         has("send_with_model")&&retireOfferedModels(choice.offered))showDraftChoice(choice);
+      if(refused)showDraftChoice({...choice,rejectedSelection:true});
       if(draft.warning)withdrawnReview=draft.warning;
       $("text").value=draft.text;resize();
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
@@ -3141,7 +3162,7 @@ async function submit(op,reply){
   if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
   if(source.state==="history"&&resumeIssue(source,snapshot))return;
   const files=!reply&&op!=="interrupt"?selected.slice():[];
-  const guard=version,writeAtStart=writeRevision;
+  const guard=version,writeAtStart=writeRevision,grant=catalog?.grant_revision;
   const resumeGrant=source.state==="history"&&mobile&&grantKey(catalog);
   const r={id:nonce(),op,generation:cycle,message:"正在提交…",session,thread:threadKey(source),
     label:op==="interrupt"?"停止请求":text||"附件消息"};
@@ -3321,10 +3342,10 @@ async function submit(op,reply){
     dispatching.delete(r);
     const sameDraft=guard===version&&writeAtStart===writeRevision&&r.generation===cycle;
     const rejectedModel=sameDraft&&rejectsChoice(r.rejection);
-    if(!linked&&sameDraft&&args.model){
-      if(rejectedModel)retireOfferedModels(offered);
+    if(sameDraft&&args.model&&grant===catalog?.grant_revision){
+      if(!linked&&rejectedModel&&retireOfferedModels(offered))rejectedSelection=true;
       else if(r.check&&r.outgoing)
-        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart};
+        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart,grant};
     }
     finish();
     // A refused ACP request may still announce a new permission mode.
@@ -3336,7 +3357,7 @@ async function submit(op,reply){
       selected=[];
       select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});
       if(files.length&&has("upload")){selected=files;renderFiles();}
-      if(choice)showDraftChoice({model:choice,effort:level});
+      if(choice)showDraftChoice({model:choice,effort:level,rejectedSelection:rejectedModel});
       if(policy)$("reviewer").value=policy;
       if(returnToDraft)keyboardTask=version;
       controls();

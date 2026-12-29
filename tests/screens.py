@@ -1751,7 +1751,8 @@ async def check_composer(page):
         // Codex may reject a retired model without publishing a model revision.
         current={...idle,actions:[...idle.actions,"models"]};
         liveSettings=null;snapshot={events:[]};
-        for(const late of [false,true]){
+        for(const state of ["now","late","newDraft"]){
+          const late=state!=="now",editing=state==="newDraft";
           installModels([{id:"future"}]);model.value="future";model.onchange();
           const before=reads,prior=writes.length;
           rpc=async op=>{
@@ -1761,8 +1762,11 @@ async def check_composer(page):
             throw Error(op);
           };
           await submit("send");
+          if(editing){
+            $("text").value="another";model.value="future";model.onchange();
+          }
           if(late)await checkReceipt(attempts.get(id));
-          if(reads!==before||!retryModelRead()||!$("send").disabled||$("text").value!=="keep"||model.value!=="future")
+          if(reads!==before||!retryModelRead()||!$("send").disabled||$("text").value!==(editing?"another":"keep")||model.value!=="future")
             throw Error("rejected model was still sendable");
           await picker.onclick();
           if(reads!==before+1||writes.length!==prior+1||!$("choicePanel").querySelector('[data-model="next"]')||!$("send").disabled)
@@ -1770,6 +1774,7 @@ async def check_composer(page):
           pickers.close();
         }
       }finally{
+        rejectedSelection=false;
         watching=false;attempts.delete(id);
         [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;
         model.replaceChildren(...options);level.replaceChildren(...levels);level.disabled=disabled;
@@ -5804,6 +5809,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         async def check_quota_layout(page):
             # A long report must stay inside its own card in stacked and landscape layouts.
             await expect(page.locator('.quotaList [data-harness="claude"] .quotaLine small')).to_have_count(6)
+            reader=page.get_by_role("region",name="账户额度")
+            await reader.focus()
+            await expect(reader).to_be_focused()
             original=page.viewport_size
             sizes=[(320,568),(640,360),(844,390)] if page is app else [(690,480)]
             try:

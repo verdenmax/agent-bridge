@@ -118,6 +118,10 @@ const quota=(()=>{
   function open(){
     const list=el("div",null,"quotaList");
     list.setAttribute("aria-live","polite");
+    // In WebKit, a sheet with no actions below its heading otherwise
+    // offers no way to scroll through the quota windows by keyboard.
+    list.tabIndex=0;
+    list.setAttribute("role","region");list.setAttribute("aria-labelledby","dialogTitle");
     modal("账户额度",list);
     $("modal").classList.add("quotaPage");
     drawerParent(".quotaRing");
