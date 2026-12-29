@@ -124,7 +124,7 @@ const historyCache=(()=>{
       await mark();
       try{
         const clearing=[disk(peer,"clear")];
-        if(includeFiles)clearing.push(offlineFiles.erase(peer));
+        if(includeFiles)clearing.push(offlineFiles.erase(peer,true));
         const failure=(await Promise.allSettled(clearing)).find(r=>r.status==="rejected");
         if(failure)throw failure.reason;
       }

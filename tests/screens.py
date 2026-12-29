@@ -1391,7 +1391,9 @@ async def offline_history(b,link):
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
-        if action=="fileCache":return copies.call(v)
+        if action=="fileCache":
+            if fail_clear and v["op"]=="clear":return dict(ok=False,error="DEVICE_STORAGE")
+            return copies.call(v)
         if action=="shareFilePart":
             assert v["offset"]==len(shared) and v["name"]==note.name
             shared.extend(base64.b64decode(v["data"],validate=True))
@@ -1558,7 +1560,7 @@ async def offline_history(b,link):
             # Turning storage off clears all pages and survives a cold start.
             fail_clear=True
             await toggle("关闭并清空","重试清空")
-            assert files
+            assert files and json.loads(stored[None,-1])==[]
             # Simulate a process exit after the preference write, before
             # deletion succeeds. Old messages must not be mounted on restart.
             await app.reload()

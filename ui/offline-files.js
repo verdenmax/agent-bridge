@@ -65,11 +65,19 @@ const offlineFiles=(()=>{
       }
     });
   }
-  async function erase(peer){
+  async function erase(peer,retire=false){
     const s=currentStore?.peer===peer?currentStore:null;
     if(s){s.epoch++;s.clearing=true;}
     try{
-      await serial(()=>disk(peer,"clear"));
+      await serial(async()=>{
+        // Forget and opt-out also invalidate the index if the OS can only
+        // remove part of the directory. Manual file cleanup stays retryable.
+        if(retire){
+          if(s)s.rows=[];
+          await disk(peer,"write",{data:"[]"}).catch(()=>{});
+        }
+        await disk(peer,"clear");
+      });
       if(s){s.rows=[];s.failed=false;}
     }catch{
       throw Error("未能清空离线文件，请检查手机存储后重试。");
@@ -198,8 +206,8 @@ const offlineFiles=(()=>{
     return true;
   }
   function list(s,back){
-    const device=computers.title(false,s.peer);
     if(!s?.enabled||!computers.offlineReading(s.peer))return;
+    const device=computers.title(false,s.peer);
     const body=el("div",null,"cacheRows copyList");
     const usage=messageFiles.size(total(s.rows));
     if(s.failed){
