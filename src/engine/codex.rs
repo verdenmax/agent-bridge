@@ -218,6 +218,14 @@ impl Client {
             .cloned()
             .unwrap_or(Value::Null))
     }
+    // A server without turn metadata may still expose paginated items or
+    // a validated local transcript. Neither source can attest a running turn.
+    async fn history_turn(&mut self, id: &str) -> Result<Value> {
+        match self.latest_turn(id).await {
+            Err(e) if e.to_string() == "UNSUPPORTED" => Ok(Value::Null),
+            other => other,
+        }
+    }
     async fn check_ready(
         &mut self,
         cfg: &Config,
@@ -251,8 +259,9 @@ impl Client {
             );
             return Ok(());
         }
-        ensure!(ready(thread), "BUSY");
-        if thread["status"]["type"] == "systemError" {
+        ensure!(ready(original) && ready(thread), "BUSY");
+        if original["status"]["type"] == "systemError" || thread["status"]["type"] == "systemError"
+        {
             // A stale failure must not mask a new turn. Do not guess if the
             // newest turn is missing or uses an unfamiliar protocol state.
             match self.latest_turn(id).await?["status"].as_str() {
@@ -263,13 +272,21 @@ impl Client {
         }
         Ok(())
     }
-    async fn check_turn(&mut self, id: &str, expected: &str) -> Result<()> {
+    async fn check_turn(&mut self, thread: &Value, expected: &str) -> Result<()> {
+        ensure!(thread["status"]["type"] == "active", "STALE_TURN");
+        let id = thread["id"].as_str().context("STALE_BINDING")?;
         let last = self.latest_turn(id).await?;
         ensure!(
             last["status"] == "inProgress" && last["id"] == expected,
             "STALE_TURN"
         );
         Ok(())
+    }
+    async fn join_turn(&mut self, cfg: &Config, thread: &Value, expected: &str) -> Result<()> {
+        self.check_turn(thread, expected).await?;
+        let id = thread["id"].as_str().context("STALE_BINDING")?;
+        let joined = self.join_loaded(cfg, id).await?;
+        self.check_turn(&joined, expected).await
     }
     async fn join_loaded(&mut self, cfg: &Config, id: &str) -> Result<Value> {
         ensure!(
@@ -443,7 +460,8 @@ pub async fn list(cfg: &Config, observers: Option<&Observers>) -> Result<Vec<Inf
                 "observe",
             ]
         };
-        c.methods.filter(&c.instance, &mut ops);
+        c.methods
+            .filter(&c.instance, &mut ops, t["status"]["type"] == "systemError");
         let mut info = Info::new(
             "codex",
             &c.instance,
@@ -845,7 +863,9 @@ async fn recent(
     };
     let by_item = t["historyMode"] == "paginated";
     if by_item {
-        let head = c.latest_turn(t["id"].as_str().context("BAD_PAGE")?).await?;
+        let head = c
+            .history_turn(t["id"].as_str().context("BAD_PAGE")?)
+            .await?;
         if !head.is_null() {
             window.latest(&head);
         }
@@ -1034,10 +1054,12 @@ pub async fn run(
             Some(offset) => local.origin.older(offset).await?,
             None => local.page,
         };
-        let active = if t["status"]["type"] == "active" {
+        let active = if t["status"]["type"] == "active"
+            && c.methods.allows(&c.instance, "thread/turns/list")
+        {
             // Capacity errors close the socket. Only the original server can attest a live turn.
             c.reopen_reader(cfg, t).await?;
-            let last = c.latest_turn(&id).await?;
+            let last = c.history_turn(&id).await?;
             if last["status"] == "inProgress" {
                 last["id"].as_str().map(str::to_owned)
             } else {
@@ -1069,22 +1091,23 @@ pub async fn run(
         let (method, params) = control(&id, command, argument)?;
         ensure!(c.methods.allows(&c.instance, method), "UNSUPPORTED");
         let joined = c.join_loaded(cfg, &id).await?;
-        if command != "rename" || joined["status"]["type"] != "active" {
+        let renameable =
+            |t: &Value| matches!(t["status"]["type"].as_str(), Some("idle" | "active"));
+        if command != "rename" || !renameable(t) || !renameable(&joined) {
             c.check_ready(cfg, t, &joined, observers, session).await?;
         }
         let result = c.call(method, params).await?;
-        if c.legacy_review && command == "review" {
+        if command == "review" {
             ensure!(result["reviewThreadId"] == id, "UNKNOWN_RESULT");
-            observers
-                .set_review(session, Some(turn_id(&result, None)?))
-                .await;
+            let root = turn_id(&result, None)?;
+            if c.legacy_review {
+                observers.set_review(session, Some(root)).await;
+            }
         }
         return Ok(json!({"state":"accepted","detail":command}));
     }
     if let Op::Interrupt { turn, .. } = op {
-        c.check_turn(&id, turn).await?;
-        c.join_loaded(cfg, &id).await?;
-        c.check_turn(&id, turn).await?;
+        c.join_turn(cfg, t, turn).await?;
         c.call("turn/interrupt", json!({"threadId":id,"turnId":turn}))
             .await?;
         return Ok(json!({"state":"accepted","detail":turn}));
@@ -1125,11 +1148,11 @@ pub async fn run(
         }
         _ => bail!("UNSUPPORTED"),
     };
-    let joined = c.join_loaded(cfg, &id).await?;
     let expected = if let Op::Steer { turn, .. } = op {
-        c.check_turn(&id, turn).await?;
+        c.join_turn(cfg, t, turn).await?;
         Some(turn.as_str())
     } else {
+        let joined = c.join_loaded(cfg, &id).await?;
         c.check_ready(cfg, t, &joined, observers, session).await?;
         None
     };
@@ -1167,12 +1190,14 @@ pub(super) fn model_options(items: Vec<Value>) -> Vec<Value> {
         .into_iter()
         .filter(|v| v["hidden"] != true)
         .filter_map(|m| {
-            let id = m["id"].as_str()?;
+            let id = m["id"].as_str().filter(|id| model_id(id))?;
+            let mut seen = HashSet::new();
             let efforts = m["supportedReasoningEfforts"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter_map(|v| v["reasoningEffort"].as_str())
+                .filter(|e| identifier(e) && seen.insert(*e))
                 .collect::<Vec<_>>();
             Some(json!({"id":id,"name":m["displayName"].as_str().map(clean),"is_default":m["isDefault"]==true,"efforts":efforts,"default_effort":setting(&m["defaultReasoningEffort"])}))
         })

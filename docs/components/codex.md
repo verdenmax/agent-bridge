@@ -14,7 +14,7 @@ Codex 可能添加环境和项目提示。若末尾正文恰好使用同样的�
 
 ## 控制与历史分页
 
-共享终端的命令和订阅只读取 thread/read 的元数据，thread/resume 指定 excludeTurns。发送和控制查看驻留状态，追加和中断再用 thread/turns/list 读取最新一轮的 ID 与状态，limit 为 1，itemsView 为 notLoaded。会话总长度不应影响这些操作。按需加载的完整条目只用于渲染和翻页。
+共享终端的命令和订阅只读取 thread/read 的元数据，thread/resume 指定 excludeTurns。追加和中断要求两次读取都报告 active，加入前后还要用 thread/turns/list 核对同一轮次仍在执行，limit 为 1，itemsView 为 notLoaded。状态冲突时返回 STALE_TURN，不下发操作。会话总长度不应影响这些操作。按需加载的完整条目只用于渲染和翻页。
 
 写前检查遇到 WebSocket 断开或无效的状态分页时返回 CODEX_PREFLIGHT_FAILED，操作尚未发出。实际用户命令发出后丢失回执仍为 unknown，禁止自动重发。见 [SEND13/codex](../../tests/clients.py)。
 
@@ -22,7 +22,7 @@ Codex 可能添加环境和项目提示。若末尾正文恰好使用同样的�
 
 ## 轮次失败与权限回读
 
-驻留服务的 systemError 表示前一轮出错。已核实身份且共享服务完成协议握手的线程可以请求新一轮，发送前再次核对当前状态和最新一轮，只允许最新轮次为 failed、completed 或 interrupted 的请求。最新轮次缺失、状态未知或仍在执行时不发新消息。active 只接受符合当前轮次的操作，notLoaded 不进入列表，未知状态保留只读。禁止由失败回执或历史记录推断主机离线。
+驻留服务的 systemError 表示前一轮出错。发起新轮、压缩或审查时，加入前后都应为 idle 或 systemError，旧版审查特例见上文。任一次报告 systemError 都要核对最新一轮，只允许 failed、completed 或 interrupted。此时最新轮次缺失、状态未知或仍在执行时不发新消息。active 只接受符合当前轮次的操作，notLoaded 不进入列表，未知状态保留只读。禁止由失败回执或历史记录推断主机离线。
 
 共享终端用 turn/start 请求权限，重新读取已加载线程的实际设置。受管进程每轮重启，显式选择必须同时传给 thread/start 或 thread/resume 的 sandbox 和 turn/start 的 sandboxPolicy。先核对打开结果的沙箱和审批策略，拒绝不符的回读，再发消息。不得从本地选择伪造确认，也不得把临时的完全访问选项复制到新任务。见[设备授权边界](../security.md)。
 
@@ -46,7 +46,7 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 | 加入 | run | 写前再次查驻留，thread/resume 后复核原线程 ID、目录与活动轮次。上游状态仍可能在检查后改变 |
 | 派发 | Client::call | 空闲用 turn/start，忙时用带 expectedTurnId 的 turn/steer。回执中的轮次证明受理，执行结果另查 |
 
-共享终端的 turn/start 需返回非空 turn.id。共享和受管任务的 turn/steer 需返回与指定原生轮次相同的 turnId。写出后缺失或不匹配时，将命令记为 unknown，保留原 ID 查询，不追加已送达的本地回显。原生明确拒绝时按错误处理。turn/interrupt 成功可以返回空对象。
+共享终端的 turn/start 与内联 review/start 需返回非空 turn.id。内联审查还须返回本次请求的 reviewThreadId，所有服务版本都要核对。共享和受管任务的 turn/steer 需返回与指定原生轮次相同的 turnId。写出后缺失或不匹配时，将命令记为 unknown，保留原 ID 查询，不追加已送达的本地回显。原生明确拒绝时按错误处理。turn/interrupt 成功可以返回空对象。
 
 ## 独立升级的后台服务
 
@@ -81,6 +81,8 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 thread/loaded/list 只回答被查询的服务器加载了哪些线程。独立 Codex Desktop 窗口可能写同一账户的历史，却没有在这个服务器注册。查看[历史活动识别](tasks.md)了解如何展示这类任务。不能因为来源同为 vscode 就放开任意线程的加入或写入。遇到无法解析的共享服务握手不得改用另一个进程绕过。
 
 共享连接没有完整的服务端方法清单。收到与当前请求匹配的 JSON-RPC `-32601` 后，按宿主进程身份记录缺失方法，后续列表收窄对应动作。例如缺少压缩时仍可发送，缺少模型列表时仍可使用引擎默认值。缺少分页历史方法可继续使用已有只读回退。拒绝授权、忙碌和断线均不能用来推断方法缺失。
+
+缺少 thread/turns/list 时，分页线程仍可用 thread/items/list 读取消息，无法原生分页时可读已核验的本机日志。两条路径都不推断 active_turn。运行中保留实时输出与审批订阅，隐藏追加和中断。systemError 时暂不提供依赖最后轮次检查的发送、压缩、审查和改名。重新报告 idle 后恢复这些操作。
 
 读取在线历史先核对 thread/read 的元数据。paginated 线程用 thread/turns/list 只取最新一轮状态，再用 thread/items/list 按时间倒序每批最多 64 个条目。旧历史格式按完整轮次每批最多四轮。每次请求最多查 64 批，交付最多 128 条可见事件。图片按编码长度、文本附件按正文长度估算，下一条会让本页附件超过 24 MiB 时提前翻页。该上限为五路分片传输各预留最多 8 MiB，不随当前下载数量改变。首条可读记录单独超过预算时仍返回该条。查找边界和预判下一页时不解码图片，避免把本页附件挤出缓存。边界由轮次 ID、条目 ID（旧格式用轮内位置）及分段位置生成。主机仅按进程会话绑定和位置保存最近 256 个原生游标提示，不缓存正文。翻页要再次找到精确边界，缺失返回 BAD_CURSOR。
 

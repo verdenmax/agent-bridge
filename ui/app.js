@@ -77,6 +77,7 @@ Object.assign(errors,{
   CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑终端运行 codex 检查启动提示。",
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
   CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
+  BAD_PERMISSION:"当前会话没有这种权限模式，请重新选择。",
   CLAUDE_INIT_FAILED:"Claude Code 启动时通信中断，消息未发送。请检查电脑上的 CLI。",
   CLAUDE_INIT_TIMEOUT:"Claude Code 初始化超时，消息未发送。请稍后重试。",
   CLAUDE_UNSUPPORTED_PROTOCOL:"Claude Code 没有确认控制协议，消息未发送。请检查 CLI。",
@@ -1084,7 +1085,13 @@ async function stream(session,active){
     }
   }
 }
-$("modelPicker").onclick=()=>{
+$("modelPicker").onclick=async()=>{
+  if(retryModelRead()){
+    const id=version;
+    await retryMissingModels();
+    if(version!==id||!sessionReady()||$("modelPicker").disabled)return;
+    if(retryModelRead()&&!$("model").value)return flash("仍无法读取模型，请稍后重试。");
+  }
   const id=version,rows=modelOptions,seen=sessionSettings(),allowed=has("send_with_model");
   // If the capability disappeared, offer only the action that clears the override.
   pickers.models($("modelPicker"),allowed?rows:[],$("model"),$("effort"),seen,controls,()=>{
@@ -1092,7 +1099,7 @@ $("modelPicker").onclick=()=>{
     const latest=sessionSettings();
     return version===id&&rows===modelOptions&&allowed===has("send_with_model")&&!$("modelPicker").hidden&&
       !$("modelPicker").disabled&&seen.model===latest.model&&seen.effort===latest.effort;
-  },modelNeedsReview());
+  },modelNeedsReview(),!!snapshot?.model_choice_required);
 };
 $("policy").onclick=()=>{
   const id=version,mode=$("reviewer");
@@ -1117,7 +1124,7 @@ function syncPickers(ready,lock){
   const review=sent?.reviewer&&(sent.sending||!mode.value)?sent.reviewer:"";
   policy.hidden=!review&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","mode","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
-  const canSelect=!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
+  const canSelect=retryModelRead()||!snapshot?.active_turn&&(!!$("model").value||has("send_with_model")&&modelOptions.length>0);
   trigger.hidden=!model&&!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
   // An override is for our next message. Another device can start a different turn first.
@@ -1135,7 +1142,10 @@ function syncPickers(ready,lock){
 
   policy.classList.toggle("awaitingSettings",!!review);
   trigger.classList.toggle("awaitingSettings",!!model);
-  pickers.label(trigger,modelOptions,model?{value:model.model}:canSelect?$("model"):{value:""},
+  if(retryModelRead()&&!$("model").value){
+    trigger.title="重新读取模型";
+    syncPlainText(trigger,trigger.title);
+  }else pickers.label(trigger,modelOptions,model?{value:model.model}:canSelect?$("model"):{value:""},
     model?{value:model.effort}:$("effort"),observed,!!model);
   const description=(model?"已请求模型":canSelect?"选择模型和推理强度":"当前模型")+" · "+trigger.title;
   if(trigger.getAttribute("aria-label")!==description)trigger.setAttribute("aria-label",description);
@@ -1702,7 +1712,7 @@ function clearModelChoice(){
 }
 function modelNeedsReview(){
   const id=$("model").value,level=$("effort").value;
-  if(!id)return false;
+  if(!id)return !!snapshot?.model_choice_required;
   const row=modelOptions.find(m=>m.id===id);
   return !has("send_with_model")||!row||!!level&&!row.efforts?.includes(level);
 }
@@ -1719,11 +1729,14 @@ function installModels(rows){
   if(level&&!$("effort").value)$("effort").add(new Option(level,level,false,true));
 }
 // A cold catalog probe can start a CLI. Retry only on an explicit user action.
+function retryModelRead(){
+  return modelReadFailed===version&&has("models")&&!modelOptions.length&&current.state!=="history"&&!snapshot?.active_turn;
+}
 function retryMissingModels(){
   if(has("models")&&current.state!=="history"&&!modelOptions.length&&!firstDraft)
     return models(current.session,version);
 }
-let loadingModelsFor;
+let loadingModelsFor,modelReadFailed;
 async function models(session,id){
   if(!has("models")||loadingModelsFor===id)return;
   loadingModelsFor=id;
@@ -1731,10 +1744,16 @@ async function models(session,id){
   try{
     const list=await rpc("models",{session});
     if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
+    modelReadFailed=undefined;
     catalogModel=list.current||"";
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
-  }catch{/* The engine may not expose a catalog while busy. */}
+  }catch{
+    if(id===version&&requested===snapshot?.model_revision&&!modelOptions.length){
+      modelReadFailed=id;
+      controls();
+    }
+  }
   finally{
     if(loadingModelsFor===id){
       loadingModelsFor=undefined;
@@ -1785,10 +1804,14 @@ async function watch(session,active,initialText=""){
         if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&observed?.model&&
           !sameReading(observed,liveSettings||snapshot?.engine_settings))
           liveSettings={...observed};
-        const changedOptions=data.snapshot.model_revision!==snapshot?.model_revision||
+        const changedCatalog=data.snapshot.model_revision!==snapshot?.model_revision;
+        const changedOptions=changedCatalog||
           current.engine==="antigravity"&&observed?.model&&
             (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
+        // An outdated list cannot validate a draft. Keep the requested value
+        // until the new catalog confirms it or the user explicitly clears it.
+        if(changedCatalog)installModels([]);
         if(changedOptions)models(session,version);
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         else if(resolving?.length&&snapshot.pending?.length)
@@ -1829,10 +1852,11 @@ async function watch(session,active,initialText=""){
 function reconcileReviewer(row){
   const menu=$("reviewer");
   if(!menu.value||row.actions.includes(menu.dataset.intent||"reviewer"))return;
-  // While a turn is stopping Codex can temporarily offer only history
-  // and models. This list says nothing about the next turn's grants.
-  const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY";
-  if(paused&&!row.actions.some(a=>["stream","reviewer","send"].includes(a)))return;
+  // Observation may continue when a shared thread temporarily cannot accept
+  // a turn. Actual grant changes are handled independently by refresh.
+  const paused=row.state==="active"||row.readonly_reason==="WRITER_BUSY"||
+    row.engine==="codex"&&row.actions.includes("stream");
+  if(paused&&!row.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
   menu.value="";
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
@@ -2627,10 +2651,29 @@ async function submit(op,reply){
       sidebar?.load();
     }
   }catch(e){
-    if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
+    if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","BAD_MODEL","BAD_EFFORT","BAD_PERMISSION","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
       r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;
     }else{r.message=checkReason(e);r.check=true;}
-  }finally{dispatching.delete(r);finish();if(r.generation===cycle)refresh();}
+  }finally{
+    dispatching.delete(r);finish();
+    if(linked&&guard===version&&writeAtStart===writeRevision&&r.generation===cycle&&
+        ["BAD_MODEL","BAD_EFFORT"].includes(r.rejection)&&(!resumeGrant||resumeGrant===grantKey(catalog))){
+      // Resume succeeded. The verified binding now owns the authoritative
+      // model list. Follow it with the restored draft, without resubmitting.
+      const files=selected,choice=$("model").value,level=$("effort").value,policy=$("reviewer").value;
+      selected=[];
+      select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});
+      if(files.length&&has("upload")){selected=files;renderFiles();}
+      if(choice){
+        $("model").add(new Option(choice,choice,false,true));
+        if(level)$("effort").add(new Option(level,level,false,true));
+      }
+      if(policy)$("reviewer").value=policy;
+      if(returnToDraft)keyboardTask=version;
+      controls();
+    }
+    if(r.generation===cycle)refresh();
+  }
 }
 function sendAction(){return snapshot?.active_turn&&has("steer")?"steer":"send";}
 $("send").onclick=()=>submit(sendAction());

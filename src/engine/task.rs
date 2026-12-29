@@ -18,15 +18,19 @@ pub async fn attached(cfg: &Config, engine: &str, id: &str) -> Result<Option<Inf
     };
     Ok(result)
 }
+fn claude_aliases() -> Vec<Value> {
+    vec![
+        json!({"id":"opus","efforts":["low","medium","high","xhigh","max"]}),
+        json!({"id":"sonnet","efforts":["low","medium","high"]}),
+        json!({"id":"haiku","efforts":[]}),
+    ]
+}
+
 pub async fn models(cfg: &Config, engine: &str, acp: &[Value]) -> Result<Vec<Value>> {
     Ok(match engine {
         // Browsing the catalog must still work when one CLI is offline.
         "codex" => codex_models(cfg).await.unwrap_or_default(),
-        "claude" => vec![
-            json!({"id":"opus","efforts":["low","medium","high","xhigh","max"]}),
-            json!({"id":"sonnet","efforts":["low","medium","high"]}),
-            json!({"id":"haiku","efforts":[]}),
-        ],
+        "claude" => claude_aliases(),
         "antigravity" => acp.to_vec(),
         _ => bail!("BAD_HARNESS"),
     })
@@ -87,6 +91,13 @@ impl<'a> Selection<'a> {
             effort,
         } = self;
         ensure!(ENGINES.contains(&engine), "BAD_HARNESS");
+        // The SDK's default entry means omitting both CLI flags. Never pass
+        // the literal string or fall back after rejecting a named selection.
+        let model = if engine == "claude" && model == "default" {
+            ""
+        } else {
+            model
+        };
         if model.is_empty() {
             ensure!(effort.is_empty(), "BAD_EFFORT");
         } else if engine != "antigravity" || advertised.is_some() {
@@ -102,6 +113,18 @@ impl<'a> Selection<'a> {
         }
         Ok(json!({"harness":engine,"model":model,"effort":effort}))
     }
+}
+
+fn validate_settings(models: &[Value], settings: &Value) -> Result<()> {
+    let model = settings["model"].as_str().unwrap_or_default();
+    if model.is_empty() {
+        return Ok(());
+    }
+    validate_model(
+        models,
+        model,
+        settings["effort"].as_str().unwrap_or_default(),
+    )
 }
 
 fn validate_model(models: &[Value], model: &str, effort: &str) -> Result<()> {
@@ -447,23 +470,34 @@ impl Task {
                 },
             )
         } else {
-            let choices = timeout(
+            let mut choices = timeout(
                 Duration::from_secs(10),
-                initialize_claude(&mut input, &mut output),
+                initialize_claude(
+                    &mut input,
+                    &mut output,
+                    native,
+                    self.fork.as_ref().map(|p| p.native()),
+                ),
             )
             .await
-            .context("CLAUDE_INIT_TIMEOUT")??;
+            .context("CLAUDE_INIT_TIMEOUT")??
+            .unwrap_or_else(claude_aliases);
             let mut s = self.state.lock().await;
-            s.model_revision = choices.as_deref().map(compat::model_revision);
-            s.claude_models = choices.map(Arc::from);
-            let model = options.settings["model"].as_str().unwrap_or_default();
-            if let Some(list) = s.claude_models.as_deref().filter(|_| !model.is_empty()) {
-                validate_model(
-                    list,
-                    model,
-                    options.settings["effort"].as_str().unwrap_or_default(),
-                )?;
+            let checked = validate_settings(&choices, &options.settings);
+            // Only a deliberate selection can clear an unavailable override.
+            if s.settings["model"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+                && (checked.is_err() || validate_settings(&choices, &s.settings).is_err())
+            {
+                choices.insert(
+                    0,
+                    json!({"id":"default","name":"引擎默认","efforts":[],"reset":true}),
+                );
             }
+            s.model_revision = Some(compat::model_revision(&choices));
+            s.claude_models = Some(choices.into());
+            checked?;
             None
         };
         Ok((child, input, output, thread))
@@ -635,6 +669,12 @@ impl Task {
                 v["current_model"] = s.settings["model"].clone();
                 if let Some(revision) = &s.model_revision {
                     v["model_revision"] = json!(revision);
+                    if s.claude_models
+                        .as_deref()
+                        .is_some_and(|rows| validate_settings(rows, &s.settings).is_err())
+                    {
+                        v["model_choice_required"] = json!(true);
+                    }
                 }
                 v["stop_reason"] = json!(s.stopped);
                 v["usage"] = s.usage.clone();
@@ -984,17 +1024,11 @@ impl Task {
                     _ => {
                         let mut s = self.state.lock().await;
                         if let Some(id) = v["session_id"].as_str().filter(|id| !id.is_empty()) {
-                            Uuid::parse_str(id)?;
-                            ensure!(
-                                self.fork
-                                    .as_ref()
-                                    .is_none_or(|parent| parent.native() != id),
-                                "STALE_BINDING"
-                            );
-                            ensure!(
-                                s.native.as_deref().is_none_or(|prev| prev == id),
-                                "STALE_BINDING"
-                            );
+                            confirm_claude_id(
+                                id,
+                                s.native.as_deref(),
+                                self.fork.as_ref().map(|p| p.native()),
+                            )?;
                             if s.native.is_none() {
                                 s.native = Some(id.to_owned());
                                 self.thread_ready.notify_waiters();
@@ -1249,11 +1283,23 @@ async fn read_models(w: &mut ChildStdin, r: &mut BufReader<ChildStdout>) -> Resu
     Ok(rows)
 }
 
+fn confirm_claude_id(id: &str, native: Option<&str>, parent: Option<&str>) -> Result<()> {
+    let parsed = Uuid::parse_str(id).context("STALE_BINDING")?;
+    ensure!(
+        parent.is_none_or(|old| Uuid::parse_str(old).ok() != Some(parsed))
+            && native.is_none_or(|prior| prior == id),
+        "STALE_BINDING"
+    );
+    Ok(())
+}
+
 // SDK control traffic stays on the same subprocess as the subsequent user turn.
 // Do not write a prompt or accept callback requests before the correlated ACK.
 async fn initialize_claude(
     w: &mut ChildStdin,
     r: &mut BufReader<ChildStdout>,
+    native: Option<&str>,
+    parent: Option<&str>,
 ) -> Result<Option<Vec<Value>>> {
     let id = Uuid::new_v4().to_string();
     put(
@@ -1263,10 +1309,21 @@ async fn initialize_claude(
     .await
     .context("CLAUDE_INIT_FAILED")?;
     let mut buf = Vec::new();
+    let mut announced = native.map(str::to_owned);
     loop {
         let frame = read_frame(r, &mut buf, 16 << 20)
             .await
             .context("CLAUDE_INIT_FAILED")?;
+        // Some CLI profiles announce the native session before acknowledging
+        // the SDK handshake. A conflicting announcement must stop the prompt.
+        if frame["type"] == "system"
+            && frame["subtype"] == "init"
+            && let Some(id) = frame.get("session_id")
+        {
+            let id = id.as_str().context("STALE_BINDING")?;
+            confirm_claude_id(id, announced.as_deref(), parent)?;
+            announced = Some(id.into());
+        }
         if matches!(frame["type"].as_str(), Some("system" | "keep_alive")) {
             continue;
         }

@@ -267,7 +267,7 @@ impl Host {
             && item
                 .actions
                 .iter()
-                .any(|s| matches!(*s, "send" | "steer" | "interrupt"))
+                .any(|s| matches!(*s, "send" | "steer" | "interrupt" | "observe"))
         {
             item.actions.push("stream");
             let input = item.actions.contains(&"send") || item.actions.contains(&"steer");
@@ -1379,6 +1379,7 @@ impl Host {
                         | "BAD_MODEL"
                         | "BAD_HARNESS"
                         | "BAD_EFFORT"
+                        | "BAD_PERMISSION"
                         | "HARNESS_UNAVAILABLE"
                         | "HARNESS_DENIED"
                         | "HARNESS_START_FAILED"

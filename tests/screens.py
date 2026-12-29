@@ -977,15 +977,23 @@ async def check_composer(page):
         current={...idle,engine:"claude",actions:["history","models","send","send_with_model"]};
         let reads=0;
         snapshot={events:[]};
+        installModels([{id:"old",efforts:["high"]}]);
+        model.value="old";model.onchange();level.value="high";$("text").value="keep";
         rpc=op=>{
           if(op==="watch")return Promise.resolve({snapshot:{events:[],model_revision:"next"}});
           if(op!=="models")throw Error(op);
-          return ++reads===1?new Promise(resolve=>{release=resolve;}):Promise.resolve({models:["future"]});
+          if(++reads===1)return new Promise(resolve=>{release=resolve;});
+          if(reads===2)return Promise.reject(Error("DISCONNECTED"));
+          return Promise.resolve({models:["future"]});
         };
         const cold=models(id,version);
         watching=true;watch(id,()=>watching);await Promise.resolve();watching=false;
         release({models:["stale"]});await cold;await Promise.resolve();
-        if(reads!==2||modelOptions[0]?.id!=="future")throw Error("stale negotiated models");
+        if(reads!==2||modelOptions.length||!retryModelRead()||!$("send").disabled||picker.disabled)
+          throw Error("stale negotiated models");
+        await retryMissingModels();
+        if(reads!==3||modelOptions[0]?.id!=="future"||model.value!=="old"||level.value!=="high"||
+          $("text").value!=="keep"||!$("send").disabled)throw Error("lost draft on model retry");
       }finally{
         watching=false;attempts.delete(id);
         [current,snapshot,liveSettings,catalog,rpc,refresh,modelOptions,selected,online,streamReady,watchError,$("text").value]=saved;

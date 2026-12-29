@@ -230,7 +230,7 @@ impl View {
     fn update(&mut self, v: &Value) {
         let kind = v["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
-            "config_option_update" => self.options = Options::read(v),
+            "config_option_update" => self.options = self.options.updated(v),
             "current_mode_update" => {
                 self.options.mode = v["currentModeId"]
                     .as_str()

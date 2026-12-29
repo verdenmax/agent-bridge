@@ -21,24 +21,49 @@ request=json.loads(sys.stdin.readline())
 assert request["type"]=="control_request" and request["request"]["subtype"]=="initialize"
 mode=Path("sdk-mode").read_text()
 cid="wrong" if mode=="mismatch" else request["request_id"]
-choices=[dict(value="sonnet",supportsEffort=True,supportedEffortLevels=["low"]),dict(value="future")]
+if mode=="identity":
+    print(json.dumps(dict(type="system",subtype="init",session_id="invalid")),flush=True)
+choices=[dict(value="sonnet",supportsEffort=True,supportedEffortLevels=["low"]),
+         dict(value="opus[1m]",supportedEffortLevels=["low","low","medium","high","xhigh","max"])]
 result=dict(request_id=cid,subtype="success",response=dict(models=choices,account="private"))
 print(json.dumps(dict(type="control_response",response=result)),flush=True)
 if sys.stdin.readline():
-    Path("unexpected-turn").touch()
+    if mode!="recover":
+        Path("unexpected-turn").touch()
+        sys.exit(1)
+    assert sys.argv[sys.argv.index("--model")+1]=="opus[1m]"
+    assert sys.argv[sys.argv.index("--effort")+1]=="max"
+    sid="d017604f-d6ac-43a8-b442-00d443d88723"
+    print(json.dumps(dict(type="system",subtype="init",session_id=sid,model="opus[1m]")),flush=True)
+    print(json.dumps(dict(type="result",subtype="success",session_id=sid)),flush=True)
 """)
     binary.chmod(0o700)
-    for case,reason in [("mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),("narrow","BAD_EFFORT")]:
+    for case,reason in [("mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),
+                        ("identity","STALE_BINDING"),("narrow","BAD_EFFORT")]:
         (root/"sdk-mode").write_text(case)
         op=("send",key,"never delivered","--id","sdk-"+case)
         receipt=await b.call(*op)
         assert (receipt["state"],receipt["detail"])==("rejected",reason),receipt
         assert await b.call(*op)==receipt and not (root/"unexpected-turn").exists()
     history=await b.call("history",key)
-    assert not history["events"] and history["model_revision"]
+    assert not history["events"] and history["model_revision"] and history["model_choice_required"]
     models=await b.call("models",key)
-    assert models["options"]==[dict(id="sonnet",efforts=["low"]),dict(id="future",efforts=[])]
+    reset,*choices=models["options"]
+    assert reset["reset"] and reset["id"]=="default"
+    assert choices==[dict(id="sonnet",efforts=["low"]),
+                     dict(id="opus[1m]",efforts=["low","medium","high","xhigh","max"])]
     assert "private" not in str(models)
+    (root/"sdk-mode").write_text("recover")
+    op=("send",key,"recover","--model","opus[1m]","--effort","max","--id","sdk-recover")
+    receipt=await b.call(*op)
+    assert receipt["state"]=="submitted" and receipt==await b.call(*op),receipt
+    for _ in range(100):
+        history=await b.call("history",key)
+        if not history.get("active_turn"):
+            break
+        await asyncio.sleep(.02)
+    assert history["stop_reason"]=="completed" and not history.get("model_choice_required"),history
+    assert history["settings"]["model"]=="opus[1m]"
     binary.unlink()
 
 
@@ -519,6 +544,9 @@ async def acp_options(b,remote,root):
     initial=(await remote("history",key))["model_revision"]
     mode=("control",key,"mode","--argument","plan","--id","plan")
     await remote(*mode,error="DENIED")
+    denied=await b.call("control",key,"mode","--argument","accept-edits","--id","absent-mode")
+    assert (denied["state"],denied["detail"])==("rejected","BAD_PERMISSION")
+    assert denied==await b.call("status","absent-mode")
     assert (await b.call(*mode))["state"]=="accepted"
     result=await remote("send",key,"try","--model","b","--effort","high","--id","level")
     assert result["state"]=="submitted",result
@@ -539,6 +567,36 @@ async def acp_options(b,remote,root):
     assert "compact" in row["actions"] and "review" not in row["actions"] and "mode" not in row["actions"]
     await remote("control",key,"compact","--id","compact-options")
     await b.until(key,lambda s:not s["active_turn"] and "/compact b high plan" in str(s))
+    await b.call("close",key)
+
+    # The second acknowledgement confirms high but switches back to a.
+    gate.write_text("model-drift")
+    key=(await b.call("new"))["session"]
+    selection=("--model","b","--effort","high")
+    op=("send",key,"wrong-model",*selection,"--id","drift")
+    rejected=await remote(*op)
+    assert (rejected["state"],rejected["detail"])==("rejected","NATIVE_REJECTED")
+    assert rejected==await remote("status","drift")==await remote(*op)
+    state=await remote("history",key)
+    assert not state["offline"] and not state["events"] and state["current_model"]=="a"
+    assert state["engine_settings"]["effort"]=="high"
+    assert "wrong-model" not in (root/"calls").read_text()
+    failed=await b.call("create","--harness","antigravity",*selection,"--id","drift-create")
+    assert (failed["state"],failed["detail"])==("rejected","NATIVE_REJECTED")
+    await remote("send",key,"retry-model",*selection,"--id","drift-retry")
+    await b.until(key,lambda s:not s["active_turn"] and "retry-model b high default" in str(s))
+    await b.call("close",key)
+
+    # Both the mode receipt and a later update omit the separate legacy catalog.
+    gate.write_text("legacy-mode")
+    key=(await b.call("new"))["session"]
+    before=await remote("models",key)
+    assert before["current"]=="a" and before["models"]==["a","b"]
+    await b.call("control",key,"mode","--argument","plan","--id","legacy-plan")
+    assert await remote("models",key)==before
+    await remote("send",key,"mixed","--model","b","--id","legacy-send")
+    await b.until(key,lambda s:not s["active_turn"] and "mixed b low plan" in str(s))
+    assert await remote("models",key)==dict(before,current="b")
     await b.call("close",key)
     gate.unlink()
 

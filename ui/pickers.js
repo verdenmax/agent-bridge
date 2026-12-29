@@ -143,7 +143,7 @@ const pickers=(()=>{
     }
     if(!trigger.hasAttribute("aria-haspopup"))trigger.setAttribute("aria-haspopup","dialog");
   }
-  function models(trigger,rows,model,effort,observed,change,allowed,reselect=false){
+  function models(trigger,rows,model,effort,observed,change,allowed,reselect=false,requireChoice=false){
     begin(trigger,allowed);
     const current=()=>selection(rows,model,effort,observed);
     function choose(id,level=""){
@@ -161,7 +161,8 @@ const pickers=(()=>{
       const fallback=selection(rows,{value:""},null,observed);
       const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):
         observed?"沿用当前会话的设置":"由引擎根据项目设置决定";
-      const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
+      const choices=rows.some(m=>m.reset)&&requireChoice?
+        []:[row(rows.some(m=>m.reset)?"沿用当前会话":"默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
         const option=row(displayName(m.id,m.name),null,()=>{
           // Keep only an explicit, supported level. An observed default is

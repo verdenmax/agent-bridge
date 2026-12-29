@@ -64,7 +64,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
 | `status` | id | 查询同设备提交。远端授权必须仍然有效且目标一致 |
 | `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。已受管的同一原生会话返回 BUSY。不能传桥接 session 引用 |
-| `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话。version 是 ACP 自报版本，managed 表示 Bridge 接受该版本，resume 和 fork 同时要求对应原生能力。history 表示当前版本支持列表及回放，steer 表示支持轮中追加。登录状态单独核对 |
+| `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话。version 是 ACP 自报版本，managed 表示当前连接通过协议握手，resume 和 fork 同时要求对应原生能力。history 表示当前连接支持列表及回放，steer 表示支持轮中追加。登录状态单独核对 |
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
 | `close` | session | 仅本机断开 Bridge 管理的空闲或失联绑定，成功返回 closed 为 true。唯一匹配到历史时附带 history 行。拒绝关闭原终端或活动任务 |
 | `address` | 无 | 本机输出 Iroh 地址对象。可用 CLI 全局 --qr 渲染 |
@@ -166,6 +166,8 @@ resolve 只接受当前设备有权处理的原始请求。存在 pending[].deci
 Codex 的 send 可选 `permission`，与仅切换审批人的 `reviewer` 互斥。user 与 auto_review 请求工作区写入、按需审批及相应审批人。Windows 沙箱未配置或需要更新时，改用 readOnly，保留按需审批。full_access 请求完全访问、不发起审批。仅在 actions 含 permission 时提供预设。远程还需整机、写入、决策和单独的 sandbox 授权。catalog、scope_only 和 devices 的 sandbox 是设备授权，engine_settings.sandbox 是引擎观察值。两者不相互推导。Codex 返回 CODEX_PERMISSION_UNCONFIRMED 表示无法核实沙箱可用性或引擎未确认请求的权限，消息尚未发送。
 
 受管 Claude 和 ACP 的 history 与 watch 快照可带 `model_revision`。这是当前模型选项的变化标记。标记发生改变时重新读取 `models`，丢弃此前尚在途的旧目录。缺少该字段的主机仍可按原有方式读取。模型标记不代表授权。
+
+受管 Claude 的已保存选项失效时，快照返回 `model_choice_required: true`。客户端需让用户明确选择目录中的模型，或选择带 `reset: true` 的 `default` 项，下一次发送省略模型与强度。保留草稿，不能自行改选。若新进程的目录再次变化，`BAD_MODEL`、`BAD_EFFORT` 表示派发前拒绝。ACP 拒绝所选权限模式时用 `BAD_PERMISSION`。
 
 list 中的 state 和 actions 分别表达运行状态与可用操作。协议协商以当前连接为准。缺少可选能力时移除相关操作。共享 Codex 的服务方法缺失可能在第一次调用后才可确认。客户端仍必须依据 actions 和授权决定可用操作。
 

@@ -76,7 +76,7 @@ flowchart TD
 
 ### [Codex](components/codex.md)
 
-已有终端只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。先检查套接字对端用户，再用进程身份与原生 thread ID 形成绑定。Linux 和 WSL2 将系统启动 ID、PID 和进程启动计数组合，macOS 使用 PID 和微秒级进程启动时间，Windows 向 Winsock 查询对端 PID 并结合进程创建时间。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史先用 thread/read 核对身份，再用 thread/turns/list 分页。旧服务不提供完整页时回退到含轮次的 thread/read。发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
+已有终端只连接 `$CODEX_HOME/app-server-control/app-server-control.sock`。先检查套接字对端用户，再用进程身份与原生 thread ID 形成绑定。Linux 和 WSL2 将系统启动 ID、PID 和进程启动计数组合，macOS 使用 PID 和微秒级进程启动时间，Windows 向 Winsock 查询对端 PID 并结合进程创建时间。分页读取驻留 ID，按 ID 读取轻量元数据，排除非交互线程和没有标题及预览的空闲预加载线程。实测原版 TUI 的 source 可能是 vscode，需结合 originator=codex-tui。历史先用 thread/read 核对身份，再用 thread/turns/list 分页。若不支持轮次分页，只读历史可回退到同一项目、同一线程的已核验日志。缺少当前轮次证据时不提供追加和停止。发言前再次验证驻留和 thread/resume 返回的身份。忙时追加带 expectedTurnId。新消息选模型前读取目标提供商的目录。普通操作使用短连接，手动订阅审批使用限时连接，关闭本客户端不会调用 daemon stop。存在原生状态在校验后变化的竞态。
 
 ### [Claude Code](components/claude.md)
 

@@ -35,8 +35,10 @@ model = "a"
 def config():
     def select(key,current,values):
         return dict(id=key,type="select",currentValue=current,options=[dict(value=v,name=v) for v in values])
-    result=[select("model",model,["a","b"]),select("mode",access,["default","plan","auto"])]
-    if model=="b":result.append(select("thought_level",strength,["low","high"]))
+    permission=select("mode",access,["default","plan","auto"])
+    if mode=="legacy-mode":return [permission]
+    result=[select("model",model,["a","b"]),permission]
+    if model=="b" or mode=="model-drift":result.append(select("thought_level",strength,["low","high"]))
     return result
 
 strength,access="low","default"
@@ -98,18 +100,22 @@ for line in sys.stdin:
                 sid=p["sessionId"]
         elif "sessionId" in p:
             sid=p["sessionId"]
-        if mode=="options":
+        if mode in ("options","model-drift"):
             event("available_commands_update",availableCommands=[dict(name="compact"),dict(name="unrelated")])
             output(id=key,result=dict(sessionId=sid,configOptions=config()))
             continue
-        output(id=key,result=dict(sessionId=sid,models=dict(currentModelId=model,
-                                availableModels=[dict(modelId=m) for m in ("a","b")])))
+        result=dict(sessionId=sid,models=dict(currentModelId=model,
+                    availableModels=[dict(modelId=m) for m in ("a","b")]))
+        if mode=="legacy-mode":result["configOptions"]=config()
+        output(id=key,result=result)
     elif method=="session/set_config_option":
         choice=next(r for r in config() if r["id"]==p["configId"])
         assert p["sessionId"]==sid and p["value"] in [o["value"] for o in choice["options"]]
         if p["configId"]=="mode":access=p["value"]
         if p["configId"]=="model":model=p["value"]
-        if p["configId"]=="thought_level":strength=p["value"]
+        if p["configId"]=="thought_level":
+            strength=p["value"]
+            if mode=="model-drift":model="a"
         output(id=key,result=dict(configOptions=config()))
     elif method == "session/set_model":
         if mode=="lost-model": sys.exit(1)
@@ -153,7 +159,9 @@ for line in sys.stdin:
             output(id=911,method="elicitation/create",params=dict(sessionId=sid,mode="form",message="Choose",
                 requestedSchema=dict(type="object",properties={field:dict(type="string",enum=["red","blue"])},required=[field])))
             continue
-        if mode=="options":
+        if mode=="legacy-mode":
+            event("config_option_update",configOptions=config())
+        if mode in ("options","model-drift","legacy-mode"):
             event("plan",entries=[dict(content="Read",status="in_progress",priority="high")])
             event("plan",entries=[dict(content="Read",status="completed",priority="high")])
             event("usage_update",used=77,size=1000)

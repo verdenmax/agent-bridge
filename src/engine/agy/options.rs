@@ -38,10 +38,22 @@ fn value(v: &Value) -> Option<String> {
 
 impl Options {
     pub fn read(v: &Value) -> Self {
+        Self::default().updated(v)
+    }
+    pub fn updated(&self, v: &Value) -> Self {
         let configs = &v["configOptions"];
         let modern = select(configs, "model");
         let (current, entries, key) = if let Some(model) = modern {
             (value(&model["currentValue"]), choices(model), "value")
+        } else if !self.modern
+            && v.get("models").is_none()
+            && configs
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(|row| row["id"] != "model"))
+        {
+            // A legacy model catalog is separate from configOptions. A mode
+            // update can replace the latter without withdrawing the former.
+            (self.current.clone(), self.models.iter().collect(), "id")
         } else {
             let models = &v["models"];
             (
@@ -111,10 +123,9 @@ impl Options {
                 json!({"sessionId":id,"configId":key,"value":wanted}),
             )
             .await?;
-        let options = Self::read(&v);
         let observed = select(&v["configOptions"], key).context("BAD_ACP")?;
         ensure!(observed["currentValue"] == wanted, "BAD_ACP");
-        *self = options;
+        *self = self.updated(&v);
         Ok(())
     }
     pub async fn apply(&mut self, p: &mut Pipe, id: &str, model: &str, effort: &str) -> Result<()> {
@@ -139,6 +150,9 @@ impl Options {
             );
             if self.effort.as_deref() != Some(effort) {
                 self.change(p, id, "thought_level", effort).await?;
+                // The effort acknowledgement replaces all options, including
+                // the model confirmed one RPC earlier. Keep the new observation.
+                ensure!(self.current.as_deref() == Some(model), "NATIVE_REJECTED");
             }
         }
         Ok(())
