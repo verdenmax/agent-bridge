@@ -260,7 +260,12 @@ impl Timeline {
             }
             self.tools.insert(id.to_owned(), self.first + n as u64);
         }
-        if n == 128 {
+        self.import(event);
+    }
+    // Persisted events have already been paired by the archive reader.
+    // They cannot complete the managed driver's current reply or tool.
+    fn import(&mut self, event: Value) {
+        if self.tail.len() == 128 {
             let evicted = self.tail.remove(0);
             let size = serde_json::to_vec(&evicted).unwrap().len();
             self.older.push_back((evicted, size));

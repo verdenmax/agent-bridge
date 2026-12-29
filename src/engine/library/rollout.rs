@@ -58,6 +58,58 @@ impl Prefix {
     }
 }
 
+// A paginated fork freezes only the referenced prefix of its parent. Keep
+// one digest per observed boundary, independent of later parent activity.
+pub(super) struct Bookmark {
+    parent: String,
+    end: u64,
+    proof: std::sync::Mutex<Option<(Stamp, [u8; 32])>>,
+}
+impl Bookmark {
+    pub fn new(parent: String, end: u64) -> Self {
+        Self {
+            parent,
+            end,
+            proof: Default::default(),
+        }
+    }
+    pub fn identity(&self) -> (&str, u64) {
+        (&self.parent, self.end)
+    }
+    pub fn parent<'a>(&self, rows: &'a Entries) -> Option<&'a Entry> {
+        rows.values()
+            .find(|p| p.engine == "codex" && p.native == self.parent)
+    }
+    pub fn check(&self, log: &mut Log, stamp: Stamp) -> Result<u64> {
+        ensure!(self.end > 0 && self.end <= log.len, "CORRUPT_HISTORY");
+        let mut proof = self.proof.lock().unwrap();
+        if proof.is_some_and(|(checked, _)| checked == stamp) {
+            return Ok(self.end);
+        }
+        log.file.rewind()?;
+        let mut hash = Sha256::new();
+        {
+            let mut input = reader(&mut log.file, log.compressed)?;
+            let size = self.end - 1;
+            ensure!(
+                io::copy(&mut input.by_ref().take(size), &mut hash)? == size,
+                "CORRUPT_HISTORY"
+            );
+            let mut last = [0];
+            input.read_exact(&mut last)?;
+            ensure!(last == [b'\n'], "CORRUPT_HISTORY");
+            hash.update(last);
+        }
+        let digest: [u8; 32] = hash.finalize().into();
+        ensure!(
+            file_stamp(&log.file)? == stamp && proof.is_none_or(|(_, old)| old == digest),
+            "STALE_BINDING"
+        );
+        *proof = Some((stamp, digest));
+        Ok(self.end)
+    }
+}
+
 pub(super) struct Log {
     file: File,
     compressed: bool,
@@ -248,9 +300,73 @@ async fn compressed_history() -> Result<()> {
     let branch = read_page(&entries[&child], None, &entries)?;
     assert!(branch["events"].to_string().contains("prompt 119"));
     assert!(!branch["events"].to_string().contains("detail"));
-    fs::remove_file(&child)?;
     // Codex can write the plain sibling and append before deleting .zst.
-    fs::write(&plain, format!("{data}{{}}\n"))?;
+    // No directory poll, rename or forced verification between the two reads.
+    let transcript = |session: &str| Op::Transcript {
+        session: session.to_owned(),
+        before: None,
+        event_base: None,
+    };
+    let added = json!({"type":"response_item","payload":{"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"native continuation"}]}});
+    fs::write(&plain, format!("{data}{added}\n"))?;
+    // Pause between discovery and prefix verification. Neither a large file
+    // nor a timing race is required to prove the independent read can finish.
+    let other = archived.join("other.jsonl");
+    let header = json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4().to_string(),"cwd":cfg.project}});
+    fs::write(&other, format!("{header}\n{added}\n"))?;
+    {
+        let writer = library.files.lock().await;
+        let mut index = Index::default();
+        let mut pending = HashMap::new();
+        for path in [&plain, &child, &other] {
+            index.visit(
+                &writer.as_ref().unwrap().1,
+                path.clone(),
+                "codex",
+                &mut pending,
+            )?;
+        }
+        let preview = Arc::new(Verifying {
+            at: Instant::now(),
+            names: None,
+            rows: index.entries,
+            pending,
+        });
+        assert!(preview.independent(&preview.rows[&plain].key).is_none());
+        assert!(preview.independent(&preview.rows[&child].key).is_none());
+        let request = transcript(&preview.rows[&other].key);
+        let read = library.run(&cfg, &request, None, true, Pins::default());
+        tokio::pin!(read);
+        assert!(futures_util::poll!(&mut read).is_pending());
+        library.verifying.send_replace(Arc::downgrade(&preview));
+        let page = tokio::time::timeout(Duration::from_secs(5), read).await??;
+        assert_eq!(page["events"][0]["text"], "native continuation");
+    }
+    fs::remove_file(&other)?;
+    // Restoring and extending a parent cannot change a branch's frozen text.
+    let request = transcript(&entries[&child].key);
+    let restored = library
+        .run(&cfg, &request, None, true, Pins::default())
+        .await?;
+    assert_eq!(restored["events"], branch["events"]);
+    fs::write(&plain, data.replace("prompt 119", "prompt xxx"))?;
+    assert!(
+        library
+            .run(&cfg, &request, None, true, Pins::default())
+            .await
+            .is_err()
+    );
+    fs::write(&plain, format!("{data}{added}\n"))?;
+    fs::remove_file(&child)?;
+    let current = library
+        .run(&cfg, &transcript(&key), None, true, Pins::default())
+        .await?;
+    assert!(
+        current["events"]
+            .to_string()
+            .contains("native continuation")
+    );
     view.origin.verify().await?;
     let entries = library.entries(&cfg, true).await?;
     assert_eq!(entries.len(), 1);
@@ -268,6 +384,13 @@ async fn compressed_history() -> Result<()> {
         .conversation(&cfg, &entries[&packed].key, true)
         .await?;
     fs::write(&plain, data.replace("prompt 0", "prompt x"))?;
+    let request = transcript(&entries[&packed].key);
+    assert!(
+        library
+            .run(&cfg, &request, None, true, Pins::default())
+            .await
+            .is_err()
+    );
     assert!(view.origin.verify().await.is_err());
     Ok(())
 }

@@ -185,7 +185,16 @@ async def external_writer(env, project, thread):
         await call(None,"initialized")
         result=await call(2,"thread/resume",threadId=thread,cwd=str(project),excludeTurns=True)
         assert result["thread"]["id"]==thread and result["thread"]["status"]["type"]=="idle"
-        yield
+        async def continue_elsewhere():
+            await call(3,"thread/name/set",threadId=thread,name="来自原生端")
+            turn=await call(4,"turn/start",threadId=thread,input=[{"type":"text","text":"PCAGAIN"}])
+            async with asyncio.timeout(12):
+                while True:
+                    event=json.loads(await proc.stdout.readline())
+                    if event.get("method")=="turn/completed" and event["params"]["turn"]["id"]==turn["turn"]["id"]:
+                        assert event["params"]["turn"]["status"]=="completed",event
+                        return
+        yield continue_elsewhere
     finally:
         await stop_child(proc)
 
@@ -637,7 +646,7 @@ async def exercise(env, model, project, master, screen, tui):
         home=Path(env["CODEX_HOME"])
         rollout=next(f for f in (home/"sessions").rglob("*.jsonl") if "MOCKREPLY18" in f.read_text())
         native=json.loads(rollout.read_text().splitlines()[0])["payload"]["id"]
-        async with external_writer(env,project,native):
+        async with external_writer(env,project,native) as continue_elsewhere:
             busy=next(r for r in await b.call("list") if r["session"]==resumed)
             assert busy["readonly_reason"]=="WRITER_BUSY" and "send" not in busy["actions"]
             assert (await b.call("create","--resume",prior["session"],"--id","held-link"))["detail"]=="WRITER_BUSY"
@@ -650,9 +659,15 @@ async def exercise(env, model, project, master, screen, tui):
             assert [f["name"] for f in inherited["attachments"]]==["sample.png",note_name]
             assert "_media_scope" not in str(forked)
             assert (await b.call("transcript",prior["session"]))["writer_busy"]
+            await continue_elsewhere()
         assert not (await b.call("transcript",prior["session"]))["writer_busy"]
+        # Reuse the original binding without losing an intervening native turn.
+        again=await b.call("create","--resume",prior["session"],"--id","resume-after-cli")
+        assert again["session"]==resumed and again["title"]=="来自原生端",again
+        assert "MOCKREPLY19" in str(await b.call("history",resumed))
         assert (await b.call("send",resumed,"FROMPHONE","--id","resume-msg"))["state"]=="submitted"
-        await b.until(resumed,lambda s:not s["active_turn"] and "MOCKREPLY19" in str(s))
+        latest=await b.until(resumed,lambda s:not s["active_turn"] and "MOCKREPLY20" in str(s))
+        assert str(latest["events"]).count("MOCKREPLY19")==1 and latest["name"]=="来自原生端"
         assert model.inputs[-1]==model.inputs[-2]+["FROMPHONE"],model.inputs[-2:]
         assert tui.returncode is None
         observed=await b.call("stream",resumed)

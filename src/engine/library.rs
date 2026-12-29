@@ -9,17 +9,18 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::Path,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
+const INDEX_TTL: Duration = Duration::from_secs(15);
 const BLOCK: u64 = 4 * 1024 * 1024;
 const RECORD_LIMIT: u64 = 3 * BLOCK;
 #[derive(Clone)]
 struct Entry {
     summary: Summary,
     inherited: Option<u64>,
-    base: Option<(String, u64)>,
+    base: Option<Arc<rollout::Bookmark>>,
     path: PathBuf,
     version: Stamp,
     prefix: Arc<rollout::Prefix>,
@@ -32,7 +33,12 @@ impl Entry {
             && self.subagent == other.subagent
             && self.parent == other.parent
             && self.inherited == other.inherited
-            && self.base == other.base
+            && self.base.as_deref().map(rollout::Bookmark::identity)
+                == other.base.as_deref().map(rollout::Bookmark::identity)
+    }
+    fn inherit(&mut self, previous: &Self) {
+        self.summary.key.clone_from(&previous.key);
+        self.base.clone_from(&previous.base);
     }
     fn same_file(&self, other: &Self) -> bool {
         self.version.dev == other.version.dev
@@ -72,7 +78,7 @@ struct Summary {
     project: String,
     engine: &'static str,
     title: String,
-    native_name: Option<String>,
+    native_name: Option<NativeName>,
     stamp: u64,
     can_fork: bool,
 }
@@ -97,9 +103,17 @@ enum ObservedTurn {
     },
     Stopped,
 }
+// The index can lag an accepted rename. A new line for another thread
+// must not overwrite the acknowledged value with our own old name.
+#[derive(Clone, PartialEq, Eq)]
+struct NativeName {
+    edits: usize,
+    text: String,
+    offset: u64,
+}
 impl Summary {
     fn title(&self) -> &str {
-        self.native_name.as_deref().unwrap_or(&self.title)
+        self.native_name.as_ref().map_or(&self.title, |n| &n.text)
     }
     fn acp(row: &agy::saved::Saved) -> Self {
         Self {
@@ -440,7 +454,7 @@ fn indexed(
                 // Subagents above deliberately expose only their own work.
                 if forked && !p["history_base"].is_null() {
                     let bookmark = &p["history_base"];
-                    base = Some((
+                    base = Some(Arc::new(rollout::Bookmark::new(
                         bookmark["thread_id"]
                             .as_str()
                             .context("CORRUPT_HISTORY")?
@@ -448,7 +462,7 @@ fn indexed(
                         bookmark["end_byte_offset"]
                             .as_u64()
                             .context("CORRUPT_HISTORY")?,
-                    ));
+                    )));
                 }
                 // The creator may change or be absent. Observe every visible root
                 // with its own lifecycle evidence, including application-defined features.
@@ -579,6 +593,8 @@ pub struct Conversation {
 #[derive(Clone)]
 pub struct Origin {
     entry: Entry,
+    // Logical bytes of this rollout only. Ancestors have frozen fork offsets.
+    end: u64,
     library: Library,
     config: Config,
 }
@@ -586,13 +602,22 @@ impl Origin {
     pub(super) fn title(&self) -> &str {
         self.entry.title()
     }
+    pub(super) fn named(&self) -> bool {
+        self.entry.native_name.is_some()
+    }
+    pub(super) fn same_binding(&self, other: &Self) -> bool {
+        self.entry.key == other.entry.key && self.entry.same_source(&other.entry)
+    }
     pub fn native(&self) -> &str {
         &self.entry.native
     }
     pub async fn older(&self, before: u64) -> Result<Value> {
         let entries = self
             .library
-            .entries(&self.config, rollout::packed(&self.entry.path))
+            .entries(
+                &self.config,
+                rollout::packed(&self.entry.path) || self.entry.base.is_some(),
+            )
             .await?;
         let entry = self.entry.current(&entries)?;
         tokio::task::spawn_blocking(move || {
@@ -616,14 +641,124 @@ impl Origin {
         .await?
     }
 }
+// Only import a verified extension written while the managed driver was
+// absent. The driver's own events, including failures, stay in memory.
+pub(super) struct Extension {
+    pub next: Origin,
+    pub rename: Option<String>,
+    pub events: Vec<Value>,
+    pub reply_at: Option<u64>,
+    pub partial: bool,
+}
+impl Origin {
+    pub(super) fn edits(&self) -> usize {
+        self.entry.native_name.as_ref().map_or(0, |n| n.edits)
+    }
+
+    // After our own turn the in-memory events already cover these bytes.
+    // A different file (including materialized zstd) requires fresh discovery.
+    pub(super) fn after_turn(&self) -> Option<Self> {
+        if rollout::packed(&self.entry.path) {
+            return None;
+        }
+        let stamp = path_stamp(&self.entry.path).ok()?;
+        let old = self.entry.version;
+        if stamp.dev != old.dev || stamp.ino != old.ino || stamp.len < self.end {
+            return None;
+        }
+        let mut next = self.clone();
+        next.end = stamp.len;
+        Some(next)
+    }
+
+    pub(super) async fn extension(&self, writing: bool) -> Result<Option<Extension>> {
+        let entries = if writing {
+            self.library.entries(&self.config, true).await?
+        } else {
+            self.library
+                .view_entries(&self.config, &self.entry.key)
+                .await?
+        };
+        let entry = self.entry.current(&entries)?;
+        let renamed = entry.native_name != self.entry.native_name;
+        if !writing && !renamed && entry.version == self.entry.version {
+            return Ok(None);
+        }
+        let mut next = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let fresh = verify_identity(&entry)?;
+            check_source(&fresh, &entries)?;
+            // An external writer can rename during a turn. Publish metadata
+            // now, keeping the byte boundary until the turn has finished.
+            if fresh.desktop_running() {
+                ensure!(!writing, "BUSY");
+                if !renamed {
+                    return Ok(None);
+                }
+                next.entry.summary.native_name = entry.native_name.clone();
+                return Ok(Some(Extension {
+                    next,
+                    rename: entry.native_name.as_ref().map(|n| n.text.clone()),
+                    events: Vec::new(),
+                    reply_at: None,
+                    partial: false,
+                }));
+            }
+            let mut files = history_files(&entry, &entries)?;
+            let (current, parents) = files.split_last().context("CORRUPT_HISTORY")?;
+            let end = current.len;
+            ensure!(end >= next.end, "STALE_BINDING");
+            let from = parents.iter().map(|part| part.len).sum::<u64>() + next.end;
+            let mut pages = vec![];
+            let mut before = None;
+            let mut partial = false;
+            if end == next.end && writing {
+                // Revalidate the tail even for an in-place, same-size rewrite.
+                let page = read_window(&mut files, &entry, None)?;
+                ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+            }
+            // At most one complete in-memory scrollback (12 × 96 events).
+            if end > next.end {
+                for _ in 0..12 {
+                    let mut page = read_since(&mut files, &entry, before, from)?;
+                    ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
+                    let events = page["events"].take();
+                    pages.push(serde_json::from_value::<Vec<Value>>(events)?);
+                    before = page["before"].as_u64();
+                    partial = page["partial"] == true;
+                    if before.is_none() {
+                        break;
+                    }
+                }
+            }
+            let events = pages.into_iter().rev().flatten().collect();
+            let reply_at = match &fresh.turn {
+                ObservedTurn::Completed { at, .. } if end > next.end => *at,
+                _ => None,
+            };
+            let rename = entry
+                .native_name
+                .as_ref()
+                .filter(|_| renamed)
+                .map(|n| n.text.clone());
+            next.entry = entry;
+            next.end = end;
+            Ok(Some(Extension {
+                next,
+                rename,
+                events,
+                reply_at,
+                partial,
+            }))
+        })
+        .await?
+    }
+}
 type Entries = HashMap<PathBuf, Entry>;
 #[derive(Default)]
 struct Index {
     entries: Arc<Entries>,
     names_stamp: Option<Stamp>,
-    // Native ID -> unique log and number of valid records for this thread.
-    // A second rename may restore the same spelling between observations.
-    titled: HashMap<uuid::Uuid, (PathBuf, usize)>,
     // A matching stamp with no visible entry denotes a verified internal thread.
     // Transient IO or parse errors are never memoized.
     stamps: HashMap<PathBuf, Stamp>,
@@ -640,8 +775,7 @@ impl Index {
             if entry.engine == "codex"
                 && let Ok(id) = uuid::Uuid::parse_str(&entry.native)
             {
-                let target =
-                    (!entry.subagent).then_some((&entry.path, &mut entry.summary.native_name));
+                let target = (!entry.subagent).then_some(&mut entry.summary.native_name);
                 targets
                     .entry(id)
                     .and_modify(|slot| *slot = None)
@@ -651,6 +785,7 @@ impl Index {
         // A bounded line buffer also lets us skip malformed or oversized
         // records without losing the rest of a long-lived account index.
         let mut input = BufReader::new(file.take(stamp.len));
+        let mut offset = 0;
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -661,8 +796,9 @@ impl Index {
             if read == 0 {
                 break;
             }
+            offset += read as u64;
             if !line.ends_with(b"\n") && read == 64 * 1024 {
-                input.skip_until(b'\n')?;
+                offset += input.skip_until(b'\n')? as u64;
                 continue;
             }
             let Ok(row) = serde_json::from_slice::<Value>(&line) else {
@@ -674,21 +810,27 @@ impl Index {
             else {
                 continue;
             };
-            if let Some(Some((path, target))) = targets.get_mut(&id)
+            if let Some(Some(target)) = targets.get_mut(&id)
                 && let Some(name) = row["thread_name"].as_str().and_then(codex::thread_name)
             {
-                **target = Some(name);
-                let entry = self
-                    .titled
-                    .entry(id)
-                    .or_insert_with(|| (path.to_path_buf(), 0));
-                entry.1 += 1;
+                let edits = target.as_ref().map_or(1, |n| n.edits + 1);
+                **target = Some(NativeName {
+                    text: name,
+                    offset,
+                    edits,
+                });
             }
         }
         self.names_stamp = Some(stamp);
         Ok(())
     }
-    fn visit(&mut self, old: &Index, path: PathBuf, engine: &'static str) -> Result<()> {
+    fn visit(
+        &mut self,
+        old: &Index,
+        path: PathBuf,
+        engine: &'static str,
+        pending: &mut HashMap<PathBuf, Entry>,
+    ) -> Result<()> {
         let stamp = path_stamp(&path)?;
         let entry = if old.stamps.get(&path) == Some(&stamp) {
             old.entries.get(&path).cloned().map(|mut entry| {
@@ -709,29 +851,52 @@ impl Index {
         if let Some(mut e) = entry {
             if let Some(previous) = old.entries.get(&path) {
                 if e.same_file(previous) {
-                    e.summary.key = previous.key.clone();
+                    e.inherit(previous);
                 }
             } else if engine == "codex"
                 && !rollout::packed(&path)
                 && let Some(packed) = old.entries.get(&path.with_extension("jsonl.zst"))
                 && packed.same_source(&e)
-                && packed.prefix.matches(&e).unwrap_or(false)
             {
-                e.summary.key = packed.key.clone();
+                pending.insert(path.clone(), packed.clone());
             }
             Arc::make_mut(&mut self.entries).insert(path, e);
         }
         Ok(())
     }
 }
+// Discovery and name disambiguation are complete here. Only incoming Codex
+// files still need the (potentially large) original prefix checked.
+struct Verifying {
+    at: Instant,
+    names: Option<Stamp>,
+    rows: Arc<Entries>,
+    pending: HashMap<PathBuf, Entry>,
+}
+impl Verifying {
+    // A fork may depend on a parent whose identity is still being checked.
+    fn independent(&self, key: &str) -> Option<(Arc<Entries>, Option<Stamp>)> {
+        let entry = self.rows.values().find(|e| e.key == key)?;
+        (self.at.elapsed() < INDEX_TTL
+            && entry.base.is_none()
+            && !self.pending.contains_key(&entry.path))
+        .then(|| (self.rows.clone(), self.names))
+    }
+    fn verified_files(&self) -> Vec<(PathBuf, Entry)> {
+        self.pending
+            .iter()
+            .filter(|(path, old)| old.prefix.matches(&self.rows[*path]).unwrap_or(false))
+            .map(|(path, old)| (path.clone(), old.clone()))
+            .collect()
+    }
+}
 type CachedIndex = Option<(Instant, Arc<Index>)>;
 type SavedIndex = Arc<Vec<agy::saved::Saved>>;
 #[derive(Clone, Default)]
 pub struct Library {
-    // Serialize scans, but leave the last complete snapshot readable while
-    // another request is doing disk I/O.
-    scan: Arc<Mutex<()>>,
-    files: Arc<std::sync::RwLock<CachedIndex>>,
+    files: Arc<Mutex<CachedIndex>>,
+    // The single writer owns the snapshot only while checking prefixes.
+    verifying: tokio::sync::watch::Sender<Weak<Verifying>>,
     saved: Arc<Mutex<Option<(Instant, SavedIndex)>>>,
 }
 #[derive(Default)]
@@ -740,47 +905,6 @@ pub struct Pins {
     pub writable: bool,
 }
 impl Library {
-    // A roster can contain many idle bindings. Check the native name file
-    // once, and reuse the ordinary account index only when it has changed.
-    pub(super) async fn refresh_names(&self, cfg: &Config) {
-        let path = cfg.codex.join("session_index.jsonl");
-        let Ok(Ok(stamp)) = tokio::task::spawn_blocking(move || path_stamp(&path)).await else {
-            return;
-        };
-        let changed = self
-            .files
-            .read()
-            .unwrap()
-            .as_ref()
-            .is_none_or(|(_, index)| index.names_stamp != Some(stamp));
-        if changed {
-            let _ = self.entries(cfg, false).await;
-        }
-    }
-    // Called under the task lock. Never block a turn, or replay an older
-    // index captured before a rename. Index::names excludes ambiguous UUIDs.
-    pub(super) fn cached_name(
-        &self,
-        cfg: &Config,
-        native: &str,
-        origin: Option<&Origin>,
-    ) -> Option<(String, usize)> {
-        let slot = self.files.read().ok()?;
-        let (_, index) = slot.as_ref()?;
-        // A read error can leave a partially decoded prefix. Only use an
-        // index whose scan reached the end of the captured file.
-        index.names_stamp?;
-        let (path, edits) = index.titled.get(&uuid::Uuid::parse_str(native).ok()?)?;
-        let row = index.entries.get(path)?;
-        if row.native != native
-            || Path::new(&row.project) != cfg.project
-            || origin
-                .is_some_and(|source| source.entry.key != row.key || !source.entry.same_source(row))
-        {
-            return None;
-        }
-        Some((row.native_name.clone()?, *edits))
-    }
     // The ACP account directory is independent of local transcript indexing.
     // Coalesce polls and bound discovery failure, including missing credentials.
     async fn saved_rows(&self, cfg: &Config, refresh: bool) -> Result<SavedIndex> {
@@ -817,13 +941,12 @@ impl Library {
         Ok(row.clone())
     }
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
-        let _scan = self.scan.lock().await;
-        let slot = self.files.read().unwrap().clone();
+        let mut slot = self.files.clone().lock_owned().await;
         let names = cfg.codex.join("session_index.jsonl");
-        if let Some((at, data)) = &slot
+        if let Some((at, data)) = &*slot
             && !refresh
             && !data.entries.is_empty()
-            && at.elapsed() < Duration::from_secs(15)
+            && at.elapsed() < INDEX_TTL
         {
             let path = names.clone();
             if tokio::task::spawn_blocking(move || path_stamp(&path).ok()).await?
@@ -834,8 +957,11 @@ impl Library {
         }
         let old = slot.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
         let cfg = cfg.clone();
-        let data = tokio::task::spawn_blocking(move || {
+        let verifying = self.verifying.clone();
+        // The blocking task keeps the writer lock even if its caller disconnects.
+        tokio::task::spawn_blocking(move || {
             let mut index = Index::default();
+            let mut pending = HashMap::new();
             for (folder, engine, depth) in [
                 (cfg.codex.join("sessions"), "codex", 3),
                 (cfg.codex.join("archived_sessions"), "codex", 3),
@@ -844,19 +970,70 @@ impl Library {
                 let mut paths = vec![];
                 discover(&folder, depth, engine == "codex", &mut paths);
                 for path in paths {
-                    let _ = index.visit(&old, path, engine);
+                    let _ = index.visit(&old, path, engine, &mut pending);
                 }
             }
             if old.stamps == index.stamps && old.names_stamp == path_stamp(&names).ok() {
-                return old;
+                *slot = Some((Instant::now(), old.clone()));
+                return old.entries.clone();
             }
             // Names are optional metadata. Failure must not hide readable threads.
             let _ = index.names(&names);
-            Arc::new(index)
+            let at = Instant::now();
+            if !pending.is_empty() {
+                let snapshot = Arc::new(Verifying {
+                    at,
+                    names: index.names_stamp,
+                    rows: index.entries.clone(),
+                    pending,
+                });
+                verifying.send_replace(Arc::downgrade(&snapshot));
+                let matches = snapshot.verified_files();
+                drop(snapshot);
+                for (path, previous) in matches {
+                    if let Some(entry) = Arc::make_mut(&mut index.entries).get_mut(&path) {
+                        entry.inherit(&previous);
+                    }
+                }
+                if path_stamp(&names).ok() != index.names_stamp {
+                    index.names_stamp = None;
+                    for row in Arc::make_mut(&mut index.entries).values_mut() {
+                        row.summary.native_name = None;
+                    }
+                    let _ = index.names(&names);
+                }
+            }
+            let rows = index.entries.clone();
+            *slot = Some((at, Arc::new(index)));
+            rows
         })
-        .await?;
-        *self.files.write().unwrap() = Some((Instant::now(), data.clone()));
-        Ok(data.entries.clone())
+        .await
+        .map_err(Into::into)
+    }
+    async fn view_entries(&self, cfg: &Config, session: &str) -> Result<Arc<Entries>> {
+        // Also wake the read that initiated the refresh, without cancelling
+        // the single writer or making pending file keys available for use.
+        let mut updates = self.verifying.subscribe();
+        let independent = async {
+            loop {
+                let preview = updates
+                    .borrow_and_update()
+                    .upgrade()
+                    .and_then(|v| v.independent(session));
+                if let Some((rows, stamp)) = preview {
+                    let names = cfg.codex.join("session_index.jsonl");
+                    if tokio::task::spawn_blocking(move || path_stamp(&names).ok()).await? == stamp
+                    {
+                        return Ok(rows);
+                    }
+                }
+                updates.changed().await?;
+            }
+        };
+        tokio::select! {
+            rows = self.entries(cfg, false) => rows,
+            rows = independent => rows,
+        }
     }
     // Only the local owner can close. Never select a lookalike by title or list position.
     pub async fn closed_history(
@@ -924,11 +1101,14 @@ impl Library {
             let fresh = verify_identity(&entry)?;
             check_source(&fresh, &data)?;
             config.project = PathBuf::from(&entry.project);
-            let page = read_page(&entry, None, &data)?;
+            let mut files = history_files(&entry, &data)?;
+            let page = read_window(&mut files, &entry, None)?;
+            let end = files.last().context("CORRUPT_HISTORY")?.len;
             ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
             Ok(Conversation {
                 running: fresh.desktop_running(),
                 origin: Origin {
+                    end,
                     entry: entry.clone(),
                     library,
                     config: config.clone(),
@@ -1089,7 +1269,6 @@ impl Library {
         machine: bool,
         pins: Pins,
     ) -> Result<Value> {
-        let data = self.entries(cfg, false).await?;
         let allowed = |e: &Summary| limit.is_none_or(|root| Path::new(&e.project) == root);
         match op {
             Op::Library {
@@ -1099,6 +1278,7 @@ impl Library {
                 sort,
                 offset,
             } => {
+                let data = self.entries(cfg, false).await?;
                 let parents = data
                     .values()
                     .filter(|e| allowed(e) && e.engine == "codex")
@@ -1193,7 +1373,7 @@ impl Library {
                 let names = data
                     .values()
                     .filter(|e| allowed(e))
-                    .filter_map(|e| e.native_name.as_deref().map(|name| (&e.key, name)))
+                    .filter_map(|e| e.native_name.as_ref().map(|name| (&e.key, &name.text)))
                     .collect::<std::collections::BTreeMap<_, _>>();
                 result["names_revision"] = json!(digest(serde_json::to_vec(&names)?));
                 if parent.is_some() {
@@ -1244,12 +1424,30 @@ impl Library {
                 Ok(page)
             }
             Op::Transcript { session, .. } | Op::Watch { session, .. } => {
-                let entry = data
+                let mut data = self.view_entries(cfg, session).await?;
+                let mut entry = data
                     .values()
                     .find(|e| &e.key == session)
                     .context("NO_HISTORY")?
                     .clone();
                 ensure!(allowed(&entry), "DENIED");
+                if rollout::packed(&entry.path) || entry.base.is_some() {
+                    let root = entry.clone();
+                    let rows = data.clone();
+                    let restored = tokio::task::spawn_blocking(move || {
+                        std::iter::successors(Some(&root), |row| row.base.as_ref()?.parent(&rows))
+                            .take(64)
+                            .any(|row| {
+                                rollout::packed(&row.path) && !rollout::candidate(&row.path, true)
+                            })
+                    })
+                    .await?;
+                    if restored {
+                        // Only an indexed, prefix-verified sibling may retain the old key.
+                        data = self.entries(cfg, true).await?;
+                        entry = entry.current(&data)?;
+                    }
+                }
                 let (before, watch) = match op {
                     Op::Transcript { before, .. } => (*before, None),
                     Op::Watch { since, .. } => (None, Some(since.clone())),
@@ -1374,7 +1572,7 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
     let mut files = vec![];
     let mut seen = BTreeSet::new();
     let mut row = e;
-    let mut boundary = None;
+    let mut boundary: Option<&rollout::Bookmark> = None;
     loop {
         ensure!(
             files.len() < 64 && seen.insert(&row.native),
@@ -1394,31 +1592,25 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
             if boundary.is_some() { 0 } else { BLOCK },
             (meta == row.version).then_some(row.prefix.as_ref()),
         )?;
-        let end = boundary.unwrap_or(f.len);
-        if boundary.is_some() {
-            ensure!(end > 0 && end <= f.len, "CORRUPT_HISTORY");
-            let mut last = vec![];
-            f.append(end - 1, end, &mut last)?;
-            ensure!(last == b"\n", "CORRUPT_HISTORY");
-        }
+        let end = match boundary {
+            Some(bookmark) => bookmark.check(&mut f, meta)?,
+            None => f.len,
+        };
         files.push(HistoryFile {
             file: f,
             len: end,
             inherited_scope: boundary.map(|_| row.pin().scoped),
         });
-        let Some((parent, offset)) = &row.base else {
+        let Some(bookmark) = &row.base else {
             break;
         };
-        row = entries
-            .values()
-            .find(|p| p.engine == "codex" && &p.native == parent)
-            .context("MISSING_HISTORY_BASE")?;
+        row = bookmark.parent(entries).context("MISSING_HISTORY_BASE")?;
         ensure!(
             row.project == e.project && !row.subagent,
             "MISSING_HISTORY_BASE"
         );
         check_source(&verify_identity(row)?, entries)?;
-        boundary = Some(*offset);
+        boundary = Some(bookmark);
     }
     files.reverse();
     Ok(files)
@@ -1575,6 +1767,14 @@ impl ArchiveCalls {
 }
 
 fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) -> Result<Value> {
+    read_since(files, entry, before, 0)
+}
+fn read_since(
+    files: &mut [HistoryFile],
+    entry: &Entry,
+    before: Option<u64>,
+    after: u64,
+) -> Result<Value> {
     let engine = entry.engine;
     let native = entry.native.as_str();
     let inherited = entry.inherited;
@@ -1588,7 +1788,10 @@ fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) ->
     }
     let end = before.unwrap_or(size);
     ensure!(end <= size && size < MEMORY_BASE, "BAD_CURSOR");
-    let floor = files[0].file.prefix_len(end, inherited.unwrap_or(0))?;
+    let floor = files[0]
+        .file
+        .prefix_len(end, inherited.unwrap_or(0))?
+        .max(after);
     // Images can occupy more than one normal page. Only widen the window
     // when even the final record would otherwise be lost. Leave room for
     // base64 expansion of an 8 MiB upload and the preceding line delimiter.
@@ -1677,6 +1880,7 @@ fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) ->
                 tools.codex(&v, next, &mut rows)
             }
         } else if !line.iter().all(u8::is_ascii_whitespace) {
+            ensure!(after == 0, "CORRUPT_HISTORY");
             malformed = true;
             skipped = true;
         }

@@ -1975,6 +1975,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);
+    if(mobile)historyCache.titles(list);
     const next=list.find(r=>r.session===current?.session);
     if(pages.resuming&&next&&(!next.actions.includes("history")||next.project!==current.project||threadKey(next)!==threadKey(current))){
       select(null);return;
@@ -2995,6 +2996,12 @@ let pairingRequest;
 if(mobile)document.addEventListener("keydown",e=>{
   if(pairingRequest&&!document.querySelector("dialog[open]"))navigateEscape(e,withdrawPairing);
 });
+// Short or enlarged screens can place the result below the scan buttons.
+// Reveal new feedback once without moving focus or following later scrolls.
+function revealPairingError(){
+  const note=$("welcomeError");
+  if(note.textContent)note.scrollIntoView({block:"nearest"});
+}
 function pairingControls(disconnecting){
   $("welcomeTitle").textContent=disconnecting?"正在断开旧连接…":"连接你的电脑";
   $("scan").disabled=$("paste").disabled=$("savedDevices").disabled=disconnecting;
@@ -3020,6 +3027,7 @@ function landing(error=""){
   $("welcomeText").textContent="在电脑上点「配对手机」，再扫描二维码";
   $("savedDevices").hidden=!computers.hasEntries();
   $("scan").hidden=false;$("paste").querySelector("span").textContent="粘贴配对信息";$("welcomeError").textContent=error;
+  revealPairingError();
 }
 // An abandoned target can still own queued native dials. Wait for their reset
 // before opening another route, without changing the saved host or its alerts.
@@ -3119,8 +3127,13 @@ async function connect(data){
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
     $("welcomeTitle").textContent="在电脑上确认";
     const help="请核对两边的数字，并在电脑上选择权限。",prompt=el("span",help),label=localPhoneLabel();
+    // Reserve a real line at the user's text scale before the ID arrives.
+    label.append(el("br"));
     $("welcomeText").replaceChildren(prompt,label);
     $("digits").textContent=code;$("digits").hidden=false;
+    // Keep Cancel nearby when possible, prioritizing the six-digit code.
+    $("paste").scrollIntoView({block:"nearest"});
+    $("digits").scrollIntoView({block:"nearest"});
     const deadline=Date.now()+125000;
     let wait=900;
     while(seq===pairGeneration){
@@ -3187,7 +3200,7 @@ $("scan").onclick=async()=>{
   }catch(e){
     if(seq!==pairGeneration||e.message==="CANCELLED")return;
     if(e.message.startsWith("CAMERA_"))phone.cameraProblem(e.message);
-    else $("welcomeError").textContent=failure(e);
+    else{$("welcomeError").textContent=failure(e);revealPairingError();}
   }finally{
     if(scanning===seq)scanning=null;
     if(seq===pairGeneration)$("scan").disabled=false;
@@ -3279,7 +3292,7 @@ async function openComputers(){
       $("welcomeError").append(button("重试读取电脑列表","border wide",openComputers));
     }
   }
-  if($("shell").hidden)$("welcome").hidden=false;
+  if($("shell").hidden){$("welcome").hidden=false;revealPairingError();}
 }
 async function boot(){
   if(mobile){
@@ -3952,7 +3965,7 @@ function drawerParent(trigger){
 async function workspaceMenu(focusSearch=false,range=null,visit=null){
   const top=el("p","正在读取工作区…","drawerHint");
   modal(mobile?computers.title(true):"会话与历史",top);
-  if(mobile)top.after(historyCache.shortcut(()=>workspaceMenu()));
+  if(mobile)top.after(historyCache.shortcut(drawerBack(".cachedHistory")));
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit?.cycle===cycle?visit:{cycle,top:0};
@@ -4006,7 +4019,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,historyCache.shortcut(()=>workspaceMenu()),count,list);
+      body.replaceChildren(top,files,historyCache.shortcut(drawerBack(".cachedHistory")),count,list);
       restoreTrigger();
       return;
     }
@@ -4015,7 +4028,7 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     const syncFiles=drawer.syncAccess;
     tools.append(panel.search,create);
     top.textContent=data.machine?"":data.project;top.hidden=!top.textContent;
-    panel.root.prepend(tools,top,files,historyCache.shortcut(()=>workspaceMenu()),count,list);
+    panel.root.prepend(tools,top,files,historyCache.shortcut(drawerBack(".cachedHistory")),count,list);
     drawer.syncAccess=()=>{
       create.hidden=!catalog?.write;
       syncFiles();
@@ -4531,6 +4544,7 @@ function trackDesktop(page,read,filtered=false){
   }
   appliedActivity=read;
   taskReplies.observe(page.items);
+  if(mobile)historyCache.titles(page.items);
   // Even a filtered index can report a finished turn in the open log.
   // Do not infer freshness from the unread flag or another binding of this thread.
   if(current?.state==="history"){
