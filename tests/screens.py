@@ -1246,6 +1246,13 @@ async def check_composer(page):
             if(!output.isConnected||!source.open||!output.clientHeight||output.scrollHeight<=output.clientHeight)
               throw Error("expected an expanded tool with scrollable output");
             if(output.tabIndex!==0)throw Error("tool output is outside keyboard navigation");
+            // A focused block can shrink below the scroll threshold.
+            output.focus({preventScroll:true});
+            update({...tool,output:"done"});
+            await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+            if(document.activeElement!==output||output.tabIndex!==-1||output.scrollHeight>output.clientHeight)
+              throw Error("short tool output lost focus or stayed in the tab order");
+            update(tool);
           }
           const action=view.querySelector(mobile?".copyPart":".toolRecord");
           action.focus({preventScroll:true});

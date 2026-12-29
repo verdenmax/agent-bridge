@@ -4284,9 +4284,12 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
   if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision){
-    const filesOnly=previous&&filesChanged&&!replaced&&previous.write===data.write&&
-      previous.decide===data.decide&&previous.sandbox===data.sandbox;
-    if(!filesOnly||lostWrite||lostDecide){questionDrafts.clear();++answerRevision;}
+    // A normal follow-up only needs write access. A blocking question
+    // additionally needs decision access. Neither depends on file/sandbox.
+    if(lostWrite||replaced){questionDrafts.clear();++answerRevision;}
+    else if(lostDecide){
+      for(const [key,draft] of questionDrafts)if(draft.blocking)questionDrafts.delete(key);
+    }
     refusedAnswers.clear();
     draftModels.clear();
   }
