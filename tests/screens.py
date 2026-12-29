@@ -982,6 +982,14 @@ async def check_composer(page):
         response={state:"submitted"};box.querySelector(".primary").click();await Promise.resolve();
         if(savedAnswers()!=="「Notes」first"||!box.hidden||$("text").value!=="original"||selected[0]!==file)
           throw Error("retry retained its rejected copy or cleared another message");
+        // A new question can replace the current editor before submission.
+        const ask=id=>({...event,followup:{id,questions:[{question:"Next"}]}});
+        snapshot.events.push(ask("third"));draw(snapshot);controls();
+        const beforeCalls=calls.length;
+        box.querySelector("textarea").value="in progress";
+        snapshot.events.push(ask("fourth"));draw(snapshot);draw(snapshot);controls();
+        if(box.querySelector("textarea").value||savedAnswers()!=="「Notes」first|「Next」in progress"||
+           calls.length!==beforeCalls||$("text").value!=="original")throw Error("changed a displaced reply");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started

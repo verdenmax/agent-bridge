@@ -2676,9 +2676,9 @@ function keepUnsent(r,text,followup){
   r.unsent=[...(r.unsentViewed?[]:r.unsent||[]),{text,followup}];
   r.unsentViewed=false;
 }
-function keepUnsentForSession(session,text){
+function keepUnsentForSession(session,text,followup){
   const record=attempts.get(session)||{};
-  keepUnsent(record,text);
+  keepUnsent(record,text,followup);
   attempts.set(session,record);
   if(current?.session===session)receipt();
 }

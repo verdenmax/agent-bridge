@@ -1376,6 +1376,8 @@ function draw(view,settled){
   }
   pages.tail=events;
   const latest=latestFollowup(events);
+  // A later async question retires this editor without a user action.
+  if(latest&&activeReply?.isConnected&&catalog?.write!==false)activeReply.retireFor?.(latest);
   const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
   const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
@@ -1722,6 +1724,16 @@ function followupCard(q,thread){
   bar.append(button("稍后回复","quiet deferReply",defer));
   const send=el("button","发送回答","primary");
   const answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
+  body.retireFor=next=>{
+    if(next.id===q.id||thread.session!==current?.session)return;
+    const key=followupKey(thread,q),r=attempts.get(thread.session);
+    // An in-flight reply already owns its recovery path, including late rejection.
+    if(answeredFollowups.has(key)||r?.followup===key&&(r.outgoing||r.accepted)||
+       [...unconfirmed].some(item=>item.followup===key))return;
+    const text=answerText();
+    if(text&&!r?.unsent?.some(item=>item.followup===key&&item.text===text))
+      keepUnsentForSession(thread.session,text,key);
+  };
   function warn(message){
     status.textContent=message;
     status.scrollIntoView({block:"center"});
