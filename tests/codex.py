@@ -651,7 +651,7 @@ async def attachment_labels(b,model,key,archive,image,peer,remote):
         file = await b.call("upload",key,name,data,"--finish")
         n = len(model.inputs)+1
         sent = await b.call("send",key,text,"--id",f"file-{n}","--attachment",file["token"])
-        assert sent["state"]=="accepted"
+        assert sent["state"]=="accepted",(name,sent["state"],sent.get("detail"))
         current = await b.until(key,lambda s:not s["active_turn"] and f"MOCKREPLY{n}" in str(s))
     await b.call("grant",peer,key)
     limited = await remote("history",key)

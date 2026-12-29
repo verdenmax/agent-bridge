@@ -208,7 +208,7 @@ fn manifest() -> Value {
     let mut actions = json!({
         "actions":"","about":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
-        "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only]","quota":"harness","pin":"session pinned",
+        "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled]","history":"session",

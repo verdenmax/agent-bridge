@@ -1636,7 +1636,7 @@ function historyDraftBinding(row){
   const live=connected(row);
   if(live?.managed&&live.project===row.project)return live;
 }
-function select(row,{initialText="",createdAtRevision,resuming=false}={}){
+function select(row,{initialText="",initialModels,createdAtRevision,resuming=false}={}){
   noticeSession=null;
   messageActions.stop();
   // A first background selection does not own the new-task model menu.
@@ -1698,8 +1698,10 @@ function select(row,{initialText="",createdAtRevision,resuming=false}={}){
   if(row&&row.state!=="history"){
     // The new-task form just read the available models. Starting a second
     // app-server for this menu can race the first turn on a cold Windows host.
-    const known=initialText&&row.engine==="codex"&&catalog?.harnesses?.codex;
-    if(known)installModels(known);else models(row.session,id);
+    if(initialText&&row.engine==="codex"){
+      if(initialModels?.length)installModels(initialModels);
+      else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
+    }else models(row.session,id);
     // A background/foreground round trip invalidates the initial send even
     // when the create acknowledgement arrives after the page is visible again.
     observeSession(row,createdAtRevision===observationRevision?initialText:"");
@@ -3448,7 +3450,12 @@ function projectField(data,preferred,manual=false){
     if(!other.hidden)other.focus();
   };
   control.onchange();
-  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value};
+  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value,
+    watch(update){
+      control.addEventListener("change",()=>update());
+      other.oninput=()=>update(true);
+      other.onchange=()=>update();
+    }};
 }
 // Resolve the destination once. A retry may outlive both the drawer and the
 // previously selected task. The fresh catalog still decides the allowed scope.
@@ -3533,28 +3540,40 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     };
     // A summary is not disabled by its enclosing fieldset.
     title.onclick=event=>{if(form.disabled)event.preventDefault();};
-    section.ontoggle=summary;
+    section.ontoggle=()=>{
+      summary();
+      if(section.open&&probe==="deferred")syncModels();
+    };
     const missing=el("div",null,"defaultWarning");
     missing.setAttribute("role","alert");
     const selection=()=>({harness:h.value,model:m.value,effort:e.value});
-    let unavailable;
+    let unavailable,scoped,probe="",probeError="",read=0;
     const updateAction=()=>{
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
-      go.disabled=!online||!missing.hidden||(!settings&&!!info&&!info.selected);
+      go.disabled=!online||!missing.hidden||probe==="loading"||probe==="editing"&&!!preferred().model||
+        (!settings&&!!info&&!info.selected);
       if(!form.disabled)syncPlainText(go,online?pending.textContent:isConnecting()?"正在同步任务列表…":
         settings?"离线，暂时无法保存":"离线，暂时无法创建");
     };
     // Remember explicit choices only inside this form, including a return
     // to engine defaults. setModels rechecks them against the latest catalog.
     const choices=new Map();
+    const preferred=()=>choices.get(h.value)||(defaults.harness===h.value?defaults:{});
+    const differentProject=()=>project&&h.value==="codex"&&project.value()!==data.project;
     const chosen=()=>{choices.set(h.value,selection());unavailable=null;showAvailability();summary();};
     trigger.onclick=()=>{
-      const key=h.value;
-      pickers.models(trigger,options[key],m,e,null,chosen,()=>h.value===key&&open()&&section.open&&!form.disabled);
+      const key=h.value,rows=options[key];
+      pickers.models(trigger,rows,m,e,null,chosen,()=>h.value===key&&rows===options[key]&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
     const showAvailability=(rejected=false)=>{
+      if(probe){
+        installHint.hidden=probe==="deferred";
+        installHint.textContent=probe==="loading"?"正在读取项目的 Codex 模型…":
+          probe==="editing"?"填好目录后，移出输入框即可读取模型。":"";
+        updateAction();return;
+      }
       const info=installed?.[h.value];
       // Discovery can succeed with an empty Codex list. An empty ACP
       // catalog before the first connection is normal.
@@ -3564,25 +3583,25 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(info&&!info.selected)section.open=true;
       installHint.replaceChildren();installHint.hidden=!explain&&!retry;
       updateAction();
-      if(explain)installHint.append(el("span",installationText(h.value,info)));
+      if(probeError)installHint.append(el("span",probeError));
+      else if(explain)installHint.append(el("span",installationText(h.value,info)));
       else if(empty&&!unavailable)installHint.append(el("span","未读到 Codex 模型列表，可使用引擎默认值。"));
-      if(retry){
+      if(retry&&(!differentProject()||data.model_project)){
         installHint.append(button("重新检测","quiet",async()=>{
           $("dialogError").textContent="";
+          if(differentProject()&&project.value().trim())return syncModels(false,true);
           form.disabled=true;
           try{
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
-            options=latest.harnesses;installed=latest.installations;
-            // A temporary empty catalog must not replace this choice with the
-            // saved defaults, which may even belong to a different engine.
-            setModels(unavailable||selection());
+            data=latest;scoped=null;
+            syncModels();
           }catch(e){if(open())throw e;}
           finally{form.disabled=false;updateAction();}
         }));
       }
     };
-    const setModels=(saved=defaults.harness===h.value?defaults:{})=>{
+    const setModels=saved=>{
       const rows=options[h.value]||[];
       m.replaceChildren(new Option("使用引擎默认值",""),...rows.map(x=>new Option(x.id,x.id)));
       m.disabled=!rows.length;
@@ -3601,7 +3620,48 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       top.textContent=scope+tip;
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
     };
-    h.onchange=()=>setModels(choices.get(h.value));
+    // Project probes belong to this form. Never install a target project's
+    // options as the computer's defaults or reuse the previous path's models.
+    async function syncModels(editing=false,force=false){
+      const request=++read,saved=preferred();
+      options=data.harnesses;installed=data.installations;probe=probeError="";
+      if(!differentProject())return setModels(saved);
+      const path=project.value();
+      options={...options,codex:[]};
+      if(force||scoped?.model_project!==path||grantKey(scoped)!==grantKey(catalog)){
+        // Keep installation failures visible even before a model list is needed.
+        if(!force&&installed?.codex&&!installed.codex.selected)return setModels(saved);
+        if(!path.trim()||editing||!force&&!section.open&&!saved.model){
+          probe=editing&&path.trim()&&(saved.model||section.open)?"editing":"deferred";
+          return setModels({});
+        }
+        if(!data.model_project){
+          probeError="电脑端暂不支持按项目读取模型，可使用引擎默认值。";
+          return setModels(saved);
+        }
+        probe="loading";setModels({});
+        const generation=cycle;
+        const active=()=>request===read&&generation===cycle&&open();
+        try{
+          const result=await rpc("catalog",{project:path});
+          if(!active())return;
+          if(grantKey(result)!==grantKey(catalog))throw Error("STALE_GRANT");
+          if(result.model_project!==path||!Array.isArray(result.harnesses?.codex))throw Error("BAD_FIELD");
+          scoped=result;
+        }catch(err){
+          if(!active())return;
+          scoped=null;probe="";probeError=failure(err);
+          if(mobile&&["DENIED","STALE_GRANT"].includes(err.message))recheckGrant();
+          return setModels(saved);
+        }
+        probe="";
+      }
+      options.codex=scoped.harnesses.codex;
+      installed=scoped.installations;
+      setModels(saved);
+    }
+    h.onchange=()=>syncModels();
+    project?.watch?.(syncModels);
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const report=el("div",null,"problem");
@@ -3671,7 +3731,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         keepFirstDraft(row.session,text);
         await refresh();return;
       }
-      dismiss();select(row,{initialText:text,createdAtRevision:revision});
+      dismiss();select(row,{initialText:text,initialModels:options.codex,createdAtRevision:revision});
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
@@ -3695,7 +3755,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     go.id="startTask";
     go.syncConnection=updateAction;
     go.setAttribute("aria-live","polite");
-    setModels();
+    syncModels();
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
     pending.replaceWith(go);
     form.after(report);

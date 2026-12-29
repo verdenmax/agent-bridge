@@ -172,6 +172,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(default)]
         scope_only: bool,
+        /// Read Codex options for a new task without changing the defaults scope.
+        #[arg(long, conflicts_with = "scope_only")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
     },
     /// Set defaults for this authority. Omitted model/effort use the native defaults.
     Configure {

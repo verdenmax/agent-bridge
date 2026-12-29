@@ -1182,8 +1182,27 @@ pub(super) async fn quota(cfg: &Config) -> Result<Value> {
 
 pub(super) async fn options(cfg: &Config) -> Result<Vec<Value>> {
     let mut c = Client::open(cfg).await?;
-    let items = c.pages("model/list", json!({})).await?;
-    Ok(model_options(items))
+    // New tasks have no thread to supply a provider. Resolve the target
+    // project on the same connection. Never expose or retain its config.
+    // A server lacking this read falls back to stdio in the target cwd.
+    let provider = {
+        let response = c
+            .call(
+                "config/read",
+                json!({
+                    "cwd":cfg.project,"includeLayers":false,"excludeOrigins":true
+                }),
+            )
+            .await?;
+        ensure!(response["config"].is_object(), "CODEX_MODELS_FAILED");
+        let id = &response["config"]["model_provider"];
+        ensure!(
+            id.is_null() || id.as_str().is_some_and(identifier),
+            "CODEX_MODELS_FAILED"
+        );
+        id.clone()
+    };
+    c.models(&provider).await
 }
 pub(super) fn model_options(items: Vec<Value>) -> Vec<Value> {
     items

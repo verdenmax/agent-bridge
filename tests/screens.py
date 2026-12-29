@@ -279,6 +279,75 @@ async def check_editor_reconnect(page):
     }""")
 
 
+async def check_project_models(b,link,browser):
+    # Two valid project directories expose disjoint Codex model lists.
+    other=b.project/"other  project "
+    other.mkdir()
+    marker=other/"alternate-model"
+    marker.touch()
+    await b.call("create","--id","register-other","--project",str(other))
+    page=await browser.new_page()
+    requests=[]
+    def capture(request):
+        if request.url.endswith("/rpc"):
+            body=request.post_data_json
+            if body["op"] in ("catalog","create","send") and not body.get("scope_only"):
+                requests.append(body)
+    page.on("request",capture)
+    try:
+        await page.goto(link)
+        await page.wait_for_function("()=>online&&catalog?.workspace&&current")
+        # A deferred model read must not hide why the engine cannot start.
+        await page.evaluate("catalog.installations.codex={status:'not_found',sources:[],platform:'unix'}")
+        await page.locator("#new").click()
+        await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
+        await expect(page.locator("#harness")).to_be_visible()
+        await page.locator("#close").click()
+        await page.evaluate("loadCatalog()")
+        await page.locator("#new").click()
+        project,model,go=map(page.locator,("#taskProject","#taskModel","#startTask"))
+        await expect(project).to_have_value(str(other))
+        requests.clear()
+        await project.select_option("")
+        path=page.locator("#projectPath")
+        await path.fill(str(other.parent))
+        await path.fill(str(other))
+        await page.locator("#prompt").fill("first turn")
+        assert not requests
+        await page.locator(".taskOptions summary").click()
+        await page.locator("#taskPicker").click()
+        await page.locator('[data-model="gpt-5.7"]').click()
+        await page.locator("#effortRange").press("End")
+        await page.keyboard.press("Escape")
+        await project.select_option(str(b.project))
+        await expect(page.locator(".defaultWarning")).to_contain_text("gpt-5.7")
+        await expect(go).to_be_disabled()
+        await project.select_option(str(other))
+        await expect(model).to_have_value("gpt-5.7")
+        await expect(page.locator("#taskEffort")).to_have_value("xhigh")
+        assert requests==[{"op":"catalog","project":str(other)}]
+        # A rejection must refresh the selected directory and preserve the
+        # explicit choice until that model is advertised again.
+        marker.unlink()
+        await go.click()
+        retry=page.get_by_role("button",name="重新检测")
+        await retry.click()
+        await expect(page.locator(".defaultWarning")).to_be_visible()
+        await expect(go).to_be_disabled()
+        marker.touch()
+        await retry.click()
+        await expect(model).to_have_value("gpt-5.7")
+        assert [r["project"] for r in requests]==[str(other)]*4
+        assert await page.evaluate("catalog.harnesses.codex.map(m=>m.id)")==["gpt-5.5"]
+        (other/"startup").write_text("exit")
+        async with page.expect_request(lambda r:r.url.endswith("/rpc") and r.post_data_json["op"]=="send"):
+            await go.click()
+        assert await page.evaluate("modelOptions.map(m=>m.id)")==["gpt-5.7"]
+        assert [r["op"] for r in requests]==["catalog","create","catalog","catalog","create","send"]
+    finally:
+        await page.close()
+
+
 async def check_default_save(pc):
     # The host commits, the owner closes the editor, then delivery fails.
     saved,release=asyncio.Event(),asyncio.Event()
@@ -1119,6 +1188,7 @@ async def screens(b, link):
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         await main(lambda host,url:check_acp_history(host,url,browser))
+        await main(lambda host,url:check_project_models(host,url,browser))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))

@@ -500,8 +500,12 @@ async def codex_receipts(b, _link):
                 result = {"userAgent":"codex/"+version} if version else {"userAgent":None}
             elif method == "thread/loaded/list":
                 result = {"data":[{} if stop=="unknown-row" else thread["id"]]}
+            elif method == "config/read":
+                assert params["includeLayers"] is False and params["excludeOrigins"]
+                provider="second" if params["cwd"]==str(b.project/"next") else "first"
+                result={"config":{"model_provider":provider,"private":"never-emit"}}
             elif method == "model/list":
-                result = {"data":[{"id":"other","hidden":stop=="hidden-models"}]}
+                result = {"data":[{"id":params.get("modelProvider") or "other","hidden":stop=="hidden-models"}]}
             elif method in ("thread/read","thread/resume"):
                 if method == "thread/resume" and stop == "before":
                     break
@@ -570,6 +574,13 @@ async def codex_receipts(b, _link):
         await web.UnixSite(server,str(folder/"app-server-control.sock")).start()
         row, = await b.call("list")
         latest="completed"
+        # A shared daemon has its own cwd. Resolve the target provider without
+        # disclosing project settings or changing an existing session.
+        project=b.project/"next"
+        project.mkdir()
+        for path,expected in [(b.project,"first"),(project,"second")]:
+            catalog=await b.call("catalog","--project",str(path))
+            assert catalog["harnesses"]["codex"][0]["id"]==expected and "never-emit" not in str(catalog)
         assert "compact" in row["actions"] and "send" in row["actions"]
         version=""
         r=await b.call("send",row["session"],"sample","--id","broken-init")

@@ -32,7 +32,7 @@
 | `actions` | 无 | 本机发现与网页共用的动作及参数 |
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
 | `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间、可用余额和来源，无法获取时明确标注 |
-| `catalog` | 可选 --scope-only | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
+| `catalog` | 可选 --scope-only 或 --project | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
@@ -105,6 +105,8 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 本机 `pair_check` 只读查询原票据。无人申请时返回空对象，等待确认时返回 peer 与 code，已确认且回执仍有效时返回 peer、approved=true 和可选的 relay_synced。回执只证明本次确认成功，设备可能已经更改授权。查询不重复执行授权或中继操作。撤销清除该公钥的回执。
 
 只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
+
+工作区的完整 `catalog` 用 `model_project` 标明 Codex 模型目录所对应的项目。新建任务切换目录时，可单独传 `project` 查询。该请求需要工作区写权限，与 `scope_only=true` 互斥。主机按创建任务的规则检查目标目录，不扫描项目列表，只在 `harnesses.codex` 返回该项目的模型选项。响应中的 `model_project` 为目标目录，`project` 和 `defaults` 仍按当前授权返回。
 
 Antigravity 冷启动时，如果只有已保存的默认模型，catalog 在对应条目中返回 `saved: true`。它只用于回显偏好。客户端不能当作实时能力证明，主机在新会话内再次验证。
 

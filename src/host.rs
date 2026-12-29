@@ -392,7 +392,7 @@ impl Host {
             harnesses[h] = json!(task::models(&base, h, &acp).await?);
         }
         let result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
-            "defaults":defaults,
+            "defaults":defaults,"model_project":base.project,
             "harnesses":harnesses});
         if a.write {
             let mut result = result;
@@ -810,16 +810,32 @@ impl Host {
                 self.browse_files(&a, op.clone()).await?
             }
             Op::Quota { harness } => self.quotas.read(&self.cfg, &self.library, harness).await?,
-            Op::Catalog { scope_only: true } => {
+            Op::Catalog {
+                scope_only: false,
+                project: None,
+            } => self.catalog(&a).await?,
+            Op::Catalog {
+                scope_only,
+                project,
+            } => {
                 let mut scope = json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)});
-                // Editors can refresh shared defaults without scanning the project
-                // library or starting an engine to discover its model catalog.
+                if let Some(path) = project {
+                    // A project probe may launch a CLI in the requested directory.
+                    // Authorize it exactly as for creation before inspecting the path.
+                    ensure!(!*scope_only, "BAD_INPUT");
+                    ensure!(a.workspace && a.write, "DENIED");
+                    let cfg = self.select_project(&a, Some(path))?;
+                    let models = task::models(&cfg, "codex", &[]).await?;
+                    scope["model_project"] = json!(path);
+                    scope["harnesses"] = json!({"codex":models});
+                    scope["installations"] = cfg.engine_report(false).await?;
+                }
+                // Neither a scope refresh nor a model probe changes the defaults scope.
                 if a.workspace && a.write {
                     scope["defaults"] = self.db.preferences(&a, None).await?;
                 }
                 scope
             }
-            Op::Catalog { scope_only: false } => self.catalog(&a).await?,
             Op::Configure { .. } => {
                 let settings = self.settings(&a, &self.base_config(&a), &op).await?;
                 self.db.preferences(&a, Some(settings)).await?

@@ -97,7 +97,8 @@ for line in sys.stdin:
         if Path("bad-model-page").exists():
             print(json.dumps({"id":req["id"],"result":{"data":None}}),flush=True)
             continue
-        result = {"data": [{"id": "gpt-5.5", "defaultReasoningEffort": "medium",
+        model = "gpt-5.7" if Path("alternate-model").exists() else "gpt-5.5"
+        result = {"data": [{"id": model, "defaultReasoningEffort": "medium",
                             "supportedReasoningEfforts": [{"reasoningEffort": level}
                                 for level in ("low", "medium", "high", "xhigh")]}], "nextCursor": None}
     print(json.dumps({"id": req["id"], "result": result}), flush=True)

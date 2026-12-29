@@ -347,8 +347,20 @@ async def workspace(b,root,session,other,peer,remote):
     print("PASS TASK02 POL06")
 
     # Scope grants must apply even to direct RPCs using keys obtained before a re-pair.
+    probe=("catalog","--project",str(elsewhere))
+    (elsewhere/"alternate-model").touch()
+    await remote(*probe,error="DENIED")  # single task
+    await b.call("grant",peer,"--machine")
+    await remote(*probe,error="DENIED")  # read-only
     await b.call("grant",peer,"--machine","--write","--files")
-    assert (await remote("catalog"))["machine"]
+    base=await remote("catalog")
+    assert base["machine"] and base["model_project"]==str(root)
+    selected=await remote(*probe)
+    assert selected["project"]==str(root) and selected["model_project"]==str(elsewhere)
+    assert "projects" not in selected and selected["defaults"]==base["defaults"]
+    assert [v["id"] for v in selected["harnesses"]["codex"]]==["gpt-5.7"]
+    assert [v["id"] for v in base["harnesses"]["codex"]]==["gpt-5.5"]
+    await b.call("action",stdin=json.dumps(dict(op="catalog",scope_only=True,project=str(root))).encode(),error="BAD_INPUT")
     await remote("file-roots",error="DENIED")
     (elsewhere/"history.txt").write_text("other project")
     assert (await remote("read-file","history.txt","--session",foreign["session"]))["text"]=="other project"
@@ -361,6 +373,9 @@ async def workspace(b,root,session,other,peer,remote):
     scoped=await remote("catalog")
     await remote("quota","codex",error="DENIED")
     assert not scoped["machine"] and scoped["projects"]==[str(elsewhere)]
+    assert (await remote(*probe))["harnesses"]["codex"]==scoped["harnesses"]["codex"]
+    for path in (root,root/"missing"):
+        await remote("catalog","--project",str(path),error="DENIED")
     assert (await remote("library"))["projects"]==[str(elsewhere)]
     assert [s["session"] for s in await remote("list")]==[new["session"]]
     await remote("history",other,error="DENIED")
