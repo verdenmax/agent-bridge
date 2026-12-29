@@ -1712,6 +1712,7 @@ const deferredQuestions=new Set();
 // A local visit may move the card between the transcript and the composer.
 // Store only editable answers, never approvals, buttons or submission state.
 const questionDrafts=new Map();
+let answerRevision=0;
 // A late refusal can arrive while the user is reading a different task.
 // Remember only that this live request needs attention, never submitted values.
 const refusedAnswers=new Set();
@@ -1730,7 +1731,7 @@ function answerLimit(item,array){
   return {min,max,hint:(array?"选择 ":"填写 ")+range+(array?" 项":" 个字符")};
 }
 function answerScope(row){
-  return json([row.session,row.engine,row.project,catalog?.grant_revision]);
+  return json([row.session,row.engine,row.project,answerRevision]);
 }
 // A newer follow-up can replace a visible card or arrive while another
 // task is selected. Both paths leave delivery recovery to the receipt.
@@ -1760,7 +1761,7 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     if(!fields.some(f=>f.picked.length||f.text))return;
     // The editor can remain visible through an unrelated grant update.
     // Store only an answer that is still editable under the current grant.
-    questionDrafts.set(key(),{ref:current.thread_ref||null,fields,reply:parent.pendingReply?.()});
+    questionDrafts.set(key(),{scope:answerScope(current),ref:current.thread_ref||null,fields,reply:parent.pendingReply?.()});
     if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
   };
   for(const item of questions){

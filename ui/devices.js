@@ -56,8 +56,19 @@ const computers=(()=>{
     if(busy.size||dispatching.size)throw Error("正在提交操作，收到回执后再切换电脑。");
   }
   function confirmExit(trigger,label,leave){
-    if(!hasAnswerDraft())return leave();
-    pickers.actions(trigger,[[["rename","返回继续回答",dismiss],["stop",label,leave]]],
+    if(!hasAnswerDraft()&&!questionDrafts.size)return leave();
+    function resume(){
+      revealConversation();
+      if(hasAnswerDraft())return;
+      // Only return to a live binding in the same grant and project.
+      for(const {scope,ref} of [...questionDrafts.values()].reverse()){
+        const row=roster.find(r=>answerScope(r)===scope&&sameDraftThread(ref,r));
+        if(!row)continue;
+        if(row.session!==current?.session)select(row);
+        break;
+      }
+    }
+    pickers.actions(trigger,[[["rename","返回继续回答",resume],["stop",label,leave]]],
       ()=>inDialog(trigger),"回答尚未提交");
     guardRepeat($("choicePanel").querySelector(".danger"));
   }
@@ -157,6 +168,9 @@ const computers=(()=>{
     // replace its still-sealed drafts with the empty loading screen.
     if(sealed())return;
     if(target&&target.to.id===book.active&&!$("shell").hidden){
+      // A creation receipt can consume /new while the microphone is open.
+      // Finish canceling that edit before snapshotting the outgoing device.
+      phone.cancel();
       const text=new Map(drafts);
       if(current)saveDraft(current.session,firstDraft||$("text").value,withdrawnReview,text);
       if(!attempts.size&&!unconfirmed.size&&!text.size)return;
@@ -175,7 +189,7 @@ const computers=(()=>{
       function freeze(r){
         if(!frozen.has(r)){
           const outgoing=r.outgoing&&{...r.outgoing};
-          if(outgoing)delete outgoing.local;
+          if(outgoing){delete outgoing.local;delete outgoing.pendingChoice;}
           frozen.set(r,{...r,outgoing,checking:false});
         }
         return frozen.get(r);
@@ -350,7 +364,7 @@ const computers=(()=>{
       });
       // A long name (including its distinguishing ID) must scroll with the body.
       const detail=el("p","从本机移除「"+label(entry)+"」和它的离线记录及文件。若要撤销授权，请在电脑上打开「已配对设备」。");
-      if(id===target?.to.id&&hasAnswerDraft())detail.append("当前未提交的回答也会丢失。");
+      if(id===target?.to.id&&(hasAnswerDraft()||questionDrafts.size))detail.append("当前未提交的回答也会丢失。");
       detail.id="forgetDetails";confirm.setAttribute("aria-describedby",detail.id);
       editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);

@@ -996,6 +996,13 @@ async def check_composer(page):
         choose.click();
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
         keepAnswers();
+        if(mobile){
+          // An unrelated file permission edit should not erase this answer
+          // merely because the reader switched to another task.
+          const grant=catalog;
+          applyScope({...grant,files:!grant.files,grant_revision:"changed-files"});
+          applyScope(grant,true);
+        }
         const returned=followupCard(event.followup,current);
         if(returned.querySelector("textarea").value!=="Second"||
            returned.querySelector('[aria-pressed="true"]')?.textContent!=="Second")

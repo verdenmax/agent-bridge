@@ -1104,7 +1104,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   .mobile #footer:has(#text:focus,.toolbar:is(:active,:focus-within)){min-height:max(96px,clamp(32px,15cqh,68px) + 60px)}
   /* Keep an inline answer visible alongside the approval and draft. */
   .mobile #scroll:has(.answerField :focus){min-height:max(52px,18cqh)}
-  .mobile #messages .answerField textarea{max-height:18cqh}
+  .mobile :is(#messages,#decisions) .answerField textarea{max-height:18cqh}
   .mobile #scroll:has(.answerField :focus)+.latestAnchor{visibility:hidden}
 }
 /* Large text must leave room for both 48px action rows while rotating. */

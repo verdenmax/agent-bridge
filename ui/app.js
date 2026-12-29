@@ -1052,6 +1052,13 @@ function watchOfflineRows(body){
   }).observe(body);
 }
 if(mobile)for(const view of [$("dialogBody"),$("empty")])watchOfflineRows(view);
+// A tap within the last line can leave a short suffix after the caret.
+function caretNearEnd(field){
+  const at=field.selectionEnd;
+  if(at===field.value.length)return true;
+  const em=parseFloat(getComputedStyle(field).fontSize);
+  return (field.value.length-at)*em<field.clientWidth-em*2&&!field.value.includes("\n",at);
+}
 // A keyboard or a narrower window can hide the selected last line
 // inside a textarea. Follow the end only when it was already in view.
 {
@@ -1063,7 +1070,7 @@ if(mobile)for(const view of [$("dialogBody"),$("empty")])watchOfflineRows(view);
   }
   const size=new ResizeObserver(([{target:field}])=>{
     if(field!==document.activeElement||!field.clientHeight)return;
-    if(following&&field.selectionEnd===field.value.length&&
+    if(following&&caretNearEnd(field)&&
        (field.clientHeight<height||field.clientWidth!==width))field.scrollTop=field.scrollHeight;
     remember(field);
   });
@@ -2600,10 +2607,10 @@ const fitDraft=(()=>{
   }
   let width;
   new ResizeObserver(([entry])=>{
-    // A keyboard can shorten the field without moving the insertion point.
+    // The shared textarea observer owns keyboard-only resizes. Leave a
+    // reader who has deliberately scrolled away from the caret in place.
     const next=entry.contentRect.width;
     if(!nativeSize&&next&&next!==width)requestAnimationFrame(fit);
-    else followCaret();
     width=next;
   }).observe(box);
   return fit;
@@ -4277,7 +4284,9 @@ function applyScope(data,full=false,request=++scopeRead){
   const lostSandbox=previous?.sandbox&&!data.sandbox;
   const lostWrite=previous?.write&&!data.write;
   if(lostWrite||lostDecide||replaced||previous&&previous.grant_revision!==data.grant_revision){
-    questionDrafts.clear();
+    const filesOnly=previous&&filesChanged&&!replaced&&previous.write===data.write&&
+      previous.decide===data.decide&&previous.sandbox===data.sandbox;
+    if(!filesOnly||lostWrite||lostDecide){questionDrafts.clear();++answerRevision;}
     refusedAnswers.clear();
     draftModels.clear();
   }
@@ -5944,8 +5953,7 @@ function confirmDisconnect(row,valid){
 function consumeCommandDraft(session,draft){
   if(!draft)return;
   if(current?.session===session&&$("text").value===draft){
-    if(mobile&&phone.recording())phone.consumeRecordedDraft();
-    else{$("text").value="";resize();}
+    if(!mobile||!phone.consumeRecordedDraft()){$("text").value="";resize();}
   }
   if(drafts.get(session)?.text===draft)drafts.delete(session);
 }

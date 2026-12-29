@@ -53,7 +53,7 @@ const phone=(()=>{
       resize();
       // Keep the unchanged suffix at the same distance below the editor.
       // A long replacement can otherwise leave the new caret off screen.
-      box.scrollTop=ctx.end===ctx.draft.length?box.scrollHeight:box.scrollHeight-box.clientHeight-ctx.below;
+      box.scrollTop=caretNearEnd(box)?box.scrollHeight:box.scrollHeight-box.clientHeight-ctx.below;
     }else if(ctx.consumed&&ctx.id===version&&$("text").value===ctx.draft){
       // The command completed during dictation. On cancel or failure the
       // old command is gone, and retry starts in the now-empty editor.
@@ -91,7 +91,14 @@ const phone=(()=>{
   // Showing a menu can synchronously cancel a microphone that wasn't ready.
   // Otherwise update only the menu opened during this transcription.
   function consumeRecordedDraft(){
-    if(dictation&&dictation.id===version)dictation.consumed=true;
+    if(dictation&&dictation.id===version){dictation.consumed=true;return true;}
+    // A receipt may also arrive while the retry sheet is already open.
+    const retry=$("modal").open&&$("dialogBody").querySelector(".voiceRetry")?.voice;
+    if(retry?.id===version&&retry.draft===$("text").value){
+      retry.draft="";
+      retry.start=retry.end=retry.below=0;
+    }
+    return false;
   }
   function afterDictation(refresh){
     if(dictation)dictation.refreshMenu=refresh;
@@ -104,7 +111,9 @@ const phone=(()=>{
     if(ctx.covered||document.querySelector("dialog[open]")){
       banner(failure(Error(code)),"voice");return;
     }
-    const items=[el("p",failure(Error(code)))];
+    const reason=el("p",failure(Error(code)),"voiceRetry");
+    reason.voice=ctx;
+    const items=[reason];
     function returnToDraft(voice){
       const box=$("text");
       if(ctx.id!==version||box.value!==ctx.draft)throw Error("草稿已变化，请返回对话核对。");
@@ -136,6 +145,7 @@ const phone=(()=>{
       returnToDraft(false);$("text").focus();
     }),el("p","也可以使用输入法自带的麦克风。"));
     composerModal("语音输入",...items);
+    editorAllowed=scope=>scope.write;
   }
   async function record(system=false,offline=false){
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
