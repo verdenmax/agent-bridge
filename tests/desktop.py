@@ -142,7 +142,7 @@ async def workspace(b,root,session,other,peer,remote):
     await acp_options(b,remote,root)
     print("PASS DEC01 DEC02 ACT01")
 
-    records=root/".codex"/"archived_sessions"
+    records=root/".codex"/"sessions"/"2026"/"01"/"01"
     records.mkdir(parents=True)
     native="10000000-0000-4000-8000-000000000001"
     def log(kind,**p):
@@ -214,6 +214,21 @@ async def workspace(b,root,session,other,peer,remote):
     await b.call("close",outside["session"])
     key=local["session"]
     view=await remote("transcript",key)
+    # An open tab follows native archive/unarchive on the same file. Neither
+    # an old action menu nor an automation client can resume the archived row.
+    archived=root/".codex"/"archived_sessions"/path.name
+    archived.parent.mkdir(exist_ok=True)
+    path.rename(archived)
+    frozen=(await remote("watch",key,"--since",view["observation"]))["snapshot"]
+    assert frozen["events"] and frozen["resume_error"]=="ARCHIVED",frozen.keys()
+    for reader,mode in [(remote,"resume"),(b.call,"fork")]:
+        item,=(await reader("library","--query","find"))["items"]
+        assert not item["can_fork"] and not item["can_resume"]
+        denied=await reader("create","--"+mode,key,"--id","archived-"+mode)
+        assert denied["state"]=="rejected" and denied["detail"]=="ARCHIVED",denied
+    archived.rename(path)
+    restored=(await remote("watch",key,"--since",frozen["observation"]))["snapshot"]
+    assert restored["can_fork"] and restored["can_resume"] and not restored.get("resume_error")
     assert "PRIVATE" not in str(view) and "_native" not in str(view) and view["events"][0]["truncated"]
     tool_id=view["events"][0]["id"]
     assert tool_id==owner_tool
@@ -256,6 +271,13 @@ async def workspace(b,root,session,other,peer,remote):
     # A healthy preview can go stale before the first send.
     assert not view.get("resume_error")
     bound=await remote("create","--resume",key,"--id","healthy")
+    path.rename(archived)
+    idle=next(row for row in await remote("list") if row["session"]==bound["session"])
+    assert idle["readonly_reason"]=="ARCHIVED" and not {"send","fork"}&set(idle["actions"])
+    assert (await remote("send",bound["session"],"not sent","--id","late-archive"))["detail"]=="ARCHIVED"
+    archived.rename(path)
+    idle=next(row for row in await remote("list") if row["session"]==bound["session"])
+    assert {"send","fork"}<=set(idle["actions"])
     with path.open("a") as f: f.write("{incomplete\n")
     assert (await remote("create","--resume",key,"--id","damaged"))["detail"]=="CORRUPT_HISTORY"
     late=await remote("send",bound["session"],"do not launch","--id","late-damage")

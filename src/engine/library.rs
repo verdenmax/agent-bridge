@@ -43,12 +43,12 @@ impl Entry {
     // A materialized Codex log keeps its previous key only after the index
     // has verified every byte of the original compressed transcript.
     fn current(&self, entries: &Entries) -> Result<Self> {
-        let path = if rollout::packed(&self.path) && !entries.contains_key(&self.path) {
-            self.path.with_extension("")
-        } else {
-            self.path.clone()
-        };
-        let row = entries.get(&path).context("CORRUPT_HISTORY")?;
+        // A native archive move preserves file identity. A format change
+        // retains this key only after the index has verified its contents.
+        let row = entries
+            .get(&self.path)
+            .or_else(|| entries.values().find(|e| e.key == self.key))
+            .context("CORRUPT_HISTORY")?;
         ensure!(
             row.key == self.key && row.same_source(self),
             "STALE_BINDING"
@@ -75,6 +75,7 @@ struct Summary {
     native_name: Option<String>,
     stamp: u64,
     can_fork: bool,
+    archived: bool,
 }
 // A Desktop transcript is an observation, never an app-server binding or a turn handle.
 fn recent(stamp: u64) -> bool {
@@ -114,19 +115,31 @@ impl Summary {
             subagent: false,
             stamp: row.stamp,
             can_fork: row.fork,
+            archived: false,
         }
+    }
+    fn resumable(&self) -> bool {
+        !self.archived
+            && !self.subagent
+            && uuid::Uuid::parse_str(&self.native).is_ok()
+            && Path::new(&self.project).is_absolute()
+    }
+    fn forkable(&self, cfg: &Config, machine: bool, writable: bool) -> bool {
+        self.can_fork
+            && writable
+            && self.resumable()
+            && (self.engine == "codex" || !self.desktop_running())
+            && (machine || Path::new(&self.project) == cfg.project)
     }
     fn describe(&self, cfg: &Config, machine: bool, writable: bool, pinned: bool) -> Value {
         let local = Path::new(&self.project) == cfg.project;
-        let valid = !self.subagent && uuid::Uuid::parse_str(&self.native).is_ok();
-        let can_resume = valid && Path::new(&self.project).is_absolute();
         let mut row = json!({
             "engine": self.engine, "project": self.project, "session": self.key,
             "thread_ref": binding("ref", self.engine, &self.native), "title": self.title(),
             "desktop_running": self.desktop_running(), "subagent": self.subagent,
             "updated": self.stamp, "state": "history", "actions": ["transcript"],
-            "can_fork": self.can_fork && writable && (self.engine == "codex" || !self.desktop_running()) && (machine || local) && can_resume,
-            "can_resume": can_resume, "same_project": local, "pinned": pinned,
+            "can_fork": self.forkable(cfg, machine, writable),
+            "can_resume": self.resumable(), "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         });
         if let Some(at) = self.turn_start()
@@ -507,6 +520,8 @@ fn indexed(
         .ancestors()
         .take(5)
         .find(|dir| dir.ends_with("sessions") || dir.ends_with("archived_sessions"));
+    let archived =
+        engine == "codex" && active_root.is_some_and(|dir| dir.ends_with("archived_sessions"));
     let fresh = recent(stamp);
     let check_reply = matches!(scan, Scan::Latest | Scan::Discover { warm: true });
     // A copied cold log can have a recent mtime. Don't traverse its full
@@ -544,6 +559,7 @@ fn indexed(
             parent,
             subagent,
             can_fork: true,
+            archived,
             native_name: None,
             title: if subagent {
                 format!(
@@ -621,9 +637,18 @@ type Entries = HashMap<PathBuf, Entry>;
 struct Index {
     entries: Arc<Entries>,
     names_stamp: Option<Stamp>,
+    archive_stamp: Option<std::time::SystemTime>,
     // A matching stamp with no visible entry denotes a verified internal thread.
     // Transient IO or parse errors are never memoized.
     stamps: HashMap<PathBuf, Stamp>,
+}
+fn archive_stamp(codex: &Path) -> Option<std::time::SystemTime> {
+    // This directory change signal is only a cache hint. Discovery still
+    // verifies every directory and file before exposing any record.
+    fs::symlink_metadata(codex.join("archived_sessions"))
+        .ok()?
+        .modified()
+        .ok()
 }
 impl Index {
     // A native rename touches only session_index.jsonl. Never discover or
@@ -772,8 +797,10 @@ impl Library {
             && at.elapsed() < Duration::from_secs(15)
         {
             let path = names.clone();
-            if tokio::task::spawn_blocking(move || path_stamp(&path).ok()).await?
-                == data.names_stamp
+            let codex = cfg.codex.clone();
+            if tokio::task::spawn_blocking(move || (path_stamp(&path).ok(), archive_stamp(&codex)))
+                .await?
+                == (data.names_stamp, data.archive_stamp)
             {
                 return Ok(data.entries.clone());
             }
@@ -781,7 +808,10 @@ impl Library {
         let old = slot.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
         let cfg = cfg.clone();
         let data = tokio::task::spawn_blocking(move || {
-            let mut index = Index::default();
+            let mut index = Index {
+                archive_stamp: archive_stamp(&cfg.codex),
+                ..Index::default()
+            };
             for (folder, engine, depth) in [
                 (cfg.codex.join("sessions"), "codex", 3),
                 (cfg.codex.join("archived_sessions"), "codex", 3),
@@ -793,7 +823,10 @@ impl Library {
                     let _ = index.visit(&old, path, engine);
                 }
             }
-            if old.stamps == index.stamps && old.names_stamp == path_stamp(&names).ok() {
+            if old.stamps == index.stamps
+                && old.names_stamp == path_stamp(&names).ok()
+                && old.archive_stamp == index.archive_stamp
+            {
                 return old;
             }
             // Names are optional metadata. Failure must not hide readable threads.
@@ -803,6 +836,26 @@ impl Library {
         .await?;
         *slot = Some((Instant::now(), data.clone()));
         Ok(data.entries.clone())
+    }
+    // A list projection is advisory. The write path always checks the
+    // current source again before a turn starts or a fork is created.
+    pub async fn archived_threads(&self, cfg: &Config) -> HashSet<String> {
+        if !tokio::fs::try_exists(cfg.codex.join("archived_sessions"))
+            .await
+            .unwrap_or(false)
+        {
+            return HashSet::new();
+        }
+        self.entries(cfg, false)
+            .await
+            .map(|entries| {
+                entries
+                    .values()
+                    .filter(|e| e.archived && !e.subagent)
+                    .map(|e| e.pin().scoped)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
     // Only the local owner can close. Never select a lookalike by title or list position.
     pub async fn closed_history(
@@ -1208,13 +1261,15 @@ impl Library {
                     let writer_busy =
                         entry.engine == "codex" && codex::writer_busy(&cfg, &entry.native);
                     let cursor = digest(format!(
-                        "{}:{}:{}:{}:{}:{writer_busy}:{}",
+                        "{}:{}:{}:{}:{}:{writer_busy}:{}:{}:{}",
                         entry.key,
                         stamp.len,
                         stamp.changed.0,
                         stamp.changed.1,
                         recent(updated),
-                        entry.title()
+                        entry.title(),
+                        entry.archived,
+                        pins.writable
                     ));
                     if let Some(Some(since)) = &watch
                         && *since == cursor
@@ -1240,6 +1295,8 @@ impl Library {
                     page["desktop_running"] = json!(fresh.desktop_running());
                     if entry.engine == "codex" {
                         page["writer_busy"] = json!(writer_busy);
+                        page["can_resume"] = json!(fresh.resumable());
+                        page["can_fork"] = json!(fresh.forkable(&cfg, machine, pins.writable));
                         if !entry.subagent {
                             page["name"] = json!(entry.title());
                         }
@@ -1262,6 +1319,11 @@ impl Library {
 }
 // A preview may be readable even if its original working directory has disappeared.
 fn check_source(entry: &Entry, entries: &Entries) -> Result<()> {
+    check_record(entry, entries)?;
+    ensure!(!entry.archived, "ARCHIVED");
+    Ok(())
+}
+fn check_record(entry: &Entry, entries: &Entries) -> Result<()> {
     ensure!(!entry.subagent, "READ_ONLY");
     ensure!(
         entries.get(&entry.path).is_some_and(|e| e.key == entry.key)
@@ -1356,7 +1418,8 @@ fn history_files(e: &Entry, entries: &Entries) -> Result<Vec<HistoryFile>> {
             row.project == e.project && !row.subagent,
             "MISSING_HISTORY_BASE"
         );
-        check_source(&verify_identity(row)?, entries)?;
+        // A frozen parent is read-only input even when Codex archived it.
+        check_record(&verify_identity(row)?, entries)?;
         boundary = Some(*offset);
     }
     files.reverse();

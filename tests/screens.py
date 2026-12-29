@@ -1349,6 +1349,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         names_file.unlink()
         await expect(pc.locator("#sessionTitle")).to_have_text("Start 0",timeout=12000)
         await expect(links.filter(has_text="Start 0")).to_have_count(1)
+        # The native app can archive and unarchive while this tab owns a draft.
+        live_log=folder/"rollout-0.jsonl"
+        frozen=b.project/".codex"/"archived_sessions"/live_log.name
+        frozen.parent.mkdir(exist_ok=True)
+        live_log.rename(frozen)
+        await expect(pc.get_by_text("请在 Codex 中取消归档",exact=False).first).to_be_visible(timeout=12000)
+        await expect(pc.locator("#send")).to_be_disabled()
+        frozen.rename(live_log)
+        await expect(pc.locator("#send")).to_be_enabled(timeout=12000)
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         await expect(pc.locator("#sessionMeta")).to_contain_text(str(b.project))
         await expect(pc.locator("#live")).to_be_hidden()
         await expect(pc.locator("#messages time")).to_have_count(1)

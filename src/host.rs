@@ -254,7 +254,24 @@ impl Host {
             out.push(m.info().await)
         }
         out.retain(|s| self.in_scope(a, &s.session));
+        let mut archived = None;
         for item in &mut out {
+            if item.managed
+                && item.engine == "codex"
+                && item.state == "idle"
+                && let Some(reference) = &item.thread_ref
+            {
+                if archived.is_none() {
+                    archived = Some(self.library.archived_threads(&self.cfg).await);
+                }
+                let project = self.config_for(&item.session).project;
+                if archived.as_ref().is_some_and(|keys| {
+                    keys.contains(&pin_key(&project.to_string_lossy(), reference))
+                }) {
+                    item.readonly_reason = Some("ARCHIVED");
+                    item.actions.retain(|a| matches!(*a, "history" | "models"));
+                }
+            }
             self.capabilities(item, a).await;
         }
         Ok(out)
@@ -532,6 +549,7 @@ impl Host {
                     .into_iter()
                     .find(|item| item.session == key)
                     .context("STALE_BINDING")?;
+                ensure!(info.readonly_reason != Some("ARCHIVED"), "ARCHIVED");
                 ensure!(
                     info.engine == engine && info.actions.contains(&"fork"),
                     "UNSUPPORTED"
@@ -878,7 +896,10 @@ impl Host {
                             },
                             a.project(),
                             a.machine(),
-                            Pins::default(),
+                            Pins {
+                                writable: a.write,
+                                ..Pins::default()
+                            },
                         )
                         .await?
                 } else if before.is_some() {
@@ -927,7 +948,10 @@ impl Host {
                             &op,
                             a.project(),
                             a.machine(),
-                            Pins::default(),
+                            Pins {
+                                writable: a.write,
+                                ..Pins::default()
+                            },
                         )
                         .await?
                 } else {
@@ -1033,7 +1057,10 @@ impl Host {
                         &op,
                         a.project(),
                         a.machine(),
-                        Pins::default(),
+                        Pins {
+                            writable: a.write,
+                            ..Pins::default()
+                        },
                     )
                     .await?;
                 if result["events"].is_array() {
@@ -1370,6 +1397,7 @@ impl Host {
                         | "READ_ONLY"
                         | "STALE_REQUEST"
                         | "CORRUPT_HISTORY"
+                        | "ARCHIVED"
                         | "AMBIGUOUS_HISTORY"
                         | "PROJECT_UNAVAILABLE"
                         | "NO_HISTORY"

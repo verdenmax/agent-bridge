@@ -103,6 +103,7 @@ Object.assign(errors,{
   AGY_UNSUPPORTED_PROTOCOL:"Antigravity 的 ACP 协议不兼容，请检查 agy 版本。",
   PROJECT_UNAVAILABLE:"原项目目录已不存在或路径已改变，无法继续。",
   MISSING_HISTORY_BASE:"找不到此分支的原始对话，或原始对话不在当前项目。",
+  ARCHIVED:"已归档，仅可查看。请在 Codex 中取消归档。",
   CORRUPT_HISTORY:"会话记录损坏或缺少有效标识，无法继续。",
   AMBIGUOUS_HISTORY:"存在多份相同标识的记录，无法确定原会话。",
   STALE_GRANT:"设备权限已更改或失效，请重新核对后再修改。",
@@ -4329,6 +4330,7 @@ function historyRow(row){
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
 function observeDesktop(row,page){
+  for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
   if(page.name&&page.name!==row.title){
     row.title=page.name;
     // A selected log may be outside the recent activity page.

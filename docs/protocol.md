@@ -88,6 +88,8 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 2. transcript 接受 log 引用，不接入进程。检查 resume_error，包括 CORRUPT_HISTORY、AMBIGUOUS_HISTORY、STALE_BINDING 和 PROJECT_UNAVAILABLE。预检通过仍可能在发送时被引擎拒绝。
 3. 发送时通过本地 action 或设备操作提交 `{"op":"create","id":"bind-1","resume":"log-…"}`。禁止混传 fork 或引擎选项。检查返回的 session 和 actions，再以新的命令 ID 调用 send。本机和获整机写权限的设备可以跨项目接续，项目写权限只限授权目录。失败不自动改走分支。详见[任务](components/tasks.md)。
 
+Codex 的 transcript 与日志 watch 快照带 can_resume、can_fork。客户端据此更新选中项，仍要检查授权、占用和 resume_error。归档会话返回 ARCHIVED，需先在 Codex 取消归档，Bridge 不会隐式取消归档。
+
 Codex 主线程的历史页和日志 watch 快照通过 name 返回与 library.title 一致的显示名称。名称变化会更新该任务的 observation，其他任务改名不会改变它的游标。不要用显示名称查找写入目标。详情见[会话名称](components/codex.md#会话名称)。
 
 Codex 的 transcript 和日志 watch 快照带 writer_busy，只表示检测到写入锁，不能据此确定持有者。受管任务正在接续原线程时，list 已为 active，确认前 history 没有 active_turn，也不提供发送、追加、停止或关闭操作。list 中相同 thread_ref 的现有可控终端仍可复用。独立写入遇到 WRITER_BUSY 时，保留草稿。重试只重读 list 和 transcript，释放后由用户再次发言。MISSING_HISTORY_BASE 表示继承的历史不可用。
