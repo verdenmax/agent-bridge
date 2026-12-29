@@ -501,11 +501,19 @@ async def check_tool_interrupt(page):
       older.replaceChildren(frozen,...render(compact));
       appendRows(render(tool,stop),older);
       if(retained.toolEvent.status!=="unreported"||pending.status!=="running")throw Error("missed a late interruption");
+      // The same seam is reached in reverse order when loading older history.
+      const prior={...pending,position:1,turn:"a",pageEnd:2};
+      body.replaceChildren(...render({...tool,position:2,turn:"a"},stop));
+      older.replaceChildren();prepend([prior]);
+      const steps=body.querySelector(".steps");
+      if(!steps?.querySelector(".interrupted")||steps.querySelectorAll(".turnEnd").length!==1||
+         steps.querySelector(".record,.activity").toolEvent.status!=="unreported")
+        throw Error("lost interruption while joining older calls");
       for(const first of [{...tool,turn_boundary:true},{...tool,turn:"b"},{role:"system",text:"需要确认"}]){
         older.replaceChildren();
-        body.replaceChildren(...render(first,tool,stop));
-        prepend([{...pending,turn:"a"}]);
-        if(older.querySelector(".record,.activity").toolEvent.status!=="running")throw Error("crossed turn boundary");
+        body.replaceChildren(...render({...first,position:2},tool,stop));
+        prepend([prior]);
+        if(older.querySelector(".record,.activity")?.toolEvent.status!=="running")throw Error("crossed turn boundary");
       }
     }""")
 
@@ -1768,6 +1776,34 @@ async def check_composer(page):
         }
         // The tool can fold and move offscreen behind its record.
         const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
+        // The live window can shed a batch, then single calls while the user
+        // reads older messages. Page cuts must not become visible tool groups.
+        {
+          resetPages();
+          const batch=Array.from({length:18},(_,i)=>({...run,id:"cmd"+i,position:i,
+            status:i===14?"failed":"done",name:i===2?"Read":"exec_command"}));
+          const reply={role:"assistant",position:18,text:"done"};
+          const show=start=>draw({before:start,events:[...batch.slice(start),reply]});
+          show(0);pages.paging=true;
+          // A previously open record must not reopen its collapsed parent.
+          if(!mobile){
+            const before=$("messages").firstElementChild;
+            before.open=true;before.querySelector(".record").open=true;before.open=false;
+          }
+          for(const start of [7,8,9,10])show(start);
+          const group=$("messages").firstElementChild;
+          if($("previous").childElementCount||!group.matches(".steps:not([open])")||
+             !group.firstElementChild.textContent.includes("18 个工具步骤")||
+             !group.querySelector("summary .failed")?.textContent.includes("1 步未成功"))
+            throw Error("rolling history split a continuous tool run");
+          group.open=true;
+          const cards=()=>Array.from(group.querySelectorAll(".record,.activity"));
+          const rows=cards();show(10);
+          if(!group.open||rows.length!==batch.length||cards().length!==rows.length||cards().some((node,i)=>node!==rows[i]||
+             node.toolEvent.id!==batch[i].id||node.toolEvent.pageEnd!==(i<7?7:i<10?i+1:undefined)))
+            throw Error("tool order, expansion or cursor changed across pages");
+          resetPages();
+        }
         const tools=[{...run,id:"one",position:1},{...run,id:"two",position:2}];
         snapshot={active_turn:"run",events:tools};draw(snapshot);
         const call=$("messages").querySelector(mobile?".activity":".record");

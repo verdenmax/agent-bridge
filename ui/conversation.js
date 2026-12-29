@@ -427,7 +427,8 @@ function childView(row,listTop,source){
   }
   const position=childReading={row,frame,up,listTop,source,load,refresh,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
-  let cursor,tail,loading=false,refreshing=false,failed=false;
+  // A loaded page may consist entirely of tools now grouped in the live body.
+  let cursor,tail,paged=false,loading=false,refreshing=false,failed=false;
   const latest=button("查看最新记录","quiet earlier",()=>refresh(true),{keepFocus:true});
   latest.hidden=true;
   childHeader(position);
@@ -484,22 +485,23 @@ function childView(row,listTop,source){
       const offset=tail.length?tail.findIndex(e=>e.position===events[0]?.position):0;
       const overlap=offset>=0&&continuesPage(tail,offset,events);
       // Never stitch a gap or replace a page being read without a choice.
-      if(!overlap&&!jump&&(!follow||older.childElementCount)){
+      if(!overlap&&!jump&&(!follow||paged)){
         latest.hidden=false;return;
       }
       const anchor=!follow&&transcriptAnchor(body,scroll),interaction=readingInteraction(body);
       if(!overlap||jump){
-        older.replaceChildren();position.rows=null;
-      }else if(offset&&(!follow||older.childElementCount)){
+        older.replaceChildren();position.rows=null;paged=false;
+      }else if(offset&&(!follow||paged)){
+        paged=true;
         const moved=tail.slice(0,offset).map(e=>({...e,pageEnd:page.before}));
         appendRows(messageNodes(moved,{},{thread:row,container:body,prior:position.rows}),older);
       }
-      if(!older.childElementCount){cursor=page.before;more.hidden=cursor==null;}
+      if(!paged){cursor=page.before;more.hidden=cursor==null;}
       const spawned=events.some(e=>e.agent_ref&&!tail.some(old=>old.agent_ref===e.agent_ref)&&
         !position.page?.items.some(child=>child.thread_ref===e.agent_ref));
       row=position.row=next;tail=events;
       updateRows(body,messageNodes(events,page,{thread:row,container:body,reader:position}));
-      continueInterruption(older.lastElementChild,body.firstElementChild);
+      joinActivity(older.lastElementChild,body.firstElementChild);
       if(!events.length&&!older.childElementCount&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
       interaction?.();
       if(jump){scroll.tabIndex=-1;scroll.focus({preventScroll:true});}
@@ -534,7 +536,7 @@ function childView(row,listTop,source){
       const rows=messageNodes(events,page,{thread:row,container:body,reader:first?position:null});
       const keyboard=pagingFocus(more,scroll);
       if(first)body.replaceChildren(...rows);
-      else prependRows(rows,older,body);
+      else{paged=true;prependRows(rows,older,body);}
       cursor=page.before;
       more.hidden=cursor==null;more.textContent="加载更早的消息";
       if(first&&!rows.length&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
@@ -1235,13 +1237,15 @@ function prependRows(rows,older=$("previous"),body=$("messages")){
   const newer=older.firstElementChild||body.firstElementChild;
   older.hidden=false;
   older.prepend(...rows);
-  continueInterruption(rows.at(-1),newer);
+  const joined=joinActivity(rows.at(-1),newer);
+  if(joined)rows[rows.length-1]=joined;
 }
 function appendRows(rows,older=$("previous")){
   if(!rows.length)return;
-  continueInterruption(older.lastElementChild,rows[0]);
+  const previous=older.lastElementChild;
   older.hidden=false;
   older.append(...rows);
+  joinActivity(previous,rows[0]);
 }
 async function loadEarlier(){
   if(pages.needsConnection)return;
@@ -1409,18 +1413,19 @@ function bridgeGap(before,container){
         const head=frozenRows(tail.slice(0,at),page.before,frozen,prior);
         const middle=frozenRows(page.events,before,frozen,prior);
         updateRows(frozen,[...head,...middle]);
-        continueInterruption(head.at(-1),middle[0]);
-        continueInterruption(frozen.lastElementChild,next);
-        continueInterruption(frozen.previousElementSibling,frozen.firstElementChild);
+        joinActivity(head.at(-1),middle[0]);
+        joinActivity(frozen.previousElementSibling,frozen.firstElementChild);
+        const joined=joinActivity(frozen.lastElementChild,next);
+        if(!frozen.childElementCount)frozen.remove();
         interaction?.();
         restore?.();
-        if(more.matches(":focus-visible"))focusRecord(frozen.children[tail.length]||frozen.lastElementChild);
+        if(more.matches(":focus-visible"))focusRecord(frozen.children[tail.length]||joined||frozen.lastElementChild);
         more.remove();
       }else if(page.before!=null&&at<0){
         // One automatic page per gap. A large burst must not drain a phone's data plan.
         const rows=frozenRows(page.events,before,previous);
         more.after(...rows);
-        continueInterruption(rows.at(-1),next);
+        joinActivity(rows.at(-1),next);
         before=page.before;
         more.textContent="加载中间的消息";
       }else{
@@ -1644,7 +1649,7 @@ function draw(view,settled){
   pageControl();
   if(displaced)appendRows(displaced);
   updateRows(container,out);
-  continueInterruption($("previous").lastElementChild,out[0]);
+  joinActivity($("previous").lastElementChild,out[0]);
   restoreInteraction?.();
   reconcileFlow(events);
   if(mobile)phone.syncToolSheet(events,current);
@@ -1753,9 +1758,14 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       });
       const node=row(e,start,["activity",e.turn,e.id],previous=>
         toolGroup(group,expanded,live,thread,settled,previous,step));
-      const joins=!start&&!e.turn_boundary;
-      node.interruption=joins&&stopped?{turn:turn??end.turn}:null;
+      const prefix=activityStack(node).toolPrefix;
+      turn??=prefix?.turn??(stopped?end.turn:null);
+      const joins=prefix?prefix.joins:!start&&!e.turn_boundary;
+      node.interruption=joins&&stopped?{turn}:null;
       node.fragment=!reader&&tail&&!stopped?{turn,joins}:null;
+      // Cached pages expire and hand off independently on reconnect. Never
+      // move one into the replaceable head of an offline reader.
+      node.edge=e.position!=null&&!thread.offline?{joins,turn,live,session:thread.session}:null;
       out.push(node);
       continue;
     }
@@ -2352,26 +2362,58 @@ function activity(e){
 }
 const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
   (e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
+const activityStack=node=>node.classList.contains("steps")?node.lastElementChild:node;
+// A rolling window can archive one call per refresh. Fold across known page
+// seams, retaining each original control and the cursor that owns its detail.
+function joinActivity(left,right){
+  if(left?.classList.contains("frozenPage"))left=left.lastElementChild;
+  if(right?.classList.contains("frozenPage"))right=right.firstElementChild;
+  const fragment=left?.fragment,head=right?.edge;
+  continueInterruption(left,right);
+  if(!fragment||!left.edge||!head?.joins||head.live||left.edge.session!==head.session||
+     fragment.turn&&head.turn&&fragment.turn!==head.turn)return;
+  const earlier=activityStack(left),stack=activityStack(right);
+  // Keep the cost of extending very long tool sequences bounded.
+  if(earlier.childElementCount+stack.childElementCount>128)return;
+  const tools=activityCalls([...earlier.children,...stack.children]);
+  if(!tools.length)return;
+  const {joins}=fragment,turn=fragment.turn??head.turn;
+  const reading=node=>node.open??node.querySelector(".record[open],.savedTool[open]");
+  const keepOpen=reading(left)||reading(right);
+  const restore=readingInteraction(left),restoreNext=right.matches(".steps")?null:readingInteraction(right);
+  const prefix=stack.toolPrefix;
+  stack.toolPrefix={count:earlier.childElementCount+(prefix?.count||0),turn,joins};
+  stack.prepend(...earlier.children);
+  left.remove();
+  const list=foldTools(stack,tools,!!right.interruption,keepOpen);
+  list.edge={...head,turn,joins};
+  list.fragment=right.fragment?{turn,joins}:null;
+  list.interruption=joins&&right.interruption?{turn:turn??right.interruption.turn}:null;
+  restore?.();
+  restoreNext?.();
+  return list;
+}
+// A stop can arrive after a running call moved out of the live window.
+function activityCalls(rows,interrupted=false){
+  const calls=[];
+  for(const row of rows){
+    if(!row.toolEvent)continue;
+    if(interrupted&&row.toolEvent.status==="running")syncToolStatus(row,{...row.toolEvent,status:"unreported"});
+    calls.push(row.toolEvent);
+  }
+  return calls;
+}
 // A run can outgrow a page before its interruption arrives. Update only
 // adjacent frozen fragments, once, retaining their own calls and cursors.
 function continueInterruption(node,next){
-  // A repaired gap retains its wrapper for focus. An unfilled one still
-  // has a button between the pages, which stops the walk.
-  if(next?.classList.contains("frozenPage"))next=next.firstElementChild;
   let stop=next?.interruption;
   while(stop&&node){
     if(node.classList.contains("frozenPage"))node=node.lastElementChild;
     if(!node?.fragment)return;
     const {turn,joins}=node.fragment;
     if(turn&&stop.turn&&turn!==stop.turn)return;
-    const folded=node.classList.contains("steps"),stack=folded?node.lastElementChild:node;
-    const calls=[];
-    for(const row of stack.children){
-      if(!row.toolEvent)continue;
-      if(row.toolEvent.status==="running")syncToolStatus(row,{...row.toolEvent,status:"unreported"});
-      calls.push(row.toolEvent);
-    }
-    if(folded)toolSummary(node.firstElementChild,calls,true);
+    const calls=activityCalls(activityStack(node).children,true);
+    if(node.matches(".steps"))toolSummary(node.firstElementChild,calls,true);
     node.fragment=null;
     stop=node.interruption=joins?{turn:turn??stop.turn}:null;
     if(!node.previousElementSibling&&node.parentElement?.classList.contains("frozenPage"))node=node.parentElement;
@@ -2381,9 +2423,12 @@ function continueInterruption(node,next){
 const callKey=e=>json([e.turn,e.id,e.position]);
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
-  const folded=previous?.classList.contains("steps")?previous:null;
-  const stack=folded?.lastElementChild||previous||el("div",null,"activityLog"),tools=[],rows=[];
+  const folded=previous?.closest(".steps");
+  const stack=folded?.lastElementChild||previous||el("div",null,"activityLog");
+  // The prefix belongs to earlier pages. Only reconcile this window's suffix.
+  const rows=stack.toolPrefix?Array.from(stack.children).slice(0,stack.toolPrefix.count):[];
   const interrupted=turnInterrupted(group.at(-1));
+  const tools=activityCalls(rows,interrupted);
   let changed=false;
   for(let i=0;i<group.length;i++){
     let e=group[i];
@@ -2412,14 +2457,23 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   }
   if(rows.length!==stack.childElementCount||rows.some((n,i)=>stack.children[i]!==n))updateRows(stack,rows);
   else if(folded&&!changed)return folded;
-  if(!tools.length||group.length===1)return stack;
+  // A one-row slice of a collapsed group still owns that choice, even if
+  // its nested desktop record was open when the group was closed.
+  if(!tools.length||group.length===1&&!folded)return stack;
   const key="steps-"+callKey(tools[0]);
   // The transient stream can clear before the final snapshot. Keep the user's choice.
   if(live&&!interrupted&&!settled?.has(key))return stack;
-  const list=folded||el("details",null,"steps"),title=folded?.firstElementChild||el("summary");
-  list.dataset.id=key;
-  if(!folded){list.open=expanded.has(key);list.append(title,stack);}
-  toolSummary(title,tools,interrupted);
+  return foldTools(stack,tools,interrupted,expanded.has(key));
+}
+function foldTools(stack,tools,interrupted,open){
+  const folded=stack.closest(".steps"),list=folded||el("details",null,"steps");
+  if(!folded){
+    stack.replaceWith(list);
+    list.append(el("summary"),stack);
+  }
+  if(open)list.open=true;
+  list.dataset.id="steps-"+callKey(tools[0]);
+  toolSummary(list.firstElementChild,tools,interrupted);
   return list;
 }
 function toolSummary(title,tools,interrupted){
