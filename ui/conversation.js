@@ -746,8 +746,12 @@ const runningSince=new WeakMap();
 function trackRunning(rows,previous){
   const prior=new Map(previous.map(r=>[r.session,r]));
   for(const r of rows){
+    const old=prior.get(r.session);
+    // A log read during this turn may still mark the same thread busy.
+    // Recheck ownership promptly instead of assuming it has been released.
+    if(idleTask(r)&&sameLiveCodex(old,r)&&executing(old))nextActivity=0;
     if(!executing(r)&&!r.desktop_running)continue;
-    const start=r.turn_started_at||runningSince.get(prior.get(r.session))||r.updated||Date.now();
+    const start=r.turn_started_at||runningSince.get(old)||r.updated||Date.now();
     runningSince.set(r,start);
   }
   return rows;

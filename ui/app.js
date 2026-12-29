@@ -2460,6 +2460,11 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(reconnect){
       quota.reconnect();
       messageFiles.reconnect();
+      if(!mobile&&$("modal").open){
+        const error=$("dialogError");
+        if(error.textContent===$("refresh")?.dataset.interrupted)error.textContent="";
+        $("retryDrawer")?.dispatchEvent(new Event("reconnect"));
+      }
     }
     quota.tick();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
@@ -3745,7 +3750,11 @@ function desktopSettings(event){
     // full catalog must wait for that scan to invalidate the old options.
     const catalogRefresh=checkingInstallations?
       checkingInstallations.catch(()=>{}).then(()=>loadCatalog()):loadCatalog();
-    await Promise.all([refresh(),sidebar?.load(),catalogRefresh]);
+    try{await Promise.all([refresh(),sidebar?.load(),catalogRefresh]);}
+    catch(err){
+      if(connectionInterrupted(err))refreshButton.dataset.interrupted=failure(err);
+      throw err;
+    }
     if(id===version)retryMissingModels();
     if(refreshButton.isConnected)dismiss();
   });refreshButton.id="refresh";refreshButton.prepend(icon("refresh"));
@@ -5022,7 +5031,17 @@ async function fillDrawer(top,focusSearch,range,visit,grant){
     top.classList.remove("drawerHint");
     if(!connectionInterrupted(err))top.classList.remove("connectionPath");
     top.textContent=failure(err);
-    top.after(button("重试","quiet readRetry",()=>workspaceMenu(focusSearch,range,visit)));
+    const retry=button("重试","quiet readRetry",()=>workspaceMenu(focusSearch,range,visit));
+    top.after(retry);
+    if(!mobile&&connectionInterrupted(err)){
+      retry.id="retryDrawer";
+      retry.addEventListener("reconnect",()=>{
+        if(!inDialog(top)||drawer)return;
+        if(document.activeElement===retry)$("dialogTitle").focus({preventScroll:true});
+        retry.remove();
+        fillDrawer(top,focusSearch,range,visit);
+      },{once:true});
+    }
   }
 }
 // A live binding wins over its log, but they share an explicit pin within
@@ -5248,7 +5267,8 @@ function historyPanel(search,filtersState,initial=filtersState){
     }
     if(project.title!==project.value)project.title=project.value;
     if(compact){header();}
-    const promoted=new Set(atTop()?topTasks({observed,matches:visible,pins}).map(threadKey):[]);
+    const leading=atTop()?topTasks({observed,matches:visible,pins}):[];
+    const promoted=new Set(leading.map(threadKey));
     // Opening an old search result can put the current task beyond page one.
     // Show it once while an unfiltered task list has not reached its row.
     let extra;
@@ -5258,10 +5278,7 @@ function historyPanel(search,filtersState,initial=filtersState){
       if(!promoted.has(key)&&!rows.some(row=>threadKey(row)===key))extra=current;
     }
     supplemental=extra?.session;
-    markers=taskMarkers(extra?[extra,...rows]:rows);
-    const taskEntry=taskEntries(list,markers);
-    if(extra)nodes.push(taskEntry(extra,folder(extra.project),extra));
-    const headings=list.querySelectorAll(".period");
+    const prefix=extra?[extra]:[],entries=[];
     let previous="",shown=total,period=0;
     // The live title can precede the Codex search index. A history search
     // may supplement a finished page only with the actual live binding.
@@ -5273,7 +5290,7 @@ function historyPanel(search,filtersState,initial=filtersState){
         const alias=namesByThread.get(key);
         if(found.has(key)||!alias||!matches(binding))continue;
         if(alias.project===binding.project&&!renamed(binding,alias))continue;
-        nodes.push(taskEntry(binding,folder(binding.project)));shown++;
+        prefix.push(binding);shown++;
       }
     }
     for(const row of rows){
@@ -5285,7 +5302,17 @@ function historyPanel(search,filtersState,initial=filtersState){
       // old title. Do not expose it as a second, read-only way in.
       const newer=renamed(binding,row);
       if(newer&&!matches(binding)){shown--;continue;}
-      const r=terminal(binding)||moved||newer?binding:historyRow(row);
+      // Search and /history should open the same controllable turn as
+      // the rail, even when a read-only log is also updating.
+      const liveTurn=binding&&(binding.pending_count||executing(binding));
+      const r=terminal(binding)||liveTurn||moved||newer?binding:historyRow(row);
+      entries.push({r,binding});
+    }
+    markers=taskMarkers([...leading,...prefix,...entries.map(({r})=>r)]);
+    const taskEntry=taskEntries(list,markers);
+    for(const r of prefix)nodes.push(taskEntry(r,folder(r.project),r===extra?r:null));
+    const headings=list.querySelectorAll(".period");
+    for(const {r,binding} of entries){
       const label=group(r);
       if(label&&label!==previous){
         const heading=headings[period++]||el("div",null,"period");

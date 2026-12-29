@@ -321,6 +321,18 @@ async def check_running_order(page):
         panel.observed=()=>[];
         const stream=draw({...legacy,updated:200},{...old,updated:300},{...cli,updated:400});
         const restart=draw(cli,{...old,turn_started_at:40},legacy);
+        // The managed task can finish between two native activity reads.
+        // An idle transition should recheck the log once, not on every poll.
+        const active={...cli,session:"task-sample"},idle={...active,state:"idle"};
+        const previousRead=nextActivity;
+        try{
+          nextActivity=123;
+          trackRunning([idle],[active]);
+          if(nextActivity!==0)throw Error("completion did not request an ownership check");
+          nextActivity=123;
+          trackRunning([idle],[idle]);
+          if(nextActivity!==123)throw Error("idle task polled continuously");
+        }finally{nextActivity=previousRead;}
         // The short code belongs to this list, never the native title or task order.
         const left={...old,session:"task-12345678a",title:"相同标题"};
         const right={...left,session:"task-12345678b"};
