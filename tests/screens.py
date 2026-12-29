@@ -1283,8 +1283,15 @@ async def offline_history(b,link):
             await app.locator("#savedFileList").click()
             await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
             await expect(app.locator("#fileBody .fileInfo")).to_contain_text("本机副本")
+            computer=await app.evaluate("computers.title()")
+            await expect(app.locator("#fileBody .fileInfo")).to_contain_text(computer)
             await expect(app.locator("#fileBody pre")).to_contain_text("first revision")
             await app.locator("#fileClose").click()
+            await app.get_by_role("button",name="清空离线文件",exact=True).click()
+            await expect(app.get_by_role("button",name="确认清空")).to_have_accessible_description(
+                re.compile(re.escape(computer)))
+            await app.get_by_role("button",name="取消",exact=True).click()
+            await expect(app.locator("#copyList")).to_contain_text("offline.txt")
             await app.locator("#close").click()
             assert not transfers
             files.update(pages)

@@ -997,7 +997,7 @@ const messageFiles=(()=>{
       const title=$("fileTitle"),path=f.path||f.saved?.row.path||f.name,detail=info({...f,line,size:source.size});
       const saved=f.saved||parent?.saved;
       const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
-      if(saved)detail.unshift("本机副本",new Date(saved.row.time).toLocaleString());
+      if(saved)detail.unshift("本机副本",computers.title(false,saved.peer),new Date(saved.row.time).toLocaleString());
       if(!canExport)detail.push("仅预览");
       if(origin)detail.push(origin);
       if(parent)detail.push("来自 "+parent.label);

@@ -177,5 +177,11 @@ const fileSnapshots=(()=>{
       smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }
-  return {source,clear,key:identity,decode};
+  function copySession(key){
+    try{
+      const [type,session]=JSON.parse(key);
+      if((type==="file"||type==="attachment")&&typeof session==="string")return session;
+    }catch{/* Older copies can still be shown without a session label. */}
+  }
+  return {source,clear,key:identity,decode,copySession};
 })();

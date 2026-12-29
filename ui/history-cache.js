@@ -411,6 +411,30 @@ const historyCache=(()=>{
     return link;
   }
   const projects=items=>projectLabels(new Set(items.map(item=>item.project).filter(Boolean)));
+  // Earlier mobile indexes stored the public session key without its origin.
+  // Use the host's key families only as display hints, never as authority.
+  function sourceName(row){
+    if(row.origin)return ({history:"历史记录",managed:"受管会话",terminal:"原终端"})[row.origin];
+    if(row.session.startsWith("log-"))return "历史记录";
+    if(/^(task|agy)-/.test(row.session))return "受管会话";
+    if(/^(codex|claude)-/.test(row.session))return "原终端";
+    return "旧版副本";
+  }
+  function sourceLabel(row,items){
+    const visible=r=>(r.title||"").normalize("NFC").trim().replace(/\s+/g," ");
+    const siblings=items.filter(r=>r.session!==row.session&&r.project===row.project&&r.engine===row.engine&&
+      (row.thread&&r.thread===row.thread||visible(row)===visible(r)));
+    if(!siblings.length)return "";
+    const source=sourceName(row);
+    const same=siblings.filter(r=>sourceName(r)===source);
+    if(!same.length)return source;
+    let size=8;
+    const tail=r=>r.session.slice(r.session.lastIndexOf("-")+1);
+    const key=same.some(r=>tail(r)===tail(row))?r=>r.session:tail;
+    const id=key(row);
+    while(size<id.length&&same.some(r=>key(r).startsWith(id.slice(0,size))))size++;
+    return source+" #"+id.slice(0,size);
+  }
   function rows(root,items,back){
     const labels=projects(items);
     for(const row of items){
@@ -429,11 +453,7 @@ const historyCache=(()=>{
         const path=labels.get(row.project)||"";
         if(folder.textContent!==path)folder.textContent=path;
         folder.hidden=!path;
-        // The same thread may have different messages on the idle binding
-        // and in its newer log. Keep both readers and label only duplicates.
-        const duplicate=latest.thread&&items.some(r=>r.session!==latest.session&&r.thread===latest.thread&&
-          r.project===latest.project&&r.engine===latest.engine);
-        const source=duplicate&&({history:"历史记录",managed:"受管会话",terminal:"原终端"})[latest.origin];
+        const source=sourceLabel(latest,items);
         if(b.savedAt===latest.time&&b.source===source)return;
         b.savedAt=latest.time;b.source=source;
         time.textContent=[names[row.engine],source,new Date(latest.time).toLocaleString("zh-CN",
@@ -478,8 +498,8 @@ const historyCache=(()=>{
   }
   async function show(first,back){
     const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
-    const project=projects(heads()).get(first.project);
-    root.append(el("p",["本机只读",project,new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
+    const items=heads(),project=projects(items).get(first.project);
+    root.append(el("p",["本机只读",project,sourceLabel(first,items),new Date(first.time).toLocaleString()].filter(Boolean).join(" · "),"drawerHint"),more);
     root.reading=first;
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
     let row=first,take=first.take;

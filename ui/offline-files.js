@@ -204,6 +204,32 @@ const offlineFiles=(()=>{
     show(currentStore.peer,row,f);
     return true;
   }
+  // Display labels never participate in the lookup of a stored file.
+  // Resolve the project first, then distinguish tasks sharing the same path.
+  function copyOrigins(rows){
+    const projects=projectLabels(new Set(rows.map(r=>r.project).filter(Boolean)));
+    const groups=new Map(),origins=new Map();
+    for(const row of rows){
+      const path=row.path||"/"+row.name;
+      if(!groups.has(path))groups.set(path,[]);
+      groups.get(path).push(row);
+    }
+    for(const group of groups.values()){
+      if(group.length===1)continue;
+      // Reading a copy moves it to the top. Number ambiguous attachments
+      // by receipt time, so opening one does not exchange their labels.
+      group.sort((a,b)=>a.time-b.time||a.key.localeCompare(b.key));
+      const ids=group.map(r=>short(fileSnapshots.copySession(r.key)||""));
+      group.forEach((row,i)=>{
+        const label=row.rootLabel||projects.get(row.project);
+        const duplicate=group.some(r=>r!==row&&r.project===row.project&&r.rootLabel===row.rootLabel);
+        const id=ids[i],unique=id&&ids.indexOf(id)===ids.lastIndexOf(id);
+        const hint=duplicate&&(unique?"任务 #"+id:"副本 "+(i+1));
+        origins.set(row,[label,hint].filter(Boolean).join(" · "));
+      });
+    }
+    return origins;
+  }
   function syncList(body,s){
     const caption=el("p","","drawerHint");
     body.id="copyList";body.append(caption);
@@ -215,9 +241,7 @@ const offlineFiles=(()=>{
       shown=s.rows;
       caption.textContent=shown.length+" 个文件 · "+messageFiles.size(total(shown))+" / 512 MiB · 本机副本";
       const existing=new Map([...body.querySelectorAll("button")].map(b=>[b.row.key,b]));
-      const projects=projectLabels(new Set(shown.map(r=>r.project).filter(Boolean)));
-      const paths=new Map();
-      for(const r of shown)if(r.path)paths.set(r.path,(paths.get(r.path)||0)+1);
+      const origins=copyOrigins(shown);
       let after=caption;
       for(const row of shown){
         let b=existing.get(row.key);
@@ -226,7 +250,7 @@ const offlineFiles=(()=>{
           b.append(icon("document"),el("span"),icon("chevron"));
         }
         existing.delete(row.key);
-        const origin=paths.get(row.path)>1?projects.get(row.project):undefined;
+        const origin=origins.get(row);
         if(b.row!==row||b.origin!==origin){
           b.row=row;b.origin=origin;
           const label=b.querySelector("span");
@@ -245,7 +269,14 @@ const offlineFiles=(()=>{
   }
   function list(s,back){
     if(!s?.enabled||!computers.offlineReading(s.peer))return;
+    if(s.removing){
+      settingsModal("离线文件",s.removing);
+      s.removing.back=back;parentPage(back);
+      return;
+    }
     const body=el("div",null,"cacheRows copyList");
+    const computer=computers.title(false,s.peer);
+    body.append(el("p",computer,"drawerHint"));
 
     if(s.failed){
       const retry=button("重新读取","border wide",async()=>{
@@ -256,11 +287,29 @@ const offlineFiles=(()=>{
     }else syncList(body,s);
     const clear=button("清空离线文件","quiet danger wide",()=>{
       const cancel=()=>list(s,back);
+      const cancelButton=button("取消","quiet wide",cancel);
       const ok=button("确认清空","border danger wide",async()=>{
-        await erase(s.peer);
-        if(inDialog(ok))back();
+        const owner=cycle,waiting=s.removing=el("p","正在清空「"+computer+"」的文件副本…");
+        waiting.setAttribute("role","status");
+        cancelButton.disabled=true;ok.textContent="正在清空…";
+        try{
+          await erase(s.peer);
+          if(s.detached){s.rows=[];s.failed=false;}
+          if(inDialog(ok))back();
+          else if(inDialog(waiting))waiting.back();
+        }catch(e){
+          if(inDialog(ok))throw e;
+          if(inDialog(waiting)){
+            s.removing=null;list(s,waiting.back);
+            $("dialogError").textContent=failure(e);
+          }else if(owner===cycle)flash("「"+computer+"」"+failure(e));
+        }finally{
+          s.removing=null;cancelButton.disabled=false;ok.textContent="确认清空";
+        }
       });
-      settingsModal("清空离线文件？",el("p","仅移除此电脑在手机上的文件副本。电脑原件和对话记录都会保留。"),ok,button("取消","quiet wide",cancel));
+      const detail=el("p","仅移除「"+computer+"」在手机上的文件副本。电脑原件和对话记录都会保留。");
+      detail.id="clearCopyDetails";ok.setAttribute("aria-describedby",detail.id);
+      settingsModal("清空离线文件？",detail,guardRepeat(ok),cancelButton);
       parentPage(cancel);
     });
     settingsModal("离线文件",body,...(s.rows.length||s.failed?[clear]:[]));

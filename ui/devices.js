@@ -37,7 +37,7 @@ const computers=(()=>{
     const code=id.slice(0,length);
     return compact?code+" · "+title:title+" · "+code;
   }
-  const title=(compact=false)=>label(find(book.active),compact);
+  const title=(compact=false,id=book.active)=>label(find(id),compact);
   function route({v,relay,to,rendezvous,fallback,service}){
     return {v,relay,to:{id:to.id,addrs:to.addrs},...(v===2?{rendezvous,fallback}:v===3?{service}:{})};
   }
