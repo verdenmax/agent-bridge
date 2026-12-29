@@ -216,6 +216,25 @@ const phone=(()=>{
     viewport.addEventListener("resize",schedule);
     viewport.addEventListener("scroll",schedule);
     window.addEventListener("resize",schedule);
+    // The keyboard can leave the textarea fully visible while hiding the
+    // selected last line inside it. Follow only a reader already at the end.
+    let previousHeight;
+    const fieldSize=new ResizeObserver(([{target:field}])=>{
+      const height=field.clientHeight;
+      if(height&&height<previousHeight&&field===document.activeElement&&field.selectionEnd===field.value.length){
+        // WebViews can keep the final selected line visible while leaving
+        // its bottom padding outside the scrollport.
+        const line=parseFloat(getComputedStyle(field).lineHeight)||0;
+        if(field.scrollHeight-field.scrollTop<=previousHeight+line)field.scrollTop=field.scrollHeight;
+      }
+      previousHeight=height;
+    });
+    document.addEventListener("focusin",e=>{
+      const field=e.target;
+      if(!field.matches("textarea"))return;
+      previousHeight=field.clientHeight;fieldSize.observe(field);
+    });
+    document.addEventListener("focusout",()=>fieldSize.disconnect());
     update();
   }
   // Growing attachments and decision panels can shrink the footer even
