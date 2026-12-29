@@ -4571,6 +4571,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
+                // A detection completed while the old quota lookup was in flight.
+                // A late missing result must trigger exactly one replacement.
+                const pending=finish;
+                quota.recheckInstallations();
+                if(finish!==pending)throw Error("overlapping quota lookup");
+                pending({status:"missing"});
+                await new Promise(requestAnimationFrame);
+                if(finish===pending)throw Error("stale quota result after detection");
                 const weekly={label:"每周限额",remaining:41};
                 const sample={status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000};
                 finish({...sample,windows:[{label:"5 小时限额",remaining:0,resets:sample.checked+5},weekly]});

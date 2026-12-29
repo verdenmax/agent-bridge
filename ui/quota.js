@@ -204,10 +204,15 @@ const quota=(()=>{
     });
   }
   function recheckInstallations(){
-    for(const [key,{view}] of cache){
-      if(view?.live_error||["missing","unavailable"].includes(view?.status))cache.delete(key);
-    }
-    sync();
+    // A read begun before detection may finish afterwards. Only retire
+    // that exact failed read, without overlapping it or dropping a good one.
+    for(const [key,entry] of cache)entry.promise.then(data=>{
+      if(cache.get(key)!==entry||(!data.live_error&&!["missing","unavailable"].includes(data.status)))return;
+      cache.delete(key);
+      const row=visibleCard(key);
+      if(row&&allowed())update(row);
+      else if(key===selected())sync();
+    });
   }
   return {init,sync,tick,reconnect,recheckInstallations,reset:()=>{cache.clear();paint(null);}};
 })();

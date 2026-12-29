@@ -2716,8 +2716,8 @@ function engineSettings(){
   async function inspect(){
     const result=await rpc("engine_check");
     quota.recheckInstallations();
-    if(!active())return;
     invalidateTaskCatalog();
+    if(!active())return;
     list.replaceChildren();
     for(const [name,info] of Object.entries(result).sort(([,a],[,b])=>Number(!!b.selected)-Number(!!a.selected))){
       const item=el("section",null,"detectedEngine"),title=el("b",names[name]);

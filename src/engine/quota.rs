@@ -3,6 +3,7 @@
 use super::*;
 use std::{
     process::Stdio,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use tokio::{
@@ -12,7 +13,27 @@ use tokio::{
     time::timeout,
 };
 
-type Slot = Mutex<Option<(Instant, Value)>>;
+type Sample = Option<(Instant, Value)>;
+#[derive(Default)]
+struct Slot {
+    sample: Mutex<Sample>,
+    recheck: AtomicBool,
+}
+impl Slot {
+    async fn lock(&self) -> tokio::sync::MutexGuard<'_, Sample> {
+        let mut sample = self.sample.lock().await;
+        // Consume the flag only after any earlier probe has published its
+        // result. A scan during this read applies to the next reader.
+        if self.recheck.swap(false, Ordering::Relaxed)
+            && let Some((_, view)) = sample.as_ref()
+            && (view["live_error"].is_string()
+                || matches!(view["status"].as_str(), Some("missing" | "unavailable")))
+        {
+            *sample = None;
+        }
+        sample
+    }
+}
 #[derive(Default)]
 pub struct Quotas([Slot; 3]);
 
@@ -37,13 +58,7 @@ impl Quotas {
     #[cfg(any(windows, test))]
     pub fn recheck_installations(&self) {
         for entry in &self.0 {
-            if let Ok(mut slot) = entry.try_lock()
-                && let Some((_, view)) = slot.as_ref()
-                && (view["live_error"].is_string()
-                    || matches!(view["status"].as_str(), Some("missing" | "unavailable")))
-            {
-                *slot = None;
-            }
+            entry.recheck.store(true, Ordering::Relaxed);
         }
     }
 
@@ -427,27 +442,32 @@ fn codex_quota_tracks_the_correct_bucket_and_reset() {
     let next = live_codex(&data, 25).unwrap();
     assert_eq!(next["windows"][0]["remaining"], 76.0);
     assert!(live_codex(&data, 100).is_none());
-    let slots = Quotas::default();
-    for (slot, view) in slots.0.iter().zip([
-        first.clone(),
-        json!({"status":"missing"}),
-        json!({"source":"history","live_error":"launch"}),
-    ]) {
-        *slot.try_lock().unwrap() = Some((Instant::now(), view));
-    }
-    slots.recheck_installations();
-    assert_eq!(slots.0[0].try_lock().unwrap().as_ref().unwrap().1, first);
-    assert!(
-        slots.0[1..]
-            .iter()
-            .all(|slot| slot.try_lock().unwrap().is_none())
-    );
-
     let mut denied = data;
     denied["ordinaryUsageAllowed"] = json!(false);
     for now in [10, 100] {
         assert_eq!(live_codex(&denied, now).unwrap()["status"], "limited");
     }
+}
+
+#[tokio::test]
+async fn installation_scan_retires_even_a_late_failed_probe() {
+    let quotas = Quotas::default();
+    let [live, missing, slow] = &quotas.0;
+    *live.lock().await = Some((Instant::now(), json!({"status":"ok"})));
+    *missing.lock().await = Some((Instant::now(), json!({"status":"missing"})));
+    let mut pending = slow.lock().await;
+    quotas.recheck_installations();
+    *pending = Some((
+        Instant::now(),
+        json!({"source":"history","live_error":"launch"}),
+    ));
+    drop(pending);
+    assert!(live.lock().await.is_some());
+    assert!(missing.lock().await.is_none());
+    assert!(slow.lock().await.is_none());
+    // A failure from the new installation is cached as usual.
+    *slow.lock().await = Some((Instant::now(), json!({"status":"missing"})));
+    assert!(slow.lock().await.is_some());
 }
 
 #[test]
