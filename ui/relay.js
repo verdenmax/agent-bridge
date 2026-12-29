@@ -69,18 +69,33 @@ const relayUI=(()=>{
     row.hidden=true;row.tabIndex=-1;
     row.setAttribute("aria-live","polite");
     container.append(row);
-    async function read(){
+    async function read(tapped){
       const note=el("p","正在读取中继用量…");
+      const prior=row.querySelector("button");
       if(row.contains(document.activeElement))row.focus({preventScroll:true});
-      row.replaceChildren(note);
+      // Keep Retry disabled in place so Pair cannot move under a second tap.
+      if(prior)row.firstElementChild.replaceWith(note);
+      else row.replaceChildren(note);
       try{
-        const result=await rpc("relay_usage");
-        if(active(note))row.replaceChildren(summary(result));
+        const member=await rpc("relay_usage");
+        if(active(note))row.replaceChildren(summary(member));
       }catch(e){
         if(!active(note))return;
-        const denied=e.message==="DENIED";
-        row.replaceChildren(el("p",denied?"中继资格无效，请联系管理员。":"未能读取中继用量。"+failure(e),"problem"));
-        if(!denied)row.append(button("重试读取用量","quiet wide",read));
+        note.classList.add("problem");
+        if(e.message==="DENIED"){
+          note.textContent="中继资格无效，请联系管理员。";
+          if(prior){
+            prior.style.visibility="hidden";
+            setTimeout(()=>prior.remove(),tapped+repeatWindow-performance.now());
+          }
+          return;
+        }
+        // A usage lookup can fail while the paired computer remains reachable.
+        const interrupted=networkFailure(e)||["RELAY_CONNECT","RELAY_OFFLINE","OFFLINE"].includes(e.message);
+        const retry=button("重试读取用量","quiet wide",()=>active(retry)&&read(performance.now()));
+        if(tapped!==undefined)guardRepeat(retry,tapped);
+        note.textContent=interrupted?"暂时无法读取中继用量，请检查网络和中继状态。":failure(e);
+        row.replaceChildren(note,retry);
       }
     }
     // One read per verified connection, independent of the phone's path polls.

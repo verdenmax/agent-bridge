@@ -862,6 +862,9 @@ const phone=(()=>{
               if(active())dismiss();
               changeRoute(next);
             }
+          }catch(e){
+            if(automatic&&e.message==="DIRECT_FAILED")throw Error("上次未能切换为仅 P2P 直连，连接策略未更改。");
+            throw e;
           }finally{
             switching=false;
             // A slow probe may have consumed the offline recovery timer.

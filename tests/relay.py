@@ -292,6 +292,8 @@ async def screens(admin, guest):
                 return {"ok": True, "data": next(scans)}
             if op == "rpc":
                 requests.append(req["body"]["op"])
+                if requests[-1] == "relay_usage" and requests.count("relay_usage") == 1:
+                    return {"ok": False, "error": "RELAY_CONNECT"}
             if op == "save":
                 saved.update(req["target"])
             if op in ("save","load","notifications","noticeTarget"):
@@ -312,7 +314,13 @@ async def screens(admin, guest):
         assert target["service"] == json.loads(barcode.text)["service"]
         await app.evaluate("phone.settings()")
         await app.get_by_text("连接详情",exact=True).click()
+        # Retrying a failed usage read must not prompt or start another pairing.
+        details = app.locator(".connectionInfo")
+        await expect(details).to_contain_text("无法读取中继用量")
+        await expect(details).not_to_contain_text("重新扫码")
+        await details.get_by_role("button", name="重试读取用量").click()
         await expect(app.locator(".connectionInfo .relaySummary")).to_contain_text("有效")
+        assert requests.count("relay_usage") == 2 and requests.count("pair_claim") == 2
         await pc.locator("#dialogBack").click()
         await pc.get_by_text("Example", exact=True).click()
         await pc.get_by_text("撤销成员", exact=True).click()
