@@ -1883,6 +1883,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(request.pins)applyRosterPins(list,request.pins);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(reconnect)quota.reconnect();
+    quota.tick();
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if(reconnect&&grant)phone.syncConnection(grant);
     taskReplies.observe(list);

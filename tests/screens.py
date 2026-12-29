@@ -4067,6 +4067,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if page is pc:
                 assert await pc.evaluate("Math.abs($('close').getBoundingClientRect().top-quotaClose)<1")
             await capture(page,tag+"-quota")
+            # A still-open card must advance when the cache expires. A slow
+            # replacement must not clear the previous value or duplicate its plan.
+            await page.wait_for_function("()=>!refreshing")
+            await page.evaluate("""async ()=>{
+              const now=Date.now,call=rpc;
+              let finish;
+              try{
+                rpc=(op,body)=>op==="quota"&&body.harness==="codex"
+                  ?new Promise(resolve=>{finish=resolve}):call(op,body);
+                Date.now=()=>now()+46000;
+                await refresh();
+                if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
+                  throw Error("quota heartbeat did not retain its card");
+                finish({status:"ok",plan:"pro",windows:[{label:"每周限额",remaining:41}]});
+              }finally{Date.now=now;rpc=call;}
+            }""")
+            await expect(page.locator(".quotaList")).to_contain_text("剩余 41%")
+            await expect(page.locator('.quotaList [data-harness="codex"] h3 small')).to_have_count(1)
             if page is app:
                 # Restoring a drawer must use the reconnected grant without
                 # another tap, preserving the original filter and return focus.

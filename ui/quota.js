@@ -11,12 +11,15 @@ const quota=(()=>{
   function fetchQuota(harness){
     const old=cache.get(harness);
     if(old&&old.until>Date.now())return old.promise;
-    const next={until:Date.now()+45000};
+    // Start the client lifetime after receipt, so a slow probe cannot
+    // refresh just before the host cache expires and miss another cycle.
+    const next={until:Infinity,view:old?.view};
     next.promise=rpc("quota",{harness}).catch(e=>{
-      next.until=Date.now()+5000;
+      next.retry=true;
       const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
       return {status:e.message==="DENIED"?"denied":offline?"offline":"unavailable"};
     }).then(data=>{
+      next.until=Date.now()+(next.retry?5000:45000);
       next.view=data;
       if(cache.get(harness)===next&&harness===selected())paint(data);
       return data;
@@ -49,6 +52,7 @@ const quota=(()=>{
   }
   function render(node,data){
     const head=node.querySelector("h3");
+    head.querySelector("small")?.remove();
     if(data.plan)head.append(el("small",data.plan[0].toUpperCase()+data.plan.slice(1)+" 套餐"));
     node.replaceChildren(head);
     if(data.status!=="ok"){
@@ -87,14 +91,30 @@ const quota=(()=>{
     for(const key of ["codex","claude","antigravity"])list.append(card(key));
   }
   function card(key){
-    const id=cycle,node=el("section"),head=el("h3",names[key]);
+    const node=el("section"),head=el("h3",names[key]);
     node.dataset.harness=key;
     head.prepend(badge(key));
     node.append(head,el("p","正在读取…"));
-    fetchQuota(key).then(data=>{
-      if(id===cycle&&inDialog(node)&&allowed())render(node,data);
-    });
+    update(node);
     return node;
+  }
+  function update(node){
+    const id=cycle,key=node.dataset.harness,read=fetchQuota(key);
+    read.then(data=>{
+      if(id===cycle&&cache.get(key)?.promise===read&&inDialog(node)&&allowed())render(node,data);
+    });
+  }
+  // The visible roster already has a foreground heartbeat. Keep the
+  // current values in place while refreshing, including on mobile.
+  function tick(){
+    if(document.hidden||!allowed())return;
+    const panel=document.querySelector("#modal[open].quotaPage");
+    if(panel){
+      for(const node of panel.querySelectorAll("section[data-harness]")){
+        const entry=cache.get(node.dataset.harness);
+        if(!entry||entry.until<=Date.now())update(node);
+      }
+    }else if(!mobile||$("modal").matches("[open].navDrawer"))fetchQuota(selected());
   }
   function reconnect(){
     // An old read can report a network failure after the roster reconnects.
@@ -117,5 +137,5 @@ const quota=(()=>{
       if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dismiss();
     });
   }
-  return {init,sync,reconnect,reset:()=>{cache.clear();paint(null);}};
+  return {init,sync,tick,reconnect,reset:()=>{cache.clear();paint(null);}};
 })();

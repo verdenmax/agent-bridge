@@ -42,6 +42,14 @@ for line in sys.stdin:
     if req["method"] == "initialize":
         from pathlib import Path
         result = {} if Path("bad-handshake").exists() else {"userAgent": "catalog-fixture"}
+    elif req["method"] == "account/rateLimits/read":
+        from pathlib import Path
+        if not Path("quota-live").exists():
+            print(json.dumps({"id":req["id"],"error":{"code":-32601,"message":"unsupported"}}),flush=True)
+            continue
+        with Path("quota-reads").open("a") as out: print(req["method"],file=out)
+        result={"rateLimitsByLimitId":{"codex":{"planType":"pro","primary":{"usedPercent":17,"windowDurationMins":300},
+                "private":"not-public"},"other":{"primary":{"usedPercent":93}}}}
     elif req["method"] == "thread/start":
         from pathlib import Path
         case=Path("startup").read_text()

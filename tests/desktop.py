@@ -699,6 +699,14 @@ async def main(root):
         trap.chmod(0o700)
     env["PATH"] = ".::" + str(tools)
     async with Bridge(env,root,state,("--network","direct")) as b:
+        # No shared daemon and no history. The installed engine alone can
+        # answer both concurrent readers. Never open a thread to read a quota.
+        (root/"quota-live").touch()
+        a,c=await asyncio.gather(b.call("quota","codex"),b.call("action",stdin=b'{"op":"quota","harness":"codex"}'))
+        assert a==c and a["status"]=="ok" and a["windows"][0]["remaining"]==83,a
+        assert not a.get("observed") and "not-public" not in str(a) and not (root/"opened").exists()
+        assert (root/"quota-reads").read_text().splitlines()==["account/rateLimits/read"]
+        print("PASS QUOTA01")
         # Quota and the write path use independent commands. A successful
         # usage read cannot establish ACP protocol compatibility.
         start=root/"acp-startup"
