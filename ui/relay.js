@@ -172,6 +172,7 @@ const relayUI=(()=>{
             ()=>changeConnection("relay_leave",{if_revision:info.revision}),settings,true)));
       }else if(!info.owner||info.separate_admin){
         const code=el("textarea");
+        code.oninput=()=>{$("dialogError").textContent="";};
         code.placeholder="粘贴邀请码";code.setAttribute("aria-label","邀请码");code.rows=3;code.autocomplete="off";code.spellcheck=false;
         panel.append(el("p","仅使用可信来源提供的邀请码。手机仍需单独扫码并由你确认权限。"),code,
           button("查看邀请","primary wide",async()=>{

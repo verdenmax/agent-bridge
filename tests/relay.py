@@ -136,6 +136,10 @@ async def screens(admin, guest):
         await sibling.locator("#close").click()
         invite = other.get_by_placeholder("粘贴邀请码")
         preview = other.get_by_text("查看邀请", exact=True)
+        await preview.click()
+        await expect(other.locator("#dialogError")).to_contain_text("请先粘贴邀请码")
+        await invite.fill(code)
+        await expect(other.locator("#dialogError")).to_be_empty()
         async def edit_invite(route):
             if route.request.post_data_json.get("op") != "relay_preview":
                 return await route.continue_()
@@ -143,7 +147,6 @@ async def screens(admin, guest):
             await invite.fill("replacement")
             await route.fulfill(response=reply)
         await other.route("**/rpc", edit_invite)
-        await invite.fill(code)
         await preview.click()
         await expect(invite).to_have_value("replacement")
         await expect(preview).to_be_enabled()

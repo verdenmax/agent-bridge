@@ -614,6 +614,9 @@ async def check_default_save(pc):
     await pc.locator("#startTask").click()
     await expect(pc.locator("#startTask")).to_be_disabled()
     await expect(pc.locator("#harness")).to_have_value("codex")
+    await expect(pc.locator(".taskReceipt button")).to_be_visible()
+    # Other surfaces, including the quota ring, follow the confirmed default.
+    assert await pc.evaluate("catalog.defaults?.harness==='claude'&&catalog.defaults.model==='haiku'")
     await pc.locator(".taskReceipt button").click()
     await expect(pc.locator("#taskModel")).to_have_value("haiku")
     await pc.locator("#harness").select_option("codex")
@@ -1186,6 +1189,13 @@ async def check_composer(page):
         snapshot.events.push(ask("fifth"));draw(snapshot);draw(snapshot);
         if(savedAnswers()!=="「Notes」first|「Next」in progress|「Next」window|「Next」while away"||
            box.querySelector("textarea").value||calls.length!==beforeCalls)throw Error("lost an offscreen answer");
+        // A peer can retire the question without asking a replacement.
+        box.querySelector("textarea").value="peer took over";
+        keepAnswers();box.replaceChildren();
+        snapshot.events.push({kind:"text",role:"peer",text:"answered elsewhere"});
+        draw(snapshot);draw(snapshot);
+        if(!savedAnswers().endsWith("|「Next」peer took over")||calls.length!==beforeCalls)
+          throw Error("lost the answer to a retired offscreen question");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started

@@ -1866,10 +1866,14 @@ function observeClosedDrafts(list){
   for(const key of remaining)closedDrafts.delete(key);
   rememberManagedDrafts(closedDrafts,remaining,session=>current?.session===session?
     firstDraft||$("text").value:drafts.get(session)?.text);
-  if(before!==closedDrafts.size)updateTaskChecks();
+  if(current?.managed&&!remaining.has(current.session)&&current.session!==closing)keepAnswers();
   for(const [key,draft] of questionDrafts){
-    if(draft.blocking&&draft.managed&&!remaining.has(draft.managed))questionDrafts.delete(key);
+    if(!draft.managed||remaining.has(draft.managed))continue;
+    questionDrafts.delete(key);
+    if(draft.reply?.text)closedDrafts.set(draft.reply.key,{text:draft.reply.text,
+      label:"未发送的回答 · "+(draft.title||"未命名任务")+" · "+short(draft.managed)});
   }
+  if(before!==closedDrafts.size)updateTaskChecks();
 }
 const projectError="请检查电脑上的项目绝对路径，确认目录存在且可访问。";
 function updateTaskChecks(){
@@ -4260,6 +4264,11 @@ async function writeDefaults(spec,generation){
   try{return await rpc("configure",spec);}
   catch(error){
     if(generation!==cycle)return;
+    if(error.message==="STALE_DEFAULTS"){
+      // Keep the editor's draft, but let other surfaces follow the winner.
+      await queryScope().catch(()=>{});
+      throw error;
+    }
     if(!connectionInterrupted(error)&&error.name!=="SyntaxError")throw error;
     // Even after the editor closes, verify delivery before allowing a new
     // form to use these defaults. A lost reply never causes a second write.
@@ -4273,6 +4282,7 @@ async function writeDefaults(spec,generation){
 }
 async function saveDefaults(spec){
   if(defaultsWrite?.generation===cycle)throw Error("BUSY");
+  const previous=catalog?.defaults?.revision;
   const generation=cycle,promise=writeDefaults(spec,generation);
   defaultsWrite={generation,promise};
   let saved;
@@ -4280,10 +4290,12 @@ async function saveDefaults(spec){
   finally{
     if(defaultsWrite?.promise===promise)defaultsWrite=null;
     if(generation===cycle){
-      // A lost response may already have changed the host. Invalidate the
-      // old selection and every discovery started before this write settled.
+      // Retire older discoveries without erasing the last confirmed
+      // default (including a read-back following a lost response).
       ++defaultsRevision;
-      if(catalog?.workspace)catalog={...catalog,defaults:saved};
+      // A scope read may already have seen another client's later commit.
+      if(saved&&catalog?.workspace&&catalog.defaults?.revision===previous)
+        catalog={...catalog,defaults:saved};
       quota.sync();
     }
   }

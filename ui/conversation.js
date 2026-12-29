@@ -1470,12 +1470,17 @@ function draw(view,settled){
   restoreInteraction?.();
   reconcileFlow(events);
   if(mobile)phone.syncToolSheet(events,current);
-  if(view===snapshot&&!pages.resuming&&!view.readFailed&&current?.state!=="history"&&questionDrafts.size){
-    // Another client may have resolved a blocking question while this task
-    // was closed. Only an authorized snapshot can retire the saved answer.
+  if(view===snapshot&&!pages.resuming&&!view.readFailed&&current&&catalog?.write!==false&&questionDrafts.size){
+    // A reply can disappear while the reader is on a different task.
+    // A blocking request expires. An ordinary follow-up is still user text.
     for(const [key,draft] of questionDrafts){
-      if(draft.blocking&&draft.scope===answerScope(current)&&sameDraftThread(draft.ref,current)&&
-         !view.pending?.some(q=>q.request===draft.request))questionDrafts.delete(key);
+      if(draft.scope!==answerScope(current)||!sameDraftThread(draft.ref,current))continue;
+      if(draft.blocking&&current.state!=="history"&&!view.pending?.some(q=>q.request===draft.request))
+        questionDrafts.delete(key);
+      if(draft.reply&&!q){
+        questionDrafts.delete(key);
+        recoverAnswer(current.session,draft.reply);
+      }
     }
   }
   syncOutgoing(events);header();decisions(view.pending||[],prompt,view.waiting_on,replies);
@@ -1770,7 +1775,8 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     // The editor can remain visible through an unrelated grant update.
     // Store only an answer that is still editable under the current grant.
     const history=current.state==="history"?current:null;
-    questionDrafts.set(key(),{blocking,history,managed:current.managed&&current.session,request:parent.dataset.request,
+    questionDrafts.set(key(),{blocking,history,managed:!history&&current.managed&&current.session,
+      title:current.title,request:parent.dataset.request,
       scope:answerScope(current),ref:current.thread_ref||null,fields,reply:parent.pendingReply?.()});
     if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
   };
