@@ -3387,7 +3387,8 @@ function applyScope(data,full=false,request=++scopeRead){
   }
   // Losing access to project paths must not detach lazy thumbnails from
   // an otherwise readable conversation. select() resets them on replacement.
-  if(lostFiles||staleRoots)messageFiles.closeProject();
+  const closedPreview=(lostFiles||staleRoots)&&messageFiles.closeProject();
+  const closingBrowser=lostFiles&&$("modal").matches("[open].fileBrowser");
   if(replaced||lostWrite||lostFiles||staleRoots||lostDecide||lostSandbox){
     // Navigation stays useful when a capability disappears. Its actions
     // follow the grant; an actual change of workspace still clears the view.
@@ -3442,6 +3443,20 @@ function applyScope(data,full=false,request=++scopeRead){
   if(current?.state==="history"&&snapshot)historyOptions(current,snapshot);
   if(snapshot&&(lostDecide||previous&&previous.write!==data.write))draw(snapshot);
   controls();
+  // Changing approval alone rotates computer locations. Explain why a
+  // visible file view closed without implying that file access was revoked.
+  if(filesChanged||staleRoots||replaced)$("fileAccessNotice")?.remove();
+  if(previous&&!replaced&&(closedPreview||closingBrowser||staleRoots)){
+    const focus=document.activeElement;
+    if(focus===document.body||focus?.hidden)
+      $(current&&!staleRoots?"commands":"switcher").focus({preventScroll:true});
+    const message=!data.files?"电脑已关闭文件浏览权限":
+      !lostFiles?"授权已更新，请重新打开「电脑文件」":
+      staleRoots&&!computerFiles()?"文件浏览范围已改为仅任务目录":
+      !staleRoots&&current&&!projectFiles()?"当前任务目录已不在授权范围内":
+      "文件权限已更改，请重新打开"+(staleRoots?"「电脑文件」":closedPreview?"文件":"目录");
+    flash(message).id="fileAccessNotice";
+  }
   tour.ready();
   return data;
 }

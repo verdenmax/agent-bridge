@@ -56,7 +56,8 @@ const messageFiles=(()=>{
     visible?.disconnect();removals.disconnect();
   }
   function closeProject(){
-    if(projectPreview)close();
+    if(!projectPreview)return false;
+    close();return true;
   }
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
   const lineSuffix=new RegExp(locator.source+"$","i");
