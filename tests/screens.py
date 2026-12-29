@@ -1016,6 +1016,12 @@ async def check_composer(page):
         snapshot.events.push(ask("fourth"));draw(snapshot);draw(snapshot);controls();
         if(box.querySelector("textarea").value||savedAnswers()!=="「Notes」first|「Next」in progress"||
            calls.length!==beforeCalls||$("text").value!=="original")throw Error("changed a displaced reply");
+        // The replacement can also arrive with the first watch after returning.
+        box.querySelector("textarea").value="while away";
+        keepAnswers();draw({events:[]});
+        snapshot.events.push(ask("fifth"));draw(snapshot);draw(snapshot);
+        if(savedAnswers()!=="「Notes」first|「Next」in progress|「Next」while away"||
+           box.querySelector("textarea").value||calls.length!==beforeCalls)throw Error("lost an offscreen answer");
         draw({events:[{kind:"text",role:"assistant",text:"Choose - First - Second"}]});
         if($("messages").querySelector(".replyCard")||!box.hidden)throw Error("forged controls");
         // The approval's tool can arrive after editing has already started

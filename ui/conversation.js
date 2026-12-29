@@ -1659,25 +1659,38 @@ function answerLimit(item,array){
   const range=min===max?min:max===null?"至少 "+min:!min?"最多 "+max:min+"–"+max;
   return {min,max,hint:(array?"选择 ":"填写 ")+range+(array?" 项":" 个字符")};
 }
+function answerScope(row){
+  return json([row.session,row.engine,row.project,catalog?.grant_revision]);
+}
+// A newer follow-up can replace a visible card or arrive while another
+// task is selected. Both paths leave delivery recovery to the receipt.
+function recoverAnswer(session,{key,text}){
+  const r=attempts.get(session);
+  if(!text||answeredFollowups.has(key)||r?.followup===key&&(r.outgoing||r.accepted)||
+     [...unconfirmed].some(item=>item.followup===key)||
+     r?.unsent?.some(item=>item.followup===key&&item.text===text))return;
+  keepUnsentForSession(session,text,key);
+}
 // A blocking question belongs to its live request. A non-blocking question
 // sends a normal message. Never manufacture a decision from chat text.
 function questionFields(parent,questions,changed,{blocking=false}={}){
   const answers=[];
   const owner=current,ref=owner?.thread_ref||null;
-  const key=json([owner?.session,owner?.engine,owner?.project,catalog?.grant_revision,
-    blocking,parent.dataset.request,questions]);
-  const draft=questionDrafts.get(key);
+  const key=()=>json([answerScope(owner),blocking,parent.dataset.request,questions]);
+  const initial=key(),draft=questionDrafts.get(initial);
   // A managed task can ask its first question before the roster reports
   // the native thread. Never transfer an answer between two known threads.
   const saved=draft&&sameDraftThread(draft.ref,owner)?draft.fields:null;
-  questionDrafts.delete(key);
+  questionDrafts.delete(initial);
   parent.keepAnswers=()=>{
-    if(blocking&&mobile&&!catalog?.decide)return;
+    if(current?.session!==owner.session||answerScope(current)!==answerScope(owner)||!sameDraftThread(ref,current)||
+       mobile&&(!catalog?.write||blocking&&!catalog.decide))return;
     if(blocking&&[...unconfirmed].some(r=>r.session===current.session&&r.request===parent.dataset.request))return;
     const fields=answers.map(input=>input.draft());
     if(!fields.some(f=>f.picked.length||f.text))return;
-    const bound=owner?.managed&&current?.session===owner.session;
-    questionDrafts.set(key,{ref:ref||(bound&&current.thread_ref)||null,fields});
+    // The editor can remain visible through an unrelated grant update.
+    // Store only an answer that is still editable under the current grant.
+    questionDrafts.set(key(),{ref:current.thread_ref||null,fields,reply:parent.pendingReply?.()});
     if(questionDrafts.size>16)questionDrafts.delete(questionDrafts.keys().next().value);
   };
   for(const item of questions){
@@ -1733,6 +1746,12 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
   return answers;
 }
 function followupCard(q,thread){
+  const scope=answerScope(thread);
+  for(const [key,{reply,ref}] of questionDrafts){
+    if(!reply||reply.scope!==scope||reply.id===q.id||!sameDraftThread(ref,thread))continue;
+    questionDrafts.delete(key);
+    recoverAnswer(thread.session,reply);
+  }
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
   const title=el("b","回复提问");
@@ -1754,15 +1773,13 @@ function followupCard(q,thread){
   bar.append(button("稍后回复","quiet deferReply",defer));
   const send=el("button","发送回答","primary");
   const answerText=()=>answers.flatMap(({value},i)=>value.trim()?["「"+q.questions[i].question+"」"+value]:[]).join("\n");
+  // A card can outlive the roster row which created it. Refer to the
+  // current binding just as the sender does, including a newly supplied ID.
+  body.pendingReply=()=>({scope:answerScope(current),id:q.id,key:followupKey(current,q),text:answerText()});
   body.retireFor=next=>{
-    if(next.id===q.id||thread.session!==current?.session)return;
-    const key=followupKey(thread,q),r=attempts.get(thread.session);
-    // An in-flight reply already owns its recovery path, including late rejection.
-    if(answeredFollowups.has(key)||r?.followup===key&&(r.outgoing||r.accepted)||
-       [...unconfirmed].some(item=>item.followup===key))return;
-    const text=answerText();
-    if(text&&!r?.unsent?.some(item=>item.followup===key&&item.text===text))
-      keepUnsentForSession(thread.session,text,key);
+    if(next.id===q.id||thread.session!==current?.session||answerScope(current)!==answerScope(thread)||
+       !sameDraftThread(thread.thread_ref||null,current))return;
+    recoverAnswer(thread.session,body.pendingReply());
   };
   function warn(message){
     status.textContent=message;
