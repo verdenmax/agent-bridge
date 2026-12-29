@@ -1055,12 +1055,16 @@ async def check_composer(page):
           {
             current={...current,managed:true};
             const text=equation+"\\n[example](src/demo.md)";
-            const preview={role:"assistant",streaming:true,truncated:mobile,text};
+            const preview={role:"assistant",streaming:true,text:equation.slice(0,-1)};
             await tick(watch,{snapshot:{...prior,events:[...prior.events,preview]}});
             const pending=$("messages").lastElementChild,range=mark(pending);
             if(pending.querySelector(".fileLink,.fileOpen"))throw Error("temporary watch exposed a project file");
             reader.scrollTop+=distance(range);rememberReading(reader,pages,false);
             if(!mobile)selection.addRange(range);
+            await tick(watch,{snapshot:{...prior,events:[...prior.events,{...preview,text,truncated:mobile}]}});
+            if(Math.abs(distance(mark(pending)))>36||pending.querySelector(".fileLink,.fileOpen")||
+              pending.firstElementChild.textContent.includes("已截断")!==mobile)
+              throw Error("temporary math changed reading position or exposed a file");
             await tick(stream,{parts:[{...first,text}]});
             if(Math.abs(distance(mark($("flow"))))>36||!mobile&&selection.toString()!==needle)
               throw Error("initial watch lost its reading position when stream connected");

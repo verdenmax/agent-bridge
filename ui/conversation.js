@@ -1632,7 +1632,8 @@ function draw(view,settled){
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
   const replies=new Map(Array.from(document.querySelectorAll("#messages .replyCard,#decisions .replyCard"),
     node=>[node.dataset.request,node]));
-  const out=messageNodes(events,{...view,prompt,question:q},{container,replies,liveWindow:true});
+  const afterRows=restore&&!held?[]:null;
+  const out=messageNodes(events,{...view,prompt,question:q},{container,replies,afterRows,liveWindow:true});
   if(view.readFailed){
     const row=current;
     out.push(button("读取会话失败，点击重试","border earlier",()=>openTask(row)));
@@ -1657,7 +1658,13 @@ function draw(view,settled){
   activeReply=q?document.querySelector("#decisions .replyCard,#messages .replyCard"):null;
   if(held)held();
   else if(bottom)end();
-  else{restore?.();$("latest").hidden=false;}
+  else{
+    restore?.();
+    // A watch preview can typeset a whole paragraph before the stream
+    // connects. Its text anchor is more precise than the enclosing row.
+    if(afterRows)for(const apply of afterRows)apply();
+    $("latest").hidden=false;
+  }
   handoff?.();
   if(preview)preview();
   // Moving an async question between the transcript and the request panel
@@ -1683,7 +1690,7 @@ function transcriptNote(e,previous){
   readingBlock(note.lastElementChild,note.firstElementChild.textContent);
   return note;
 }
-function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,reader=liveWindow?pages:null,prior=reader?.rows,replies}={}){
+function messageNodes(events,view,{thread=current,container=document.createDocumentFragment(),liveWindow=false,reader=liveWindow?pages:null,prior=reader?.rows,replies,afterRows}={}){
   const out=[];
   // Scope reuse to one page and one binding. Use position when available.
   // Interactive question cards have their own request-based lifecycle.
@@ -1755,11 +1762,12 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
     }
     if(liveWindow&&thread.managed&&view.active_turn&&e.streaming&&e.role==="assistant"&&e.text&&
        !e.followup&&(!e.turn||e.turn===view.active_turn)){
-      const {text,...shape}=e;
+      const {text,truncated,...shape}=e;
       out.push(row(e,i,[shape,view.active_turn],previous=>{
-        const node=previous||deltaRow(e.truncated?"正在回复 · 已截断":"正在回复");
+        const node=previous||deltaRow("");
+        syncPlainText(node.firstElementChild,truncated?"正在回复 · 已截断":"正在回复");
         node.watchTurn=view.active_turn;
-        syncAssistantStream(node.lastElementChild,text);
+        syncAssistantStream(node.lastElementChild,text,afterRows);
         return node;
       }));
     }else if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
