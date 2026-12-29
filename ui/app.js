@@ -3522,6 +3522,8 @@ function engineSettings(){
   }
   const scan=button("检查 WSL","border",async()=>{
     wsl.textContent="正在检查 WSL…";
+    wsl.tabIndex=0;
+    if(document.activeElement===scan)wsl.focus({preventScroll:true});
     try{
       checkingWsl??=rpc("check_wsl").finally(()=>{checkingWsl=null;});
       const report=await checkingWsl;
@@ -3535,10 +3537,13 @@ function engineSettings(){
       if(report.partial)wsl.append(el("p","仅检查前 8 个发行版。"));
       if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","请在对应发行版内启动 Bridge，使用 Linux 项目路径。"));
     }catch(e){wsl.textContent=failure(e);}
-    if(active())wsl.scrollIntoView({block:"nearest"});
+    // A reopened page can share this request. Don't move its reader or
+    // a user who has tabbed back to the installation results.
+    if(active()&&document.activeElement===wsl)wsl.scrollIntoView({block:"start"});
   });
-  list.setAttribute("aria-live","polite");list.tabIndex=-1;
-  wsl.setAttribute("role","status");
+  list.setAttribute("aria-live","polite");list.tabIndex=0;
+  list.setAttribute("role","region");list.setAttribute("aria-labelledby","dialogTitle");
+  wsl.setAttribute("role","status");wsl.setAttribute("aria-label","WSL 检测结果");
   const retry=button("重新检测","border wide",async()=>{
     list.textContent="正在读取 CLI 安装位置…";
     // A disabled button loses focus. Keep the next result in view even when
@@ -4002,7 +4007,9 @@ async function connect(data){
     const code=reply?.code;
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(true);
     $("welcomeTitle").textContent="在电脑上确认";
-    const help="请核对两边的数字，并在电脑上选择权限。",prompt=el("span",help),label=localPhoneLabel();
+    const help=computers.known(to.id)?"请核对数字。重新配对会清除手机上与这台电脑相关的草稿、待核对回执和离线记录。":
+      "请核对两边的数字，并在电脑上选择权限。";
+    const prompt=el("span",help),label=localPhoneLabel();
     // Reserve a real line at the user's text scale before the ID arrives.
     label.append(el("br"));
     $("welcomeText").replaceChildren(prompt,label);

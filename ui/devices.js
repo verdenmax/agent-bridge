@@ -461,7 +461,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,backFromScan,syncSwitch,updateRoute,offlineReading,setOfflineReading,title,caption,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,known:id=>!!book&&!!find(id),backFromScan,syncSwitch,updateRoute,offlineReading,setOfflineReading,title,caption,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

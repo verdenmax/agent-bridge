@@ -39,6 +39,12 @@ dialog{background:var(--surface);width:min(390px,92vw);color:inherit;max-height:
 #shell.compact{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 #shell.compact aside,#shell.compact #splitter,body:not(.mobile) #shell:not(.compact) #empty #create{display:none}
 #shell.compact #switcher{display:flex}
+/* In a short split view reserve space for the task list, even with large text. */
+@media(max-height:440px){
+  aside .brand{display:none}
+  aside .search{margin-top:8px}
+  aside .navActions .primary{min-width:0;white-space:normal;padding-inline:4px}
+}
 @media(max-height:340px){
   #empty{justify-content:safe center;padding-block:8px}
   #empty .art{display:none}
@@ -91,7 +97,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
 }
 .mobile #modal:has(.rename,#forgetDetails) #dialogTitle{line-height:1.25}
-.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogBody{min-height:48px}
+.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogBody{min-height:48px;scroll-padding-block:6px}
 .mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
 .mobile #modal[open]:has(#pairInput,.rename,#forgetDetails){overflow-y:auto}
 /* Leave one editable line above validation feedback on landscape keyboards. */
@@ -115,6 +121,10 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   }
   #dialogBody>canvas{grid-column:1;grid-row:1/span 4;margin:0 auto;align-self:start;position:sticky;top:0}
   #dialogBody:has(>canvas) .wide{margin-top:4px}
+}
+@media(max-height:268px) and (min-width:491px){
+  #modal:has(#dialogBody>canvas){max-height:98dvh;padding-block:5px}
+  #modal #dialogBody:has(>canvas){grid-template-columns:min(52%,98dvh - 58px) minmax(0,1fr)}
 }
 @media(max-height:600px) and (max-width:490px){
   #modal #dialogBody:has(>canvas){display:flex;flex-direction:column;gap:6px}

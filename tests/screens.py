@@ -93,6 +93,8 @@ async def check_web_settings(pc, capture):
         await expect(pc.locator(".desktopVersion")).to_contain_text(re.compile(r"v\d+\.\d+\.\d+"))
         await pc.locator("#engineCheck").click()
         await expect(pc.locator(".detectedEngine")).to_have_count(3)
+        await pc.locator("#close").press("Tab")
+        await expect(pc.get_by_role("region",name="引擎检测")).to_be_focused()
         await expect(pc.get_by_text("检查 WSL",exact=True)).to_have_count(0)
         await back.click()
         await expect(pc.locator("#engineCheck")).to_be_focused()
