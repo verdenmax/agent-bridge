@@ -148,6 +148,23 @@ impl Options {
             modern: modern.is_some(),
         }
     }
+    // ACP exposes thought_level for the selected model only. A different
+    // modern model can defer checking an existing preference until creation.
+    // Never advertise the borrowed value for a live turn or a legacy agent.
+    pub fn creation_models(&self, defaults: &Value) -> Vec<Value> {
+        let mut rows = self.models.clone();
+        if self.modern
+            && defaults["harness"] == "antigravity"
+            && let Some(current) = self.current.as_deref()
+            && let Some(id) = defaults["model"].as_str().filter(|id| *id != current)
+            && let Some(level) = defaults["effort"].as_str().filter(|e| identifier(e))
+            && let Some(row) = rows.iter_mut().find(|m| m["id"] == id)
+        {
+            row["efforts"] = json!([level]);
+            row["saved_effort"] = json!(true);
+        }
+        rows
+    }
     pub fn catalog(&self) -> Value {
         let models: Vec<_> = self.models.iter().map(|v| &v["id"]).collect();
         json!({"models":models,"current":self.current,"options":self.models,"scope":"session"})

@@ -344,11 +344,15 @@ impl Host {
             .collect();
         let mut options: std::collections::BTreeMap<String, Value> = Default::default();
         for session in sessions {
-            for model in session.models().await {
+            for model in session.creation_models(defaults).await {
                 let key = model["id"].as_str().unwrap_or_default().to_owned();
-                if !options.contains_key(&key)
-                    || model["efforts"].as_array().is_some_and(|e| !e.is_empty())
-                {
+                // A current model with no effort selector explicitly takes
+                // precedence over an unverified preference from another task.
+                if options.get(&key).is_none_or(|prior| {
+                    prior["saved_effort"] == true
+                        || model["saved_effort"] != true
+                            && model["efforts"].as_array().is_some_and(|e| !e.is_empty())
+                }) {
                     options.insert(key, model);
                 }
             }
@@ -367,6 +371,13 @@ impl Host {
             return vec![json!({"id":id,"efforts":levels,"saved":true})];
         }
         options.into_values().collect()
+    }
+    // Scoped discovery uses in-memory negotiated options only. Do not start
+    // CLIs or send the entire model menu on each authorization check.
+    async fn acp_revision(&self, a: &Access, scope: &mut Value) -> Result<Vec<Value>> {
+        let models = self.acp_models(a, &scope["defaults"]).await;
+        scope["acp_revision"] = json!(digest(serde_json::to_vec(&models)?));
+        Ok(models)
     }
     async fn settings(&self, a: &Access, cfg: &Config, op: &Op) -> Result<Value> {
         let defaults = self.db.preferences(a).await?;
@@ -414,9 +425,9 @@ impl Host {
             );
         }
         let defaults = self.db.preferences(a).await?;
-        let acp = self.acp_models(a, &defaults).await;
         let mut result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
             "defaults":defaults,"model_project":base.project,"harnesses":{}});
+        let acp = self.acp_revision(a, &mut result).await?;
         // Refresh before the stdio probe. A lower-priority Windows CLI may
         // still be cached and launchable after another one is installed.
         if a.write {
@@ -897,6 +908,9 @@ impl Host {
                 // Neither a scope refresh nor a model probe changes the defaults scope.
                 if a.workspace && a.write {
                     scope["defaults"] = self.db.preferences(&a).await?;
+                    if *scope_only {
+                        self.acp_revision(&a, &mut scope).await?;
+                    }
                 }
                 scope
             }

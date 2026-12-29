@@ -1221,6 +1221,24 @@ async def acp_history(root):
         task=await b.call("create","--id","cold")
         assert (await b.call("history",task["session"]))["current_model"]=="b"
         assert not any(m.get("saved") for m in (await b.call("catalog"))["harnesses"]["antigravity"])
+        await b.call("close",task["session"])
+        # Model-dependent options can change on a different client. Scope reads
+        # detect the change without sending the catalog or probing another CLI.
+        (root/"acp-startup").write_text("options")
+        active=await b.call("create","--harness","antigravity","--model","b","--effort","high","--id","known")
+        await b.call("configure","antigravity","--model","b","--effort","high")
+        before=await b.call("catalog","--scope-only")
+        assert "harnesses" not in before
+        await b.call("send",active["session"],"switch","--model","a","--id","temporary")
+        await b.until(active["session"],lambda page:not page["active_turn"])
+        after=await b.call("catalog")
+        assert after["acp_revision"]!=before["acp_revision"]
+        assert after["acp_revision"]==(await b.call("catalog","--scope-only"))["acp_revision"]
+        pending,=[m for m in after["harnesses"]["antigravity"] if m["id"]=="b"]
+        assert pending["efforts"]==["high"] and pending["saved_effort"]
+        assert not (await b.call("models",active["session"]))["options"][1]["efforts"]
+        created=await b.call("create","--id","saved-effort")
+        assert (await b.call("history",created["session"]))["engine_settings"]["effort"]=="high"
 
 
 async def quota_sources(root):

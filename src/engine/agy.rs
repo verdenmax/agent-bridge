@@ -685,12 +685,12 @@ impl Managed {
     pub async fn feed(&self) -> live::Feed {
         self.view.lock().await.feed.clone()
     }
-    pub async fn models(&self) -> Vec<Value> {
+    pub async fn creation_models(&self, defaults: &Value) -> Vec<Value> {
         let v = self.view.lock().await;
         if v.dead || !v.meta.can_select_model() {
             return vec![];
         }
-        v.meta.options.models.clone()
+        v.meta.options.creation_models(defaults)
     }
     pub async fn info(&self) -> Info {
         let v = self.view.lock().await;

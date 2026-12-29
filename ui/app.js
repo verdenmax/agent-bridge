@@ -2078,6 +2078,7 @@ const uncertainReason={
 function record(r,res,queried=false){
   r.failed=res.state==="rejected";
   r.rejection=r.failed?res.detail:null;
+  retireRejectedCatalog(r.rejection);
   r.check=["dispatching","unknown"].includes(res.state);
   r.accepted=["accepted","recorded","submitted"].includes(res.state);
   if(r.accepted&&r.followup&&!r.resume){
@@ -2994,7 +2995,10 @@ function restoreDraft(session,{text,warning},owner){
   }else if(here){$("text").value=text;withdrawnReview=warning;resize();}
   else saveDraft(session,text,warning);
 }
-const modelRejected=r=>["BAD_MODEL","BAD_EFFORT"].includes(r.rejection);
+const rejectsChoice=code=>code==="BAD_MODEL"||code==="BAD_EFFORT";
+function retireRejectedCatalog(code){
+  if(code?.startsWith("HARNESS_")||rejectsChoice(code))invalidateTaskCatalog();
+}
 function retireOfferedModels(offered){
   // A fresher watch or another binding may have replaced this catalog.
   if(offered!==modelOptions||!has("models"))return false;
@@ -3020,7 +3024,7 @@ function finishOutgoing(r,late=false){
       keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
     }else if(here&&!editing){
       const choice=draft.pendingChoice;
-      if(choice&&modelRejected(r)&&choice.guard===version&&choice.writeAtStart===writeRevision&&
+      if(choice&&rejectsChoice(r.rejection)&&choice.guard===version&&choice.writeAtStart===writeRevision&&
          has("send_with_model")&&retireOfferedModels(choice.offered))showDraftChoice(choice);
       if(draft.warning)withdrawnReview=draft.warning;
       $("text").value=draft.text;resize();
@@ -3310,12 +3314,13 @@ async function submit(op,reply){
     }
   }catch(e){
     if(["DENIED","BAD_INPUT","BAD_FIELD","BAD_ATTACHMENT","BAD_MODEL","BAD_EFFORT","BAD_PERMISSION","ID_CONFLICT","READ_ONLY","BUSY"].includes(e.message)){
+      if(r.generation===cycle)retireRejectedCatalog(e.message);
       r.message=r.outgoing&&e.message==="BUSY"?busySend:failure(e);r.failed=true;r.rejection=e.message;
     }else{r.message=checkReason(e);r.check=true;}
   }finally{
     dispatching.delete(r);
     const sameDraft=guard===version&&writeAtStart===writeRevision&&r.generation===cycle;
-    const rejectedModel=sameDraft&&modelRejected(r);
+    const rejectedModel=sameDraft&&rejectsChoice(r.rejection);
     if(!linked&&sameDraft&&args.model){
       if(rejectedModel)retireOfferedModels(offered);
       else if(r.check&&r.outgoing)
@@ -4146,7 +4151,7 @@ function restartObservations(){
 }
 
 // Workspace actions are discovered on the host. Never infer grants from a saved device.
-let catalogRequest,catalogAt=0,catalogDefaults,defaultsRevision=0,defaultsWrite;
+let catalogRequest,catalogAt=0,catalogDefaults,catalogAcp,defaultsRevision=0,defaultsWrite;
 function invalidateTaskCatalog(){
   // Keep the last model list for open history drafts. A new editor must
   // wait for discovery started after the installation check.
@@ -4209,13 +4214,11 @@ async function taskCatalog(){
   await Promise.all([cold&&catalogRequest.promise,queryScope()]);
   if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
   if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
+  if(catalog.acp_revision!==catalogAcp)return loadCatalog();
   const saved=catalog.defaults;
   if(saved.model&&!matchesDefaults(saved,catalogDefaults)){
     const row=catalog.harnesses[saved.harness]?.find(m=>m.id===saved.model);
     if(!row||saved.effort&&!row.efforts?.includes(saved.effort))return loadCatalog(false);
-  }
-  if(performance.now()-catalogAt>=30000){
-    loadCatalog().catch(err=>{if(mobile&&generation===cycle&&err.message==="DENIED")recheckGrant();});
   }
   return catalog;
 }
@@ -4253,6 +4256,7 @@ function applyScope(data,full=false,request=++scopeRead){
   if(catalog&&request<appliedScope){
     if(!full||grantKey(catalog)!==grantKey(data))return catalog;
     if(catalog.defaults)data.defaults=catalog.defaults;
+    if(catalog.acp_revision)data.acp_revision=catalog.acp_revision;
   }
   appliedScope=Math.max(appliedScope,request);
   if(previous&&grantKey(previous)!==grantKey(data)){
@@ -4388,13 +4392,13 @@ async function readCatalog(pending){
   if(id!==cycle)throw Error("DENIED");
   if(pending.expired)return loadCatalog();
   // Scope reads can update defaults without updating model discovery.
-  const discovered=data.defaults;
+  const discovered=data.defaults,acp=data.acp_revision;
   if(revision!==defaultsRevision&&data.workspace){
     if(!catalog?.defaults)return loadCatalog();
     data.defaults=catalog.defaults;
   }
   const latest=applyScope(data,true,request);
-  if(latest===data){catalogAt=performance.now();catalogDefaults=discovered;subagents();}
+  if(latest===data){catalogAt=performance.now();catalogDefaults=discovered;catalogAcp=acp;subagents();}
   else if(latest.workspace&&latest.write&&!latest.harnesses)throw Error("STALE_GRANT");
   return latest;
 }
@@ -4503,7 +4507,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
       loading.textContent="正在读取任务选项…";
       const data=await taskCatalog();
-      if(open())populate(data);
+      if(!open())return;
+      const update=populate(data);
+      // Display warm options immediately. If a background check discovers
+      // a change, keep the prompt, project and actual selection in this form.
+      if(catalogAt!==null&&performance.now()-catalogAt>=30000){
+        loadCatalog().then(update).catch(err=>{if(mobile&&open()&&err.message==="DENIED")recheckGrant();});
+      }
     }catch(err){
       if(!open())return;
       const error=el("div",failure(err),"problem");
@@ -4554,7 +4564,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Blurring the manual path starts discovery just before a tap lands.
       // The engine default can be submitted while its catalog is loading.
       const checking=probe==="loading"||probe==="editing";
-      go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||(checking||probeError===projectError)&&!!preferred().model||
+      go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||
+        h.value==="antigravity"&&rejectsChoice(modelErrors.get(h.value))||
+        (checking||probeError===projectError)&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
       const label=checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
       if(!form.disabled)syncPlainText(go,label+(online?"":"（等待连接）"));
@@ -4585,7 +4597,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const info=installed?.[h.value],issue=installationErrors.get(h.value);
       // Follow the rejected choice across engine switches without replacing
       // unrelated feedback about the project, prompt or connection.
-      const rejected=modelErrors.get(h.value),error=$("dialogError");
+      const rejected=errors[modelErrors.get(h.value)],error=$("dialogError");
       if(!error.textContent||error.textContent===lastModelError)error.textContent=rejected||"";
       lastModelError=rejected;
       if(probe){
@@ -4627,11 +4639,16 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           try{
             if(byProject)return await syncModels(false,true);
             form.disabled=true;
+            invalidateTaskCatalog();
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
-            data=latest;installed=data.installations;scoped=null;installationErrors.clear();modelErrors.clear();
+            data=latest;installed=data.installations;scoped=null;installationErrors.clear();
+            // An older ACP process can still advertise a setting refused by
+            // a new one. Only a deliberate re-selection clears that refusal.
+            if(h.value!=="antigravity"||!rejectsChoice(modelErrors.get(h.value)))modelErrors.delete(h.value);
             quota.recheckInstallations();
             syncModels();
+            checkConflict(latest);
           }catch(e){if(open())throw e;}
           finally{
             if(!byProject){form.disabled=false;updateAction();}
@@ -4656,6 +4673,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
       const scope=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):"";
       const tip=h.value!=="antigravity"?"":rows[0]?.saved?"当前只显示已保存的选项，创建时由引擎核对。":
+        rows.some(row=>row.id===m.value&&row.saved_effort&&e.value)?"已保存的推理强度将在创建时由引擎核对。":
         !rows.length?"首次连接后可从会话中选择模型。":"";
       top.textContent=scope+tip;
       top.hidden=!top.textContent;trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
@@ -4719,6 +4737,16 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const report=el("div",null,"problem taskReceipt");
+    function showConflict(){
+      conflict=true;
+      const retry=button("重新读取","quiet",()=>taskDialog(true));
+      report.replaceChildren(el("p",errors.STALE_DEFAULTS),retry);
+      updateAction();
+      return retry;
+    }
+    function checkConflict(latest){
+      if(settings&&defaults.revision&&latest.defaults?.revision!==defaults.revision&&!conflict)showConflict();
+    }
     // Retire feedback only for the field that changed. An interrupted
     // request or another field's error still needs attention.
     const projectInput=()=>form.querySelector("#projectPath:not([hidden])")||form.querySelector("#taskProject");
@@ -4738,10 +4766,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         return true;
       }
       if(code?.startsWith("HARNESS_")&&errors[code]){
-        invalidateTaskCatalog();
         installationErrors.set(h.value,errors[code]);
-      }else if(errors[code]&&(/^(AGY|CODEX|CLAUDE)_/.test(code)||["BAD_MODEL","BAD_EFFORT","AUTH_REQUIRED"].includes(code))){
-        modelErrors.set(h.value,errors[code]);
+      }else if(errors[code]&&(/^(AGY|CODEX|CLAUDE)_/.test(code)||["BAD_MODEL","BAD_EFFORT","AUTH_REQUIRED","NATIVE_REJECTED"].includes(code))){
+        modelErrors.set(h.value,code);
       }else return false;
       section.open=true;
       showAvailability();
@@ -4771,6 +4798,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         try{await saveDefaults(spec);}
         catch(error){
           if(generation!==cycle)return;
+          retireRejectedCatalog(error.message);
           if(open())throw error;
           return reportDefaultsError(error);
         }
@@ -4806,6 +4834,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         if(!row.session||!row.actions)throw Error(row.detail||row.state);
       }catch(e){
         if(generation!==cycle)return;
+        retireRejectedCatalog(e.message);
         if(open())throw e;
         attempt.failed=true;attempt.message=e.message==="PROJECT_UNAVAILABLE"?projectError:failure(e);
         updateTaskChecks();return;
@@ -4841,9 +4870,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       catch(e){
         if(!open())return;
         if(settings&&e.message==="STALE_DEFAULTS"){
-          conflict=true;
-          retry=button("重新读取","quiet",()=>taskDialog(true));
-          report.append(el("p",failure(e)),retry);
+          retry=showConflict();
           return;
         }
         if(rejectedOption(e.message)){
@@ -4862,6 +4889,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     fields.replaceChildren(...(project?.nodes||[]),top,section,missing,installHint);
     pending.replaceWith(go);
     form.after(report);
+    return latest=>{
+      if(!open()||form.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
+      checkConflict(latest);
+      if(latest===data||differentProject()||probe||json([data.harnesses,installed])===json([latest.harnesses,latest.installations]))return;
+      data=latest;installed=data.installations;
+      syncModels();
+    };
   }
 }
 function needsScope(list){
