@@ -950,7 +950,7 @@ function tableCells(line){
       const last=messageFiles.referenceEnd(text,match.index);
       if(last>=0)tokens.lastIndex=last+1;
     }else{
-      const source=replyMath.sourceAt(text,match.index,token);
+      const source=replyMath.cellSource(text,match.index,token);
       if(source)tokens.lastIndex=match.index+source.length;
     }
   }

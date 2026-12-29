@@ -36,6 +36,7 @@ const replyMath=(()=>{
     }
     return -1;
   }
+  const pathCell=/\|\s*[^|\s]*[\\/][^|\\/\s]*\.\w+\s*\|/;
   function sourceAt(text,at,open){
     const end=delimiters.get(open);
     if(!end)return;
@@ -48,19 +49,17 @@ const replyMath=(()=>{
     // Currency ranges, shell variables and literal examples are not TeX.
     if(open==="$"&&/^\d[\d,.]*[，。；：、！？]/.test(body))return;
     if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
-    // A price and an equation may be separated by complete cells. A
-    // closing pipe in $2|x|$ is also legal, so require a later expression
-    // and preserve a TeX command or the following column separator.
-    if(open==="$"&&/^\d/.test(body)){
+    // In "$5 |$(x+1)$" a single trailing pipe ends the price cell.
+    // Paired bars in $2|x|$ and braced TeX commands stay inside the math.
+    if(open==="$"&&/^(?:\d|[A-Z_]\w*(?=[\s|，。、；：！？]))/.test(body)&&!/\\[A-Za-z]+\s*\{/.test(body)){
       const next=text[stop+1];
-      if(next==="\\"&&/[|，。、；：！？]/.test(body))return;
-      const price=body.match(/^\d[\d,.]*(?:\/\p{L}+)?\|/u)?.[0];
-      if(price===body)return;
-      if(price&&body.endsWith("|")&&next&&!/[\s，。、；：！？]/.test(next)){
-        // Native path separators in a file column, with or without a
-        // Markdown label, are independent of the expression that follows.
-        const file=/\|\s*(?:!?\[[^\]\n]*\]\([^\n]*\)|[^|\s]*\\[^|\s]*\.\w+)\s*\|/.test(body);
-        if((file||next!=="|"&&!body.includes("\\"))&&close(text,stop+1,"$")>stop+1)return;
+      if(body.indexOf("|")===body.length-1&&!body.endsWith("\\|"))return;
+      if(next&&!/[\s，。、；：！？]/.test(next)){
+        // Prose or a file can intervene before the next equation, even
+        // across columns. Preserve Windows paths as well as labelled links.
+        const prose=body.includes("](")||!body.includes("|")&&/[\p{Script=Han}，。、；：！？]/u.test(body);
+        const cells=body.endsWith("|")&&(next!=="|"&&!body.includes("\\")||pathCell.test(body));
+        if((prose||cells)&&(close(text,stop+1,"$")>stop+1||unfinished(text,stop,"$")))return;
       }
     }
     return text.slice(at,stop+end.length);
@@ -70,14 +69,30 @@ const replyMath=(()=>{
     if(source)return formula(source,open);
   }
   function unfinished(text,at,open){
-    if(open==="\\("||open==="\\[")return true;
-    if(!open.startsWith("$"))return false;
+    if(!delimiters.has(open))return;
     const start=at+open.length;
-    if(text[start]==="\\")return true;
-    // A bare price or shell variable must not swallow a later link. For
-    // $f(x)=\text{... require both an expression and a braced command.
-    return open==="$"&&!/[\w$]/.test(text[at-1]||"")&&
-      /^[A-Za-z](?:\([\w,\s.+*/^-]*\)|[_^]\w+)?\s*[-+*/=<>]\s*\\[A-Za-z]+\s*\{/.test(text.slice(start,start+limit));
+    const explicit=open.startsWith("\\")||text[start]==="\\";
+    if(!explicit&&(open!=="$"||/\s/.test(text[start])||/[\w$]/.test(text[at-1]||"")))return;
+    // Match a braced command on its own or after an operator. Include its
+    // argument only when closed, so a later table cell can still own a link.
+    const command=/^([\w,.+*/^{}()[\]|\\=<> \t-]*)\\[A-Za-z]+\s*\{(?:[^}$\n]*\})?/;
+    const prefix=command.exec(text.slice(start,start+limit));
+    const left=prefix?.[1].trimEnd();
+    if(prefix&&(!left||!/\]\(|\\[(\[]/.test(left)&&/(?:[-+*/=<>]|\\[A-Za-z]+)$/.test(left)))return open+prefix[0];
+    if(explicit)return open;
+  }
+  function cellSource(text,at,open){
+    const source=sourceAt(text,at,open);
+    if(!source)return unfinished(text,at,open);
+    // A delimiter across a separator can open the next cell's equation.
+    if(open==="$"?!source.endsWith("|$"):!source.includes("|"+open))return source;
+    const prefix=unfinished(text,at,open);
+    if(!prefix||prefix===open)return source;
+    const tail=source.slice(prefix.length,-open.length);
+    if(prefix.endsWith("{")||tail.includes("](")||pathCell.test(tail)||open!=="$")return prefix;
+    // Preserve paired bars, ignoring those inside P(A|B), E[X|Y] and \text{...}.
+    const outer=source.replace(/\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}/g,"");
+    return (outer.match(/\|/g)||[]).length%2?prefix:source;
   }
   function introduction(line){
     if(/^\s*(?:\\\[|\$\$)/.test(line)||!/(?:\\\[|\$\$)/.test(line))return "";
@@ -135,5 +150,5 @@ const replyMath=(()=>{
     const raw=[first,...lines.slice(i+1,last+1)].join("\n");
     return {prefix,node:document.createTextNode(raw),last,suffix:""};
   }
-  return {inline,block,sourceAt,unfinished};
+  return {inline,block,sourceAt,unfinished,cellSource};
 })();

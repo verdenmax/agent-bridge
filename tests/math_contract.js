@@ -117,6 +117,29 @@
     assistantRow(example,{role:"assistant"},partial+"$",thread);
     if(example.querySelectorAll("math").length!==2||example.querySelectorAll(".fileLink").length!==1)
       throw Error("an unfinished equation did not settle");
+    const update="初值 $z$，更新式 $x_{t+1} = "+inside;
+    host.replaceChildren(live);
+    syncAssistantStream(live,update);
+    if(!live.textContent.endsWith(inside)||live.querySelector(".fileLink,.replyFiles"))
+      throw Error("temporary math interpreted a sample as a file");
+    const draft=assistantRow(null,{role:"assistant"},update,thread);
+    host.replaceChildren(draft);
+    if(!draft.textContent.includes(inside)||draft.querySelector(".fileLink,.replyFiles"))
+      throw Error("publishing unfinished math exposed a sample file");
+    assistantRow(draft,{role:"assistant"},update+"$，参见 [结果](src/result.md)。",thread);
+    if(draft.querySelectorAll("math").length!==2||draft.querySelectorAll(".fileLink").length!==1||
+       draft.querySelector(".fileLink").title!=="src/result.md")throw Error("closing math lost the actual file");
+    const rates=assistantRow(null,{role:"assistant"},
+      "预算 $5.00（不含税），折扣按$-\\alpha$计算。\n|套餐|价格|计算|\n|--|--|--|\n"+
+      "|A|$5 |$(1-x)$|\n|B|$0.05/1K|$(x+1)$|\n|C|$10 USD|$|x|$|\n"+
+      "|D|$P(A|B) = "+inside.slice(0,-1)+"|[详情](src/info.md)|\n"+
+      "|E|$P(A|B) = "+inside+"|$-x$|\n|F|$|x+"+inside+"|$|$-y$|",thread);
+    host.replaceChildren(rates);
+    const sources=[...rates.querySelectorAll("bridge-formula")].map(n=>n.source);
+    if(sources.join(" ")!=="$-\\alpha$ $(1-x)$ $(x+1)$ $|x|$ $-x$ $|x+"+inside+"|$ $-y$"||
+       [...rates.querySelectorAll("tr")].some(tr=>tr.children.length!==3)||rates.querySelectorAll(".fileLink").length!==1||
+       rates.querySelector(".fileLink").title!=="src/info.md")
+      throw Error("mixed rates and probabilities changed columns, formulas or links");
     const heading=assistantRow(null,{role:"assistant"},"## **分数**：\\[\n\\frac{1}{2}\n\\]\n下一段",thread);
     host.replaceChildren(heading);
     if(!heading.querySelector("h3 mfrac")||heading.querySelector("h3 strong")?.textContent!=="分数"||
