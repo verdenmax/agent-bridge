@@ -393,6 +393,10 @@ const phone=(()=>{
   function activeSheet(){
     if($("modal").open)return sheets.get($("dialogBody").firstElementChild);
   }
+  function readingTool(){
+    const sheet=activeSheet();
+    return !!sheet&&!sheet.approval;
+  }
   function updateSheet(event,approval){
     const body=$("dialogBody"),top=body.scrollTop;
     // Output can grow above an expanded metadata section while it is being read.
@@ -940,5 +944,5 @@ const phone=(()=>{
       if(enabled===false)show(false);
     };
   }
-  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
+  return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,readingTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,recording:()=>!!dictation,nextTag};
 })();

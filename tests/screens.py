@@ -5693,6 +5693,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await device_ui.message_actions(capture)
         await app.locator("#messages .activity").first.click()
         await capture(app,"tool")
+        await app.evaluate("""()=>{
+          const saved=catalog;
+          try{
+            applyScope({...saved,decide:true});
+            applyScope({...saved,decide:false});
+            if(!$("modal").open)throw Error("approval change closed ordinary tool details");
+          }finally{applyScope(saved,true);}
+        }""")
         await app.get_by_text("查看工具记录",exact=True).first.click()
         await expect(app.locator(".source")).to_contain_text("tool_call")
         assert "PRIVATE" not in await app.locator(".source").inner_text()
