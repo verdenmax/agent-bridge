@@ -300,7 +300,8 @@ async def check_live_pages(pc,append):
     for viewport in ({"width":510,"height":480},size):
         await pc.set_viewport_size(viewport)
         await expect(reading).to_be_in_viewport()
-    await pc.locator("#latest").click()
+    await pc.locator("#latest").press("Enter")
+    await expect(scroll).to_be_focused()
     for width,height in [(568,320),(1250,820)]:
         await pc.set_viewport_size({"width":width,"height":height})
         await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
@@ -1869,8 +1870,9 @@ async def offline_history(b,link):
                 while len(shared)<note.stat().st_size:await asyncio.sleep(.05)
             assert bytes(shared)==note.read_bytes() and not transfers
             await app.locator("#fileClose").click()
-            await app.get_by_text("加载更早的记录",exact=True).click()
+            await app.get_by_text("加载更早的记录",exact=True).press("Enter")
             await expect(app.locator(".cacheReader")).to_contain_text("Cached message 0.")
+            await expect(app.locator(".cacheItems :focus")).to_be_in_viewport()
             assert await app.evaluate("()=>!online&&!current&&!snapshot&&!document.querySelector('.cacheReader textarea,.cacheReader .decision')")
             offline=False
             await app.reload()

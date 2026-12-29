@@ -123,6 +123,7 @@ Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_
   FILE_EXPIRED:"附件缓存已过期，当前无法读取",SAVE_FAILED:"未能保存文件，请稍后重试。若仍失败，请检查设备空间和保存位置。"});
 const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
+const readFailure="无法读取原会话，请重试。";
 // A failed send remains readable after another client has finished its turn.
 const busySend="上次发送时会话正忙，消息未发送";
 const movedProject="原终端已切换项目，请在任务列表中重新选择并核对。";
@@ -520,7 +521,7 @@ function presentDialog(dialog){
       origin.scrollIntoView({block:"nearest",inline:"nearest"});
     };
   }else if(dialog.matches("#modal,#fileViewer")&&
-           (origin?.matches(".fileScroll .fileEntry,.copyList .settingsItem,.savedFileReference button")||
+           (origin?.matches(".fileScroll .fileEntry,.cacheRows .settingsItem,.savedFileReference button")||
              action&&origin.closest("#attachments,#agentMessages,.toolSheet"))){
     // The covered list or reader may have shrunk while focus was in the dialog.
     // Let a retry, attachment or path insertion finish moving focus first.
@@ -585,9 +586,9 @@ function restoreSetting(item,top){
   item.focus({preventScroll:true});
   item.scrollIntoView({block:"nearest"});
 }
-function visibleSetting(item){
+function visibleWithin(item,container=$("dialogBody")){
   if(!item)return false;
-  const row=item.getBoundingClientRect(),view=$("dialogBody").getBoundingClientRect();
+  const row=item.getBoundingClientRect(),view=container.getBoundingClientRect();
   return row.top<view.bottom&&row.bottom>view.top;
 }
 function modal(title,...children) {
@@ -931,7 +932,10 @@ function end(){
   $("latest").hidden=true;
   taskReplies.visible();
 }
-$("latest").onclick=end;
+$("latest").onclick=()=>{
+  if($("latest").matches(":focus-visible"))$("scroll").focus({preventScroll:true});
+  end();
+};
 // Keep following the last line while the viewport or composer changes size.
 // When the user is reading earlier messages, never pull them back down.
 new ResizeObserver(()=>{
@@ -947,9 +951,8 @@ new ResizeObserver(()=>{
 }).observe($("agentMessages"));
 // The sheet is reused by other pages. Store the anchor on the active
 // transcript so navigation drops it along with the rendered messages.
-if(mobile){
-  const body=$("dialogBody");
-  const reader=()=>$("modal").open&&body.firstElementChild?.offlineReader;
+function watchOfflineRows(body){
+  const reader=()=>body.id==="dialogBody"&&$("modal").open&&body.firstElementChild?.offlineReader;
   const focusedRow=()=>document.activeElement?.matches(".cacheRows .settingsItem:focus-visible")&&
     body.contains(document.activeElement)?document.activeElement:null;
   const screen={};
@@ -960,7 +963,7 @@ if(mobile){
     if(state&&!reflowing(body,state))rememberReading(body,state,atTail(body));
     // Manual scrolling away is intentional. A rotation can also move the
     // focused row out of view, before the resize callback runs.
-    if(!state&&!reflowing(body,screen))followRow=visibleSetting(focusedRow());
+    if(!state&&!reflowing(body,screen))followRow=visibleWithin(focusedRow(),body);
   },{passive:true});
   new ResizeObserver(()=>{
     const state=reader();
@@ -968,6 +971,31 @@ if(mobile){
     else if(followRow)focusedRow()?.scrollIntoView({block:"nearest"});
     screen.width=body.clientWidth;screen.height=body.clientHeight;
   }).observe(body);
+}
+if(mobile)for(const view of [$("dialogBody"),$("empty")])watchOfflineRows(view);
+// A keyboard or a narrower window can hide the selected last line
+// inside a textarea. Follow the end only when it was already in view.
+{
+  let width,height,following=false;
+  function remember(field){
+    width=field.clientWidth;height=field.clientHeight;
+    const line=parseFloat(getComputedStyle(field).lineHeight)||0;
+    following=field.scrollHeight-field.scrollTop<=height+line;
+  }
+  const size=new ResizeObserver(([{target:field}])=>{
+    if(field!==document.activeElement||!field.clientHeight)return;
+    if(following&&field.selectionEnd===field.value.length&&
+       (field.clientHeight<height||field.clientWidth!==width))field.scrollTop=field.scrollHeight;
+    remember(field);
+  });
+  document.addEventListener("focusin",({target})=>{
+    if(target.matches("textarea")){remember(target);size.observe(target);}
+  });
+  document.addEventListener("focusout",()=>size.disconnect());
+  document.addEventListener("scroll",({target})=>{
+    if(target===document.activeElement&&target.matches("textarea")&&
+       target.clientWidth===width&&target.clientHeight===height)remember(target);
+  },true);
 }
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
 // can also shrink the panel after focus was already placed.
@@ -986,15 +1014,21 @@ $("decisions").addEventListener("focusin",e=>{
 // without resizing the panel itself.
 $("decisions").addEventListener("input",()=>requestAnimationFrame(revealDecisionField),true);
 new ResizeObserver(revealDecisionField).observe($("decisions"));
-$("scroll").onscroll=()=>{
+function trackTranscript(){
   const view=$("scroll");
-  if(reflowing(view,pages))return;
+  if(view.hidden||reflowing(view,pages))return;
   const up=view.scrollTop<pages.top;
   rememberReading(view,pages,atTail(view));
   $("latest").hidden=pages.following;
   if(pages.following)taskReplies.visible();
   if(up&&pages.top<240&&!pages.failed)loadEarlier();
-};
+}
+$("scroll").onscroll=trackTranscript;
+// Opening a long command can push the last reply below the viewport
+// without changing scrollTop or the scroll container's dimensions.
+$("scroll").addEventListener("toggle",e=>{
+  if(e.target.matches("details"))trackTranscript();
+},true);
 $("earlier").onclick=()=>loadEarlier();
 let liveAssistant=false,streamReady=false,flowHadReply=false,flowRevision=0;
 // Feed removes an assistant item independently of watch publishing its
@@ -1571,6 +1605,8 @@ function controls(){
     retryModelRead()?"请点模型按钮，重新读取可用选项。":
     snapshot?.model_choice_required?"当前模型或推理强度已不可用，请重新选择。":"所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
   if(ready&&sendable&&reviewPolicy)message="下轮「"+withdrawnReview+"」已失效，请点权限按钮重新选择或沿用当前权限。";
+  // The transcript already offers retry. Keep only a more specific cause here.
+  if(snapshot?.readFailed&&message===readFailure)message="";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
   const role=verifyProject&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
@@ -5254,7 +5290,7 @@ function resumeIssue(row,page,ignoreActivity=false){
   if(row.subagent)return "子 Agent 的工作记录仅供查看。";
   if(!page)return "正在检查原会话…";
   if(page.resume_error==="NO_HISTORY")return "找不到原会话，请刷新列表。";
-  if(page.resume_error)return errors[page.resume_error]||"无法读取原会话，请重试。";
+  if(page.resume_error)return errors[page.resume_error]||readFailure;
   if(!row.can_resume)return "没有可用的原会话标识，只能查看。";
   if(mobile&&!catalog?.write)return "当前设备仅可查看，请在电脑上授予发送权限。";
   if(mobile&&!catalog?.machine&&!row.same_project)return "此任务属于其他项目。请先在电脑继续原任务，再单独配对该会话。";

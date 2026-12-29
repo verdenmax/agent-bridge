@@ -92,7 +92,9 @@ const historyCache=(()=>{
       const entry=items.find(r=>same(r,reader.reading));
       if(entry)reader.sync(entry,items);
     }
-    const key=showHome&&json(items.map(r=>[r.session,r.project,r.time,r.title]));
+    // Reading promotes a head in storage. Keep the mounted home list (and
+    // the button the native dialog returns focus to) stable during a visit.
+    const key=showHome&&json(items.map(r=>json([r.session,r.engine,r.thread,r.project,r.time,r.title,r.origin])).sort());
     if(key!==homeKey){
       homeKey=key;
       home.replaceChildren();
@@ -630,7 +632,7 @@ const historyCache=(()=>{
     $("messages").before(box);end();
   }
   async function show(first,back){
-    const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older);
+    const s=state,root=el("div",null,"cacheReader"),more=button("加载更早的记录","quiet wide",older,{keepFocus:true});
     const hint=el("p",null,"drawerHint"),savedAt=new Date(first.time).toLocaleString();
     root.append(hint,more);
     root.reading=first;
@@ -650,21 +652,23 @@ const historyCache=(()=>{
     settingsModal("离线 · "+first.title,root);parentPage(back||dismiss);
     root.sync(first,heads());
     async function older(){
-      more.disabled=true;
       const initial=row===first,cursor=row.next;
+      if(initial){more.textContent="正在读取本机记录…";more.disabled=true;}
       const data=await read(s,row);
       if(!inDialog(root)||s!==state)return;
-      if(!data){more.textContent="本页不可用，联网后请重新打开会话";return;}
+      if(!data){more.disabled=true;more.textContent="本页不可用，联网后请重新打开会话";return;}
       root.displayed.add(row);
       visit(s,row);
       const body=$("dialogBody"),height=body.scrollHeight,top=body.scrollTop;
-      more.after(render(data.slice(0,take),first));
+      const page=render(data.slice(0,take),first),keyboard=pagingFocus(more,body);
+      more.after(page);
       const gap=row.gap;
       row=cursor==null?null:entries().find(r=>r.before===cursor&&same(r,first));
       take=row?.take;
-      if(!row&&gap)more.textContent="记录有变化，请联网后重新加载更早的消息";
-      else{more.hidden=!row;more.disabled=false;}
+      if(!row&&gap){more.disabled=true;more.textContent="记录有变化，请联网后重新加载更早的消息";}
+      else{more.hidden=!row;more.disabled=false;more.textContent="加载更早的记录";}
       body.scrollTop=initial?body.scrollHeight:top+body.scrollHeight-height;
+      if(keyboard)focusRecord(page.lastElementChild);
       root.offlineReader??={width:body.clientWidth,height:body.clientHeight,following:true};
     }
     await older();

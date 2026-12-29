@@ -277,7 +277,7 @@ const offlineFiles=(()=>{
       shown=s.rows;
       const focused=body.contains(document.activeElement)&&document.activeElement.matches(".settingsItem:focus-visible")?
         document.activeElement:null;
-      const visible=visibleSetting(focused);
+      const visible=visibleWithin(focused);
       caption.textContent=shown.length+" 个文件 · "+messageFiles.size(total(shown))+" / 512 MiB · 本机副本";
       const existing=new Map([...body.querySelectorAll("button")].map(b=>[b.row.key,b]));
       const origins=copyOrigins(shown);

@@ -1423,12 +1423,13 @@ class Device:
         field=page.locator(".messageEdit")
         await expect(field).to_have_value(text)
         viewport=page.viewport_size
-        # A visible editor can still hide the selected line inside it when
-        # the keyboard shortens the viewport.
-        await field.fill("第一行\n"*60+"最后一行")
+        # Keep a selection in view as the keyboard shortens the viewport
+        # and a rotation changes the amount of wrapping above it.
+        await page.set_viewport_size({"width":680,"height":420})
+        await field.fill("需要换行的内容每一行都有足够多的字来填满窄屏\n"*60+"最后一行")
         await field.press("Control+End")
         await field.press("Shift+Home")
-        await page.set_viewport_size({"width":viewport["width"],"height":320})
+        await page.set_viewport_size({"width":320,"height":320})
         await page.wait_for_function("""()=>{
           const field=document.querySelector(".messageEdit");
           return field.value.slice(field.selectionStart,field.selectionEnd)==="最后一行"&&

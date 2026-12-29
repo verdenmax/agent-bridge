@@ -417,10 +417,10 @@ function childView(row,listTop,source){
       const height=scroll.scrollHeight,y=scroll.scrollTop;
       const rows=messageNodes(page.events.map(e=>({...e,pageEnd:cursor})),page,{thread:row,container:body});
       const first=cursor==null;
+      const keyboard=pagingFocus(more,scroll);
       if(first)body.replaceChildren(...rows);
       else older.prepend(...rows);
       cursor=page.before;
-      const keyboard=more.matches(":focus-visible");
       more.hidden=cursor==null;more.textContent="加载更早的消息";
       if(first&&!rows.length&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
       scroll.scrollTop=first?scroll.scrollHeight:y+scroll.scrollHeight-height;
@@ -1037,6 +1037,9 @@ function pageControl(){
 }
 // Prepending a page moves the loading button off screen. Carry keyboard
 // focus to the adjacent record, without moving a pointer reader's viewport.
+function pagingFocus(trigger,view){
+  return trigger.matches(":focus-visible")&&visibleWithin(trigger,view);
+}
 function focusRecord(row){
   if(!row)return;
   const next=row.querySelector("summary,button:not(:disabled),a[href]")||row;
@@ -1060,7 +1063,7 @@ async function loadEarlier(){
     if(page.before===before)throw Error("BAD_CURSOR");
     const scroll=$("scroll"), height=scroll.scrollHeight,top=scroll.scrollTop;
     const events=page.events.map(e=>({...e,pageEnd:before}));
-    const rows=messageNodes(events,{}),keyboard=$("earlier").matches(":focus-visible");
+    const rows=messageNodes(events,{}),keyboard=pagingFocus($("earlier"),scroll);
     prependRows(rows);
     state.cursor=page.before;
     pageControl();
