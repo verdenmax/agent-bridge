@@ -387,6 +387,24 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await b.call(*option,"no-list"))["detail"]=="CODEX_MODELS_FAILED"
     (root/"bad-model-page").unlink()
     assert (await b.call(*option,"no-model"))["detail"]=="BAD_MODEL"
+    # The server launched for Send owns the catalog, including inherited settings.
+    for case,outcome in [("early-completion","completed"),("late-failure","failed")]:
+        (root/"startup").write_text(case)
+        check_task=(await b.call("create","--harness","codex","--model","gpt-5.5","--id",case))["session"]
+        if case=="early-completion":
+            (root/"alternate-model").touch()
+            stale=("send",check_task,"withheld","--id","inherited-stale")
+            assert (await b.call(*stale))["detail"]=="BAD_MODEL"
+            (root/"alternate-model").unlink()
+            assert (await b.call(*stale))["detail"]=="BAD_MODEL"
+            assert not (await b.call("history",check_task))["events"]
+        assert (await b.call("send",check_task,"deliver","--id","prompt-"+case))["state"]=="submitted"
+        view=await b.until(check_task,lambda s:not s["active_turn"])
+        assert view["stop_reason"]==outcome
+        assert [e["text"] for e in view["events"] if e["role"]=="assistant"]==["current"]
+        await b.call("close",check_task)
+    assert (root/"opened").read_text().splitlines()==[*cases,"refuse-permission","early-completion","late-failure"]
+    (root/"startup").write_text("refuse-permission")
     await remote("configure","claude","--model","sonnet","--effort","high")
     assert (await remote("create","--harness","claude","--model","haiku","--effort","high","--id","bad-effort"))["detail"]=="BAD_EFFORT"
     new=await remote("create","--id","make")

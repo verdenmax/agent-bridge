@@ -54,6 +54,10 @@ for line in sys.stdin:
         from pathlib import Path
         case=Path("startup").read_text()
         with Path("opened").open("a") as out:print(case,file=out)
+        if case in ("early-completion","late-failure"):
+            thread={"id":"00000000-0000-4000-8000-000000000097","cwd":req["params"]["cwd"],"status":{"type":"idle"}}
+            print(json.dumps({"id":req["id"],"result":{"thread":thread}}),flush=True)
+            continue
         if case in ("refuse-permission","unknown-state"):
             if case=="refuse-permission":
                 assert req["params"]["sandbox"]=="danger-full-access" and req["params"]["approvalPolicy"]=="never"
@@ -74,8 +78,20 @@ for line in sys.stdin:
         raise AssertionError(case)
     elif req["method"] == "turn/start":
         from pathlib import Path
-        Path("unexpected-turn").touch()
-        sys.exit(1)
+        if case not in ("early-completion","late-failure"):
+            Path("unexpected-turn").touch()
+            sys.exit(1)
+        def notify(method,**payload):
+            print(json.dumps({"method":method,"params":{"threadId":thread["id"],**payload}}),flush=True)
+        # Old output and an old completion may precede the start receipt.
+        for turn in ("previous","current"):
+            notify("item/completed",turnId=turn,item={"type":"agentMessage","text":turn})
+            if turn=="previous" or case=="early-completion":
+                notify("turn/completed",turn={"id":turn,"status":"completed"})
+        print(json.dumps({"id":req["id"],"result":{"turn":{"id":"current"}}}),flush=True)
+        if case=="late-failure":
+            notify("turn/completed",turn={"id":"current","status":"failed"})
+        continue
     elif req["method"] == "thread/resume":
         assert req["params"]["excludeTurns"]
         # The UI can inspect the real lock between preflight and the reply.
