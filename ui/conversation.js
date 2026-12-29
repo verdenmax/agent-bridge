@@ -123,6 +123,16 @@ function selectedChild(){
   return rootReader()?.row.session||$("agentRows").querySelector(".agentRow:focus")?.dataset.session||
     linkedChild(focus?.dataset.agentRef||focus?.toolEvent?.agent_ref,current?.session)?.session;
 }
+async function agentRange(parent,active,depth,previous,extend,selection){
+  const page=await libraryRange({parent},active,depth,extend?previous:null);
+  if(!page||!active())return;
+  // A newly updated child can push the selected row past the page boundary.
+  // Look one page further only if this refresh displaced a known row.
+  const selected=selection();
+  if(selected&&page.next!=null&&previous?.items.some(r=>r.session===selected)&&
+     !page.items.some(r=>r.session===selected))return libraryRange({parent},active,0,page);
+  return page;
+}
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
   if(!ref||!catalog?.workspace||current.engine!=="codex")return;
@@ -133,16 +143,8 @@ async function subagents(extend=false){
     scope===grantKey(catalog)&&observation===observationRevision;
   try{
     const depth=panel.open||selectedChild()?previous?.items.length:0;
-    let page=await libraryRange({parent:ref},active,depth,extend?previous:null);
+    const page=await agentRange(ref,active,depth,previous,extend,selectedChild);
     if(!page||!active())return;
-    // A newly updated child can push the selected row past the page boundary.
-    // Look one page further only if this refresh displaced a known row.
-    const selected=selectedChild();
-    if(selected&&page.next!=null&&previous?.items.some(r=>r.session===selected)&&
-       !page.items.some(r=>r.session===selected)){
-      page=await libraryRange({parent:ref},active,0,page);
-      if(!page||!active())return;
-    }
     $("agentsError").textContent="";
     // A covered reader may have skipped the last confirmed change.
     if(json(page)===json(previous))return childReading?.refresh();
@@ -265,15 +267,31 @@ function childHeader(reader){
   agentSummary($("agentBranch"),reader.page);
   syncChildLinks();
 }
-// Only the opened reader asks for its own first page. Fetch the next page
-// on demand, and expire that request with the list which initiated it.
-async function readBranch(reader,list){
-  if(!list)$("agentDialog").classList.add("readingBranch");
-  const active=()=>reader===childReading&&catalog?.workspace&&(!list||inDialog(list));
+// A nested reader polls only its own row. Keep that observation for Back,
+// without replacing the whole branch's count with a filtered query's count.
+function rememberChild(parent,next){
+  const page=parent.page,prior=page?.items.find(item=>sameCodexLog(item,next));
+  if(!prior||json(prior)===json(next))return;
+  const items=page.items.map(item=>item===prior?next:item);
+  // Direct children use the library's default newest-first order.
+  items.sort((a,b)=>b.updated-a.updated||a.session.localeCompare(b.session));
+  const delta=Number(next.agent_status==="running")-Number(prior.agent_status==="running");
+  parent.page={...page,items,agent_running:Math.max(0,(page.agent_running||0)+delta)};
+}
+// Only the foreground reader checks its direct children. Keep the depth
+// already viewed, and expire a pending request with its list or grant.
+async function readBranch(reader,list,extend=false){
+  const previous=reader.page,grant=grantKey(catalog),observation=observationRevision;
+  const request=reader.branchRequest={};
+  if(!previous)$("agentDialog").classList.add("readingBranch");
+  const active=()=>reader===childReading&&reader.branchRequest===request&&reader.page===previous&&
+    catalog?.workspace&&grant===grantKey(catalog)&&observation===observationRevision&&(!list||inDialog(list));
   try{
-    const page=await libraryRange({parent:reader.row.thread_ref},active,0,list?reader.page:null);
+    const page=await agentRange(reader.row.thread_ref,active,extend?0:previous?.items.length,previous,extend,
+      ()=>list?.querySelector(".agentRow:focus")?.dataset.session);
     if(!page||!active())return;
     reader.page=page;
+    reader.retryBranch=false;
     agentSummary($("agentBranch"),page);
     syncChildLinks();
     return page;
@@ -290,7 +308,10 @@ async function readBranch(reader,list){
       trigger.querySelector("b").textContent="重试";
     }
   }finally{
-    if(!list&&active())$("agentDialog").classList.remove("readingBranch");
+    if(reader.branchRequest===request){
+      reader.branchRequest=null;
+      if(reader===childReading)$("agentDialog").classList.remove("readingBranch");
+    }
   }
 }
 function childList(selected,top){
@@ -306,6 +327,12 @@ function childList(selected,top){
     const top=$("dialogBody").scrollTop;
     dismiss();childView(row,top);
   };
+  const more=()=>update(true);
+  list.refreshBranch=async()=>{
+    if(reader.branchRequest)return;
+    try{await update(false);}
+    catch(e){if(inDialog(list))$("dialogError").textContent=failure(e);}
+  };
   agentRows(list,reader.page,choose,more);
   if(selected){
     $("dialogBody").scrollTop=top;
@@ -313,13 +340,17 @@ function childList(selected,top){
     source?.focus({preventScroll:true});
     source?.scrollIntoView({block:"nearest"});
   }
-  async function more(){
-    const page=await readBranch(reader,list);
+  async function update(extend){
+    const page=await readBranch(reader,list,extend);
     if(!page||!inDialog(list))return;
     if(!page.total){dismiss();return;}
     $("dialogTitle").textContent="子 Agent · "+page.total;
     $("dialogError").textContent="";
+    const focused=list.querySelector(".agentRow:focus"),body=$("dialogBody");
+    const restore=!list.contains(document.activeElement)&&body.scrollTop&&readingAnchor(list.children,body,true);
     agentRows(list,page,choose,more);
+    if(restore)restore();
+    if(focused&&!focused.isConnected)(list.querySelector(".more")||$("close")).focus();
   }
 }
 // The opener may have moved into a folded group or offscreen during a
@@ -419,21 +450,30 @@ function childView(row,listTop,source){
     if(!tail||loading||refreshing||!active()||!jump&&!latest.hidden)return;
     const index=childPage,grant=grantKey(catalog),observation=observationRevision;
     const valid=()=>active()&&index===childPage&&observation===observationRevision&&grant===grantKey(catalog);
-    const visible=()=>valid()&&online&&!document.hidden&&!document.querySelector("dialog[open]:not(#agents,#agentDialog)");
-    if(!visible())return;
+    const foreground=()=>valid()&&online&&!document.hidden&&!document.querySelector("dialog[open]:not(#agents,#agentDialog,#modal)");
+    const visible=()=>foreground()&&!$("modal").open;
+    if(!foreground())return;
     const origin=rootReader().row;
     const root=index?.items.find(item=>sameCodexLog(item,origin));
     if(!root?.actions?.includes("transcript"))return;
+    if($("modal").open)return $("dialogBody").firstElementChild?.refreshBranch?.();
     refreshing=true;
     try{
       const next=up?(await rpc("library",{parent:up.row.thread_ref,query:row.session})).items
         .find(item=>sameCodexLog(item,row)):root;
       if(!visible()||loading||!next?.actions?.includes("transcript"))return;
+      if(up)rememberChild(up,next);
       if(next.title!==row.title){
         row=position.row={...row,title:next.title};
         $("agentTitle").title=row.title;syncPlainText($("agentTitle"),agentName(row));
       }
-      if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status)return;
+      // A grant or connection change can retire the initial branch request
+      // while the same readable transcript is still on screen.
+      const missing=()=>row.thread_ref&&!position.page&&!position.retryBranch&&!position.branchRequest;
+      if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status){
+        if(missing())await readBranch(position);
+        return;
+      }
       const page=await rpc("transcript",{session:row.session});
       if(!visible()||loading)return;
       const events=page.events;
@@ -454,6 +494,8 @@ function childView(row,listTop,source){
         older.append(...messageNodes(moved,{},{thread:row,container:body,prior:position.rows}));
       }
       if(!older.childElementCount){cursor=page.before;more.hidden=cursor==null;}
+      const spawned=events.some(e=>e.agent_ref&&!tail.some(old=>old.agent_ref===e.agent_ref)&&
+        !position.page?.items.some(child=>child.thread_ref===e.agent_ref));
       row=position.row=next;tail=events;
       updateRows(body,messageNodes(events,page,{thread:row,container:body,reader:position}));
       if(!events.length&&!older.childElementCount&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
@@ -464,6 +506,7 @@ function childView(row,listTop,source){
       else anchor?.();
       rememberReading(scroll,position,follow);
       $("agentError").textContent="";
+      if(spawned||missing())await readBranch(position);
     }catch(e){
       if(!valid())return;
       if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}

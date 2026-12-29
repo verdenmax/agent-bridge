@@ -259,6 +259,80 @@ async def check_surface(page, selector, *, dark=False):
     }""",dark), (selector,dark)
 
 
+async def check_nested_return(page,mobile):
+    # Only the visible leaf is queried while its parent is covered. Its
+    # filtered running count cannot replace that of the whole sibling list.
+    await page.wait_for_function("()=>!!childReading?.page")
+    await page.evaluate("""async()=>{
+      const reader=childReading,previous=reader.page,original=rpc,poll=childPoll;
+      childPoll=Infinity;
+      const leaf={...reader.row,session:"log-leaf",thread_ref:"leaf",updated:1,
+        title:"子 Agent · 核对索引",agent_status:"running"};
+      const other={...leaf,session:"log-other",thread_ref:"other",updated:2,title:"子 Agent · 整理数据"};
+      const nested={...leaf,session:"log-nested",thread_ref:"nested",title:"子 Agent · 对比表格"};
+      let stopped=false,reads=0,lists=0,branches=0;
+      window.leafCheck={
+        async finish(){
+          stopped=true;
+          await childReading.refresh();await childReading.refresh();
+          if(reads!==2||lists!==1||branches!==2)throw Error("wrong branch or transcript reads");
+        },
+        async complete(){
+          other.agent_status="completed";other.updated=4;
+          await childReading.refresh();
+          if(reads!==2||lists!==2||branches!==2)throw Error("only the visible list should refresh");
+        },
+        restore(){rpc=original;childPoll=poll;reader.page=previous;agentSummary($("agentBranch"),previous);syncChildLinks();}
+      };
+      rpc=async(op,args)=>{
+        if(op==="library"&&args?.parent===reader.row.thread_ref){
+          const row=stopped?{...leaf,agent_status:"stopped",updated:3}:leaf;
+          if(args.query===leaf.session)return {items:[row],agent_running:stopped?0:1,total:1};
+          lists++;
+          const items=other.updated>row.updated?[{...other},row]:[row,{...other}];
+          return {items,total:2,agent_running:items.filter(r=>r.agent_status==="running").length};
+        }
+        if(op==="transcript"&&args.session===leaf.session){
+          reads++;
+          const events=[{kind:"tool",name:"read",id:"leaf-tool",position:1,status:"running"}];
+          if(stopped)events.push({kind:"tool",id:"spawn",name:"spawn_agent",agent_ref:nested.thread_ref,
+            position:2,status:"done"},{kind:"text",role:"system",text:"本轮已中断",position:3});
+          return {events};
+        }
+        if(op==="library"&&args?.parent===leaf.thread_ref){
+          branches++;
+          return stopped?{items:[nested],total:1,agent_running:1}:{items:[],total:0};
+        }
+        return original(op,args);
+      };
+      await readBranch(reader);
+    }""")
+    try:
+        await page.locator("#agentBranch").press("Enter")
+        leaf=page.locator('#dialogBody .agentRow[data-session="log-leaf"]')
+        await expect(leaf).to_contain_text("运行中")
+        await leaf.press("Enter")
+        await expect(page.locator("#agentTitle")).to_have_text("核对索引")
+        await page.wait_for_function("()=>!!childReading?.page")
+        await page.evaluate("leafCheck.finish()")
+        await expect(page.locator("#agentMessages .interrupted").last).to_be_visible()
+        await expect(page.locator("#agentBranch")).to_have_attribute("title","1 个子 Agent，1 个正在执行")
+        if mobile:assert await page.evaluate("bridgeBack()")
+        else:await page.keyboard.press("Escape")
+        await expect(leaf).to_be_focused()
+        await expect(leaf).to_contain_text("已停止")
+        await expect(page.locator("#dialogBody .agentRow").first).to_have_attribute("data-session","log-leaf")
+        await expect(page.locator("#agentBranch")).to_have_attribute("title","2 个子 Agent，1 个正在执行")
+        await page.evaluate("leafCheck.complete()")
+        await expect(page.locator("#dialogBody .agentRow").first).to_contain_text("已完成")
+        await expect(leaf).to_be_focused()
+        await expect(page.locator("#agentBranch")).to_have_attribute("title","2 个子 Agent")
+        if mobile:assert await page.evaluate("bridgeBack()")
+        else:await page.keyboard.press("Escape")
+    finally:
+        await page.evaluate("()=>{leafCheck.restore();delete window.leafCheck}")
+
+
 async def check_spawn_return(page):
     # The parent completes while the child owns focus. Back must still reveal
     # the original tool even though its group has just been folded.
@@ -280,6 +354,7 @@ async def check_spawn_return(page):
     link=page.locator("#dialogBody [data-agent-ref]" if mobile else "#messages [data-agent-ref]")
     await link.press("Enter")
     await expect(page.locator("#agentDialog")).to_contain_text("Verified by worker")
+    await check_nested_return(page,mobile)
     # A sibling pushes the opened child beyond the first page while the
     # reader is open. The spawning tool did not open the header list.
     await page.evaluate("""async()=>{
