@@ -31,7 +31,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `serve` | --project，--agy 和 --ui 可选 | 本机启动，--project 为新任务回退目录，默认当前目录，单状态目录独占锁 |
 | `actions` | 无 | 本机发现与网页共用的动作及参数 |
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
-| `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间和可用余额。Codex 的 source 分 shared、standalone、history。checked 是查询时间，observed 是历史样本时间，均为 Unix 秒。可选 live_error 仅提供归类后的失败原因 |
+| `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间和可用余额。Codex 的 source 分 shared、standalone、history。checked 是查询时间，observed 是历史样本时间，均为 Unix 秒。status 为 limited 时引擎明确限制套餐用量，不能从余额或重置时间推测恢复。no_plan 表示没有可查的套餐。可选 live_error 仅提供归类后的失败原因 |
 | `catalog` | 可选 --scope-only | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |

@@ -7,24 +7,37 @@ const quota=(()=>{
   const allowed=()=>!mobile||catalog?.machine===true;
   const format=n=>n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
-  const messages={missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
+  const messages={updating:"正在刷新额度…",missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
   const liveErrors={timeout:"实时查询超时",missing:"未找到可用的 Codex 引擎",launch:"无法启动 Codex 引擎",
     unsupported:"此版本的 Codex 不支持额度查询",empty:"Codex 未返回有效额度",unavailable:"实时查询暂不可用"};
+  // A five-hour limit can reset while the weekly window is still valid.
+  // Suppress only the expired observations while the next read is in flight.
+  function usable(data,now=Date.now()){
+    if(data?.status!=="ok")return data;
+    if(data.observed&&(data.observed+86400)*1000<=now)return null;
+    const windows=data.windows.filter(w=>!w.resets||w.resets*1000>now);
+    if(windows.length===data.windows.length)return data;
+    return windows.length||data.unlimited||Number.isFinite(data.credits)?{...data,windows}:null;
+  }
   function fetchQuota(harness){
     const old=cache.get(harness);
     if(old&&old.until>Date.now())return old.promise;
     // Start the client lifetime after receipt, so a slow probe cannot
     // refresh just before the host cache expires and miss another cycle.
-    const next={until:Infinity,view:old?.view};
+    const next={until:Infinity,view:usable(old?.view)};
+    if(old?.view!==next.view&&harness===selected())paint(next.view);
     next.promise=rpc("quota",{harness}).catch(e=>{
       next.retry=true;
       const offline=networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
       return {status:e.message==="DENIED"?"denied":offline?"offline":"unavailable"};
     }).then(data=>{
-      next.until=Date.now()+(next.retry?5000:45000);
-      next.view=data;
-      if(cache.get(harness)===next&&harness===selected())paint(data);
-      return data;
+      const now=Date.now();
+      next.until=now+(next.retry?5000:45000);
+      for(const w of data.windows||[])if(w.resets*1000>now)next.until=Math.min(next.until,w.resets*1000);
+      if(data.observed)next.until=Math.min(next.until,(data.observed+86400)*1000);
+      next.view=usable(data,now)||{status:"unavailable"};
+      if(cache.get(harness)===next&&harness===selected())paint(next.view);
+      return next.view;
     });
     cache.set(harness,next);
     return next.promise;
@@ -45,7 +58,7 @@ const quota=(()=>{
   }
   function sync(){
     const key=selected();
-    paint(allowed()?cache.get(key)?.view:null);
+    paint(allowed()?usable(cache.get(key)?.view):null);
     if(allowed()&&!$("modal").matches("[open].quotaPage")&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
     // Either scope discovery or the first successful read after an outage
     // can supply the initial grant. Only fill the still-open waiting page.
@@ -58,7 +71,9 @@ const quota=(()=>{
     if(data.plan)head.append(el("small",data.plan[0].toUpperCase()+data.plan.slice(1)+" 套餐"));
     node.replaceChildren(head);
     const problem=liveErrors[data.live_error];
-    if(data.status!=="ok"){
+    if(data.status==="limited"){
+      node.append(el("p","当前套餐额度已受限"));
+    }else if(data.status!=="ok"){
       node.append(el("p",problem||messages[data.status]||messages.unavailable));return;
     }
     function line(label,value,time){
@@ -67,11 +82,11 @@ const quota=(()=>{
       if(time)row.append(el("small",clockLabel(time,true)+" 重置"));
       node.append(row);
     }
-    for(const w of data.windows){
+    for(const w of data.status==="ok"?data.windows:[]){
       const value=Number.isFinite(w.remaining)?percent(w.remaining):format(w.count);
       line(w.label,"剩余 "+value,w.resets);
     }
-    if(data.unlimited||Number.isFinite(data.credits))line("额度",data.unlimited?"不限量":format(data.credits));
+    if(data.status==="ok"&&(data.unlimited||Number.isFinite(data.credits)))line("额度",data.unlimited?"不限量":format(data.credits));
     if(data.observed){
       node.append(el("p","来自本地记录 · "+clockLabel(data.observed,true)+(problem?" · "+problem:"")));
     }else if(data.checked&&["shared","standalone"].includes(data.source)){
@@ -107,7 +122,9 @@ const quota=(()=>{
     return node;
   }
   function update(node){
-    const id=cycle,key=node.dataset.harness,read=fetchQuota(key);
+    const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key);
+    const pending=cache.get(key)?.view;
+    if(old!==pending)render(node,pending||{status:"updating"});
     read.then(data=>{
       if(id===cycle&&cache.get(key)?.promise===read&&inDialog(node)&&allowed())render(node,data);
     });

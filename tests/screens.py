@@ -4117,7 +4117,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
-                finish({status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000,windows:[{label:"每周限额",remaining:41}]});
+                const weekly={label:"每周限额",remaining:41};
+                const sample={status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000};
+                finish({...sample,windows:[{label:"5 小时限额",remaining:0,resets:sample.checked+5},weekly]});
+                await new Promise(requestAnimationFrame);
+                const card=document.querySelector('.quotaList [data-harness="codex"]');
+                if(!card.textContent.includes("剩余 0%"))throw Error("active window missing");
+                finish=null;
+                Date.now=()=>now()+52000;
+                quota.tick();
+                if(!finish||card.textContent.includes("剩余 0%")||!card.textContent.includes("剩余 41%"))
+                  throw Error("reset window outlived the quota report");
+                finish({...sample,windows:[weekly]});
               }finally{Date.now=now;rpc=call;}
             }""")
             await expect(page.locator(".quotaList")).to_contain_text("剩余 41%")
@@ -4125,6 +4136,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(page.locator(".quotaList")).not_to_contain_text("来自本地记录")
             await expect(page.locator('.quotaList [data-harness="codex"] h3 small')).to_have_count(1)
             if page is app:
+                # The grant that matters here is machine scope, not file access.
+                await change_scope(True,files=False)
+                await app.evaluate("queryScope()")
+                await expect(app.locator(".quotaList")).to_be_visible()
+                await change_scope(True)
+                await app.evaluate("queryScope()")
                 # Restoring a drawer must use the reconnected grant without
                 # another tap, preserving the original filter and return focus.
                 await app.wait_for_function("()=>!scopeRequest&&!refreshing")

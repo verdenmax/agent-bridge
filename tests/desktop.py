@@ -709,7 +709,10 @@ async def main(root):
         trap.write_text("#!/bin/sh\nexit 87\n")
         trap.chmod(0o700)
     env["PATH"] = ".::" + str(tools)
-    async with Bridge(env,root,state,("--network","direct")) as b:
+    moved=root/"temporary-project"
+    moved.mkdir()
+    async with Bridge(env,moved,root/"quota-state") as b:
+        moved.rmdir()
         # No shared daemon and no history. The installed engine alone can
         # answer both concurrent readers. Never open a thread to read a quota.
         (root/"quota-live").touch()
@@ -717,7 +720,15 @@ async def main(root):
         assert a==c and a["status"]=="ok" and a["windows"][0]["remaining"]==83,a
         assert a["source"]=="standalone" and not a.get("observed") and "not-public" not in str(a) and not (root/"opened").exists()
         assert (root/"quota-reads").read_text().splitlines()==["account/rateLimits/read"]
-        print("PASS QUOTA01")
+    auth=root/"quota-auth"
+    for mode,status in [("login","sign_in"),("api","no_plan")]:
+        auth.write_text(mode)
+        async with Bridge(env,root,root/"quota-state") as b:
+            report=await b.call("quota","codex")
+            assert report["status"]==status and "not-public" not in str(report),report
+    auth.unlink()
+    print("PASS QUOTA01")
+    async with Bridge(env,root,state,("--network","direct")) as b:
         # Quota and the write path use independent commands. A successful
         # usage read cannot establish ACP protocol compatibility.
         start=root/"acp-startup"

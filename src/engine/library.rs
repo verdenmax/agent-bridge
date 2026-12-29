@@ -925,7 +925,7 @@ impl Library {
     }
     // A recent local observation can fill in for an unavailable Codex control socket.
     // Only inspect a few indexed tails, without trusting file names or scanning the full history.
-    pub(super) async fn codex_limits(&self, cfg: &Config) -> Result<Option<Value>> {
+    pub(super) async fn codex_limits(&self, cfg: &Config, now: i64) -> Result<Option<Value>> {
         let entries = self.entries(cfg, false).await?;
         let cfg_path = cfg.codex.join("sessions");
         Ok(tokio::task::spawn_blocking(move || {
@@ -953,15 +953,12 @@ impl Library {
                         let row: Value = serde_json::from_slice(line).ok()?;
                         let p = &row["payload"];
                         let stamp = event_time(&row["timestamp"])?;
-                        (row["type"] == "event_msg"
-                            && p["type"] == "token_count"
-                            && p["rate_limits"].is_object())
-                        .then(|| {
-                            (
-                                stamp,
-                                json!({"observed":stamp/1000,"rateLimits":p["rate_limits"]}),
-                            )
-                        })
+                        if row["type"] != "event_msg" || p["type"] != "token_count" {
+                            return None;
+                        }
+                        // Discard unusable samples before choosing the newest.
+                        let view = quota::codex_report(&p["rate_limits"], Some(stamp / 1000), now)?;
+                        Some((stamp, view))
                     })
                 })
                 .max_by_key(|(t, _)| *t)

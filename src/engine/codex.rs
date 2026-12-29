@@ -40,6 +40,8 @@ pub(super) fn refusal(error: &Value) -> &'static str {
         || [
             "not logged in",
             "authentication required",
+            "login required",
+            "sign in required",
             "please sign in",
             "please log in",
             "invalid api key",

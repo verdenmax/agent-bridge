@@ -3288,7 +3288,7 @@ function applyScope(data,full=false,request=++scopeRead){
     // Computer locations use revision-bound root IDs and must be reopened.
     const taskFiles=dialogSession===version&&$("modal").matches("[open].fileBrowser")&&!lostFiles&&projectFiles();
     if(taskFiles&&lostWrite)pickers.close();
-    const navigation=mobile&&(taskFiles||$("modal").matches("[open]:is(.navDrawer,.settingsPage)"));
+    const navigation=mobile&&(taskFiles||$("modal").matches("[open]:is(.navDrawer,.settingsPage,.quotaPage)"));
     if(replaced){
       replaceWorkspace();
       // Replacing the workspace retires its in-flight list as well.

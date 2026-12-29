@@ -199,12 +199,18 @@ async fn compressed_history() -> Result<()> {
         "{}",
         json!({"type":"turn_context","payload":{"model":"test-model"}})
     )?;
-    writeln!(
-        data,
-        "{}",
-        json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00Z",
-        "payload":{"type":"token_count","rate_limits":{"secondary":{"used_percent":57}}}})
-    )?;
+    for limits in [
+        json!({"secondary":{"used_percent":57}}),
+        json!({"limit_id":"code_review","primary":{"used_percent":9}}),
+        json!({}),
+    ] {
+        writeln!(
+            data,
+            "{}",
+            json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00Z",
+            "payload":{"type":"token_count","rate_limits":limits}})
+        )?;
+    }
     writeln!(
         data,
         "{}",
@@ -223,8 +229,8 @@ async fn compressed_history() -> Result<()> {
     assert_eq!(entries.len(), 1);
     let key = entries[&packed].key.clone();
     assert_eq!(
-        library.codex_limits(&cfg).await?.unwrap()["rateLimits"]["secondary"]["used_percent"],
-        57
+        library.codex_limits(&cfg, 1767225600).await?.unwrap()["windows"][0]["remaining"],
+        43.0
     );
     let view = library.conversation(&cfg, &key, true).await?;
     assert_eq!(view.page["engine_settings"]["model"], "test-model");
