@@ -884,13 +884,13 @@ function settleReplies(view,waiting){
     if(!record&&!ended&&!fallback.length){r.turn??=view.active_turn;continue;}
     const key=json(["assistant",id]),row=$("flow").firstElementChild;
     // A managed watch may extend one matching partial while stream reconnects.
-    // Keep the same plain-text row without treating the partial as a receipt.
+    // Keep the same reply row without treating the partial as a receipt.
     if(!record&&partial&&r.waiting&&part.turn&&part.turn===view.active_turn&&
        (!partial.turn||partial.turn===part.turn)&&(!partial.message_ref||partial.message_ref===part.message_ref)&&
        partial.role==="assistant"&&partial.text?.startsWith(part.text)&&row?.partKey===key){
       const follow=nearEnd();
       r.part={...part,text:partial.text};
-      syncPlainText(row.lastElementChild,partial.text);
+      syncAssistantStream(row.lastElementChild,partial.text);
       if(follow)end();
       continue;
     }
