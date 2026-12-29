@@ -347,6 +347,19 @@ public final class MainActivity extends Activity {
             return new WindowInsets.Builder(insets).setInsets(handled,android.graphics.Insets.NONE).build();
         });
     }
+    private static String assetType(String file){
+        switch(file){
+            case "index.html":return "text/html";
+            case "style.css":case "katex.css":return "text/css";
+            case "app.js":case "phone.js":case "devices.js":case "quota.js":case "tour.js":
+            case "relay.js":case "file-source.js":case "file-cards.js":case "files.js":
+            case "archive.js":case "html-preview.js":case "preview.js":case "pdf-reader.js":
+            case "pdf-fonts.js":case "markdown-parser.js":case "agent.js":case "conversation.js":
+            case "message-actions.js":case "pickers.js":case "katex.js":case "math.js":
+                return "text/javascript";
+            default:return null;
+        }
+    }
     @Override public void onCreate(Bundle state) {
         boolean night=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -392,7 +405,7 @@ public final class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 String url=r.getUrl().toString();
                 String file=url.startsWith(ORIGIN)?url.substring(ORIGIN.length()):"";
-                String mime=file.equals("index.html")?"text/html":file.equals("style.css")?"text/css":(file.equals("app.js")||file.equals("phone.js")||file.equals("devices.js")||file.equals("quota.js")||file.equals("tour.js")||file.equals("relay.js")||file.equals("file-source.js")||file.equals("file-cards.js")||file.equals("files.js")||file.equals("archive.js")||file.equals("html-preview.js")||file.equals("preview.js")||file.equals("pdf-reader.js")||file.equals("pdf-fonts.js")||file.equals("markdown-parser.js")||file.equals("agent.js")||file.equals("conversation.js")||file.equals("message-actions.js")||file.equals("pickers.js"))?"text/javascript":null;
+                String mime=assetType(file);
                 if (mime!=null && r.getMethod().equals("GET")) {
                     try { return new WebResourceResponse(mime,"UTF-8",getAssets().open(file)); }
                     catch(IOException ignored){}

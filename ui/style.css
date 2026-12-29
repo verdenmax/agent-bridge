@@ -171,6 +171,12 @@ body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas)
   #decisions{max-height:38dvh}
 }
 #switcher.waiting{color:var(--accent);background:var(--pale);box-shadow:inset 0 0 0 2px var(--accent)}
+/* A wide equation scrolls locally, with both ends reachable on a phone. */
+bridge-formula{white-space:pre-wrap;overflow-wrap:anywhere}
+bridge-formula .katex{font-size:1.1em;overflow-wrap:normal}
+bridge-formula>.katex{display:inline-block;vertical-align:middle;max-width:100%;overflow-x:auto;padding:.1em 0}
+bridge-formula .katex-display{max-width:100%;overflow-x:auto;margin:.3em 0;padding:.25em 0}
+bridge-formula .katex-display>.katex{font-size:1.22em;width:max-content;min-width:100%}
 .bubble h3,.bubble h4{font-size:1.08em;line-height:1.5;margin:7px 0}
 .bubble h4{font-size:1em}
 .bubble ul{margin:3px 0;padding-left:1.4em}

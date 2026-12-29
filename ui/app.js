@@ -940,7 +940,8 @@ function renderFlow(parts,trackReplies=false){
       row.append(el("b"),el("pre"));
     }
     syncPlainText(row.firstElementChild,label+(item.clipped?" · 最近片段":""));
-    syncPlainText(row.lastElementChild,item.text);
+    if(item.role==="assistant")syncAssistantStream(row.lastElementChild,item.text);
+    else syncPlainText(row.lastElementChild,item.text);
     return row;
   }));
   if(held)held();
