@@ -765,6 +765,19 @@ class Device:
 
     async def settings_grants(self,change_scope,visibility,phone_tag):
         page=self.page
+        # An open form must follow the connection without losing edits.
+        await page.get_by_text("新任务默认设置",exact=True).click()
+        await page.locator("#harness").select_option("claude")
+        self.list_offline=True
+        try:
+            await page.evaluate("refresh()")
+            await expect(page.locator("#startTask")).to_be_disabled()
+        finally:
+            self.list_offline=False
+        await page.evaluate("refresh()")
+        await expect(page.locator("#startTask")).to_be_enabled()
+        await expect(page.locator("#harness")).to_have_value("claude")
+        await page.locator("#dialogBack").click()
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
         for item,title in [("系统权限","系统权限"),("切换或添加电脑","我的电脑"),("检查更新","应用更新")]:
@@ -1496,7 +1509,8 @@ class Device:
         await expect(page.locator("#dialogTitle")).to_have_text("网页搜索")
         await expect(page.locator(".queryLink")).to_have_count(1)
         await expect(page.get_by_label("复制查询",exact=True)).to_have_count(1)
-        assert (await page.locator("#dialogBody").inner_text()).count("developer.android.com/")==1
+        await expect(page.locator(".queryLink")).to_contain_text("developer.android.com/")
+        assert (await page.locator("#dialogBody").inner_text()).count("developer.android.com")==1
         await capture(page,"phone-search")
         await page.locator(".queryLink").click()
         await expect(page.locator(".queryLink")).to_be_enabled()
@@ -1505,6 +1519,16 @@ class Device:
         await buttons.last.click()
         assert not await page.locator(".queryLink").count()
         await page.locator("#close").click()
+        # A saved search can be read and copied, even if it originally had
+        # a live record. Neither the external link nor the lookup is available.
+        await buttons.nth(1).evaluate("""row=>{
+          const saved=phone.savedTool({...row.toolEvent,record:true});
+          $("sample").append(saved);saved.open=true;
+        }""")
+        saved=page.locator("#sample .savedTool")
+        await expect(saved.locator(".callBox")).to_contain_text("developer.android.com/")
+        await expect(saved.get_by_label("复制查询",exact=True)).to_have_count(1)
+        await expect(saved.locator(".queryLink,.toolRecord")).to_have_count(0)
         await page.evaluate("$('sample').remove()")
         await page.emulate_media(color_scheme="light")
 

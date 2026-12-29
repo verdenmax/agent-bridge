@@ -388,6 +388,8 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .callBox em{color:#bd3565;font-style:normal}.callBox strong{color:#93691f;font-weight:400}
 .mobile .copyPart{width:48px;height:48px}
 .copyPart svg{width:21px;height:21px}
+.savedTool>summary{color:var(--muted);display:list-item;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:48px;cursor:pointer}
+.savedTool .callBox{margin-top:0}
 .mobile .queryLink{display:block;width:calc(100% - 48px);text-decoration:underline;text-underline-offset:3px;padding:4px 0 13px 14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
 .callMeta{margin-top:16px}.callMeta summary{color:var(--muted);font-size:14px}
 @media(prefers-color-scheme:dark){
@@ -769,10 +771,10 @@ body:not(.mobile) #agents[open]{
 .bubble .deferReply{display:none}
 .replyCard small:empty{display:none}
 @media(min-height:520px){
-  #decisions .replyCard .row{position:sticky;bottom:0;background:var(--bg);padding-top:6px;margin-top:6px}
-  #decisions .replyCard :is(textarea,.choice){scroll-margin-bottom:60px}
+  #decisions :where(.replyCard,.decision:has(.answerField):not(:has(.answerError,.replyStatus:not(:empty)))) .row{position:sticky;bottom:0;background:var(--bg);padding-top:6px;margin-top:6px}
+  #decisions .decision :is(textarea,.choice,.answerError){scroll-margin-bottom:60px}
 }
-@container phoneScreen (height<460px){.mobile #decisions .replyCard .row{position:static}}
+@container phoneScreen (height<460px){.mobile #decisions .decision .row{position:static}}
 .questionRecord summary{cursor:pointer;color:var(--muted);overflow-wrap:anywhere}
 .questionRecord[open] summary{margin-bottom:6px}
 .questionRecord p{padding-left:12px;color:var(--muted)}

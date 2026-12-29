@@ -46,6 +46,7 @@ const replyMath=(()=>{
     const body=text.slice(start,stop);
     if(!body.trim())return;
     // Currency ranges, shell variables and literal examples are not TeX.
+    if(open==="$"&&/^\d[\d,.]*[，。；：、！？]/.test(body))return;
     if(open==="$"&&(/\s$/.test(body)||/[\w$]/.test(text[stop+1]||"")||body.includes("`")))return;
     // In compact tables and Chinese prose a price can directly precede
     // the next equation, e.g. |$5|$\beta$| or $10/件，若$\beta=1$.

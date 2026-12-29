@@ -12,7 +12,7 @@ const offlineFiles=(()=>{
     return job;
   }
   function refresh(){
-    const have=!!(currentStore?.enabled&&(currentStore.rows.length||currentStore.failed));
+    const have=!!(currentStore?.enabled&&!currentStore.clearing&&(currentStore.rows.length||currentStore.failed));
     for(const b of document.querySelectorAll(".offlineCopies"))b.hidden=!have;
     const home=$("savedFileList");
     home.hidden=!(have&&!current&&!online&&!$("shell").hidden);
@@ -40,6 +40,8 @@ const offlineFiles=(()=>{
       r.size>filePreview.fileLimit||typeof r.name!=="string"||typeof r.key!=="string"||
       typeof r.path!=="string"||!Number.isFinite(r.time)))
       throw Error("DEVICE_STORAGE");
+    for(const row of rows)if(row.path&&!row.project&&!row.rootLabel)
+      row.project=fileSnapshots.projectOf(row.key);
     return rows;
   }
   function detach(){
@@ -68,7 +70,7 @@ const offlineFiles=(()=>{
   }
   async function erase(peer){
     const s=currentStore?.peer===peer?currentStore:null;
-    if(s){s.epoch++;s.clearing=true;}
+    if(s){s.epoch++;s.clearing=true;refresh();}
     try{
       await serial(()=>disk(peer,"clear"));
       if(s){s.rows=[];s.failed=false;}
@@ -215,7 +217,7 @@ const offlineFiles=(()=>{
       groups.get(path).push(row);
     }
     for(const group of groups.values()){
-      if(group.length===1)continue;
+
       // Reading a copy moves it to the top. Number ambiguous attachments
       // by receipt time, so opening one does not exchange their labels.
       group.sort((a,b)=>a.time-b.time||a.key.localeCompare(b.key));
@@ -319,7 +321,7 @@ const offlineFiles=(()=>{
     const s=peer&&currentStore?.peer!==peer?
       {peer,rows:[],epoch:0,detached:true,enabled:computers.offlineReading(peer)}:currentStore;
     const b=button("离线文件","sideButton",()=>list(s,back));
-    b.prepend(icon("folder"));b.hidden=!s?.enabled||!(s.rows.length||s.failed);
+    b.prepend(icon("folder"));b.hidden=!s?.enabled||s.clearing||!(s.rows.length||s.failed);
     if(!peer||s===currentStore)b.classList.add("offlineCopies");
     else if(s.enabled)restore(s).then(()=>{b.hidden=!computers.offlineReading(peer)||!(s.rows.length||s.failed);});
     return b;

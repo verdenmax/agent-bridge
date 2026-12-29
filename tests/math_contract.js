@@ -65,6 +65,13 @@
        !result.textContent.includes("单价 $5，数量")||!result.textContent.includes("$HOME/dir/$USER")||
        !result.textContent.includes("证毕。\n下一段")||result.querySelector(".fileLink,.replyFiles"))
       throw Error("formula boundaries changed inline text, table columns or file actions");
+    const inside="\\text{[示例](src/raw.md)}";
+    const tagged=assistantRow(null,{role:"assistant"},
+      "单价 $5，折扣率$\\alpha$，最终为 $4。\n**目标**：\\[\n"+inside+"\n\\]\n1. $$\n"+inside+"\n$$\n2. **完成**",thread);
+    host.replaceChildren(tagged);
+    if(tagged.querySelectorAll("math").length!==3||tagged.querySelector(".fileLink,.replyFiles")||
+       !tagged.textContent.includes("单价 $5，折扣率")||!tagged.querySelector("ol li math"))
+      throw Error("formula in a labelled block or numbered list parsed as a file");
     const incomplete=assistantRow(null,{role:"assistant"},"尚未收到 \\(\\text{[示例](src/raw.md)}",thread);
     if(incomplete.querySelector(".fileLink,.replyFiles"))throw Error("unfinished inline math leaked a file");
     const numbered=assistantRow(null,{role:"assistant"},'1. $$\n\\text{[示例](src/raw.md)}\n$$\n'+

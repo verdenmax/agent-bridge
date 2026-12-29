@@ -672,7 +672,7 @@ const filePreview=(()=>{
     const tools=$("previewTools"),viewer=$("fileViewer");
     const original=archive&&!/\.xlsx$/i.test(name)?"压缩包":"原件";
     const openHint=canExport?"点「"+saveLabel()+"」后用系统应用打开"+original+"。":"请在电脑上查看原件。";
-    let read,isImage,attempt,timer,clearError;
+    let read,isImage,attempt,timer,clearError,transfer=false;
     // Native image decoding can still be in flight after the last part.
     const cancel=()=>attempt?.abort();
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();},{signal});
@@ -754,7 +754,7 @@ const filePreview=(()=>{
       // Leave a disabled icon in place when an empty view can switch to a
       // copyable one. A second tap on the toggle must not copy source code.
       copyButton.hidden=!label;
-      copyButton.disabled=!get;
+      copyButton.disabled=!get||image&&transfer;
       copyButton.title=label||"";
       copyButton.setAttribute("aria-label",label||"复制");
     }
@@ -797,7 +797,10 @@ const filePreview=(()=>{
       observer.observe(reader);
       signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
     }
-    const preview={clearCopy,dispose(){controller.abort();reset();tools.replaceChildren();}};
+    const preview={clearCopy,transferring(value){
+      transfer=value;
+      if(isImage)copyButton.disabled=!read||transfer;
+    },dispose(){controller.abort();reset();tools.replaceChildren();}};
     if(archive){
       archiveView({view,signal,copy,report,archive,openHint},blob,name,tools);
     }else if(mime==="application/pdf"){

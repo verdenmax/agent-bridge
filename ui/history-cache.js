@@ -5,7 +5,12 @@
 const historyCache=(()=>{
   const slots=48,days=30,retention=days*86400000,limit=300*1024,hotPages=4;
   const bytes=new TextEncoder();
-  const disk=(peer,op,slot=-1,data)=>native({action:"historyCache",peer,op,slot,data});
+  function disk(peer,op,slot=-1,data){
+    // Native page operations are idempotent. A single transient failure
+    // during an app transition need not disable the cache for this visit.
+    const run=()=>native({action:"historyCache",peer,op,slot,data});
+    return run().catch(run);
+  }
   const stamp=/^\d+:[a-f0-9]{64}$/;
   const validTime=until=>Number.isFinite(until)&&until>Date.now();
   const fresh=record=>validTime(record.time+retention)&&record.time<=Date.now()+60000;
@@ -16,10 +21,15 @@ const historyCache=(()=>{
     queue=job.catch(()=>{});
     return job;
   }
-  const index=s=>disk(s.peer,"write",-1,json(s.book));
+  // Freeze each publication when enqueued. Later pages may still be waiting
+  // for their body write when an earlier publication reaches the OS.
+  function publication(s){
+    const book=s.book,data=json(book);
+    return ()=>s.book===book&&!s.error&&disk(s.peer,"write",-1,data);
+  }
   function publish(s){
     const book=s.book;
-    serial(()=>s.book===book&&index(s)).catch(()=>{
+    serial(publication(s)).catch(()=>{
       if(s===state&&s.book===book){s.error="save";refresh();}
     });
   }
@@ -32,6 +42,11 @@ const historyCache=(()=>{
   const identity=({session,engine,thread_ref,project})=>({session,engine,thread:thread_ref,project});
   const same=(a,b)=>a.session===b.session&&a.engine===b.engine&&a.thread===b.thread&&a.project===b.project;
   const previous=(rows,row)=>row.next==null?null:rows.find(r=>same(r,row)&&r.before===row.next);
+  // A jump of at least one window has no overlap yet. Keep the old tail
+  // provisionally until the viewer fetches the missing interval. It is never
+  // traversed by the reader until a cursor or positioned overlap matches.
+  const awaiting=new WeakMap();
+  const candidate=(rows,row)=>rows.includes(awaiting.get(row))?awaiting.get(row):null;
   // A valid 500-byte rename fits in 500 UTF-16 units. Avoid leaving
   // a high surrogate at the end of longer fallback message previews.
   const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
@@ -51,14 +66,15 @@ const historyCache=(()=>{
     if(changed){publish(s);refresh();}
   }
   function refresh(){
-    const home=$("localHistory"),hadCopies=!$("savedFileList").hidden;
+    const home=$("localHistory");
     offlineFiles.refresh();
     const items=heads(),visible=items.length>0;
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
     if(status)status.textContent=state?.loading?"正在读取…":state?.error?(state.enabled?"读取或保存失败":"清空失败"):!state?.enabled?"已关闭":
       state.grant===null?"离线会话不可用":`已用 ${entries().length}/${slots} 页`;
-    const showHome=!current&&!online&&visible&&!$("shell").hidden;
+    const offline=state&&!current&&!online&&!$("shell").hidden;
+    const showHome=offline&&visible;
     $("cachePolicy")?.sync();
     const buttons=$("dialogBody").querySelectorAll(".cacheReader.cacheRows .settingsItem");
     if(buttons.length){
@@ -75,20 +91,21 @@ const historyCache=(()=>{
       if(showHome)rows(home,items);
     }
     const copies=!$("savedFileList").hidden;
-    if((!home.hidden||hadCopies)&&!copies&&!visible&&!current&&!online){
-      $("emptyTitle").textContent="暂无离线记录";
-      $("emptyBody").textContent="联网后可重新打开会话。";
-    }
     home.hidden=!showHome;
-    if(showHome||copies){
-      $("empty").hidden=false;
-      $("emptyTitle").textContent=showHome?"最近查看":"已保存到手机";
-      $("emptyBody").textContent=computers.title()+" · 本机只读";
-    }
+    if(!offline||!visible&&!copies&&isConnecting())return false;
+    $("empty").hidden=false;
+    const reason=state.loading?"正在读取离线记录…":!state.enabled?"离线阅读已关闭":
+      state.error?"暂时无法读取离线记录":"暂无离线记录";
+    syncPlainText($("emptyTitle"),visible?"最近查看":copies?"已保存到手机":reason);
+    const hint=visible||copies?"本机只读":"可从左上角菜单的设置中切换电脑";
+    syncPlainText($("emptyBody"),computers.title()+" · "+hint);
+    return true;
   }
-  function clearView(){
-    $("cachePreview")?.remove();
-    if($("dialogBody").querySelector(".cacheReader")){
+  function clearView(stale){
+    const affected=node=>node&&(!stale||stale.some(r=>node.reading&&same(node.reading,r)));
+    const preview=$("cachePreview");
+    if(affected(preview))preview.remove();
+    if(affected($("dialogBody").querySelector(".cacheReader"))){
       dismiss();$("dialogBody").replaceChildren();
     }
   }
@@ -101,7 +118,12 @@ const historyCache=(()=>{
       state.book=null;state.hot.clear();state.epoch++;
       clearView();refresh();
     }
-    return serial(()=>disk(peer,"clear"));
+    return serial(async()=>{
+      // Invalidate the entry point first. If cleanup is interrupted, a cold
+      // start sees the empty index and finishes removing only chat pages.
+      await disk(peer,"write",-1,"").catch(()=>{});
+      return disk(peer,"clear");
+    });
   }
   // Stop both producers before the first native clear. A switch can detach
   // this store while the OS is working, so always address the original peer.
@@ -122,7 +144,7 @@ const historyCache=(()=>{
     const book=s.book;
     const rows=book.rows.filter(r=>!stale.includes(r)),keep=new Set();
     for(const head of rows)if(head.before===null){
-      for(let row=head;row&&!keep.has(row);row=previous(rows,row))keep.add(row);
+      for(let row=head;row&&!keep.has(row);row=previous(rows,row)||candidate(rows,row))keep.add(row);
     }
     const removed=book.rows.filter(r=>!keep.has(r));
     if(!removed.length)return false;
@@ -137,7 +159,7 @@ const historyCache=(()=>{
   function retire(s,stale){
     if(!prune(s,stale))return;
     publish(s);
-    if(stale.length)clearView();
+    if(stale.length)clearView(stale);
     refresh();
   }
   function expire(s){
@@ -157,7 +179,9 @@ const historyCache=(()=>{
     const until=policy?.expires===null?Number.MAX_SAFE_INTEGER:policy?.expires*1000;
     const grant=policy?.version===1&&validTime(until)&&data.grant_revision;
     state.grant=grant||null;state.until=until;
-    if(state.book&&(state.book.grant!==grant||state.book.until>until))
+    if(state.error==="index"&&!state.loading&&state.enabled){
+      restore(state);
+    }else if(state.book&&(state.book.grant!==grant||state.book.until>until))
       erase(state.peer).catch(()=>{});
     else refresh();
   }
@@ -169,14 +193,17 @@ const historyCache=(()=>{
       s.ready=clearAll(peer).catch(()=>{if(s===state){s.error="clear";refresh();}});
       return;
     }
-    loadIndex(s);
+    restore(s);
   }
-  function loadIndex(s){
-    const {peer}=s;
+  function restore(s){
+    const {peer,epoch}=s,waitingForScope=s.grant===undefined;
     s.loading=true;
-    s.ready=serial(async()=>{
+    return s.ready=serial(async()=>{
       const raw=await disk(peer,"read");
-      if(s!==state||s.epoch||!raw)return;
+      if(s!==state||s.epoch!==epoch)return;
+      s.error=null;
+      if(raw===""){await disk(peer,"clear");return;}
+      if(!raw)return;
       const book=JSON.parse(raw);
       if(!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
@@ -184,12 +211,15 @@ const historyCache=(()=>{
       }
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
-    }).then(()=>{
-      if(s.error==="index")s.error=null;
-    },()=>{s.error="index";}).finally(()=>{
+    }).catch(()=>{
+      if(s!==state||s.epoch!==epoch)return;
+      s.error="index";
+      // The scope update may have raced the failed read. Apply its retry
+      // once, just as if it arrived immediately after the read failed.
+      if(waitingForScope&&s.grant!==undefined&&s.enabled)return restore(s);
+    }).finally(()=>{
       if(s===state){s.loading=false;refresh();}
     });
-    return s.ready;
   }
   function syncPage(){
     // Refresh only the visible conversation, never prefetch other pages.
@@ -247,7 +277,7 @@ const historyCache=(()=>{
           if(s!==state||s.loading||!s.enabled||s.error!=="index"||action.busy)return;
           action.disabled=true;
           try{
-            await loadIndex(s);
+            await restore(s);
             if(s===state&&s.enabled&&!s.error)syncPage();
           }finally{action.disabled=false;}
         });
@@ -283,15 +313,24 @@ const historyCache=(()=>{
   }
   function write(s,book,row,body){
     const rows=book.rows.filter(item=>item.slot!==row.slot);
+    // Publish via a spare slot when possible. If the OS suspends us between
+    // the two writes, the previous index still points to the previous body.
+    const replaced=rows.length<book.rows.length&&book.rows.length<slots?row.slot:null;
+    if(replaced!==null){
+      s.hot.delete(replaced);
+      row.slot=availableSlot(book.rows,row);
+    }
     rows.unshift(row);book.rows=rows;
     prune(s);
     // The renderer may reconcile a streamed reply in-place.
     touch(s,row,JSON.parse(body).events);
-    // Coalesce rapid observations and don't serialize a disk write into a watch.
+    const publish=publication(s);
+    // Queue each page with its matching index. A watch never waits for disk.
     serial(async()=>{
-      if(s.book!==book||!book.rows.includes(row))return;
+      if(s.book!==book||s.error)return;
       await disk(s.peer,"write",row.slot,body);
-      if(s.book===book)await index(s);
+      await publish();
+      if(replaced!==null&&s.book===book)await disk(s.peer,"write",replaced,"");
     }).catch(()=>{if(s===state&&s.book===book){s.error="save";refresh();}});
     expire(s);refresh();
   }
@@ -303,12 +342,15 @@ const historyCache=(()=>{
     s.book.rows=[row,...rows.filter(r=>r!==row)];
     publish(s);refresh();
   }
-  function availableSlot(rows,meta){
+  function availableSlot(rows,meta,rejoining=false){
     if(rows.length<slots)
       return Array.from({length:slots},(_,i)=>i).find(i=>!rows.some(r=>r.slot===i));
     // Older pages are reached through their newer neighbour. Evict only
     // the end of another chain so every remaining page stays reachable.
-    return rows.findLast(r=>(meta.before===null||!same(r,meta))&&!previous(rows,r))?.slot;
+    // A normal page-back cannot evict the page that links to it. When
+    // joining a displaced window, its oldest tail is eligible for eviction.
+    return rows.findLast(r=>(rejoining||meta.before===null||!same(r,meta))&&
+      !previous(rows,r)&&!candidate(rows,r))?.slot;
   }
   // A page-back has a fixed end cursor. Cold starts between appends can
   // leave several short slices before the page containing its first event.
@@ -348,7 +390,7 @@ const historyCache=(()=>{
           prior.take+=at;prior.before=meta.next;
           return slot;
         }
-        slot=availableSlot(book.rows,meta);
+        slot=availableSlot(book.rows,meta,true);
         if(slot==null||slot===old.slot)return;
       }
       page.take=at;page.before=meta.next;
@@ -356,10 +398,13 @@ const historyCache=(()=>{
     }
   }
   function remember(s,book,meta,events,version){
-    const old=book.rows.find(item=>item.session===meta.session&&item.before===meta.before);
+    const parent=meta.before==null?null:book.rows.find(r=>same(r,meta)&&r.next===meta.before);
+    if(meta.before!==null&&!parent)return;
+    const old=book.rows.find(item=>same(item,meta)&&item.before===meta.before)||
+      (parent&&candidate(book.rows,parent));
     const matches=old&&same(old,meta)&&fresh(old);
     const unchanged=matches&&!old.take&&old.version===version;
-    if(unchanged&&s.hot.get(old.slot)?.row===old&&old.next===meta.next){
+    if(unchanged&&old.before===meta.before&&s.hot.get(old.slot)?.row===old&&old.next===meta.next){
       old.seq=meta.seq;
       if(old.title!==meta.title){
         old.title=meta.title;
@@ -368,7 +413,6 @@ const historyCache=(()=>{
       }
       return;
     }
-    if(meta.before!==null&&!book.rows.some(r=>same(r,meta)&&r.next===meta.before))return;
     const body=json({version,events});
     if(body.length>limit||bytes.encode(body).length>limit){
       if(old)retire(s,[old]);
@@ -376,15 +420,24 @@ const historyCache=(()=>{
     }
     let slot=old?.slot??availableSlot(book.rows,meta);
     if(slot==null)return;
+    let hold;
     if(matches&&meta.next!=null){
-      if(old.next===meta.next)meta.gap=old.gap;
+      if(old.next===meta.next){meta.gap=old.gap;hold=candidate(book.rows,old);}
       else if(!previous(book.rows,meta)){
         const moved=bridge(s,book,old,meta,events);
         if(moved!=null)slot=moved;
-        else if(old.gap||previous(book.rows,old))meta.gap=true;
+        else if(old.gap||previous(book.rows,old)){
+          meta.gap=true;
+          const spare=availableSlot(book.rows,meta,true);
+          if(spare!=null&&spare!==old.slot){
+            old.before=undefined;hold=old;slot=spare;
+          }
+        }
       }
     }
-    write(s,book,{...meta,slot,version,time:unchanged?old.time:Date.now()},body);
+    const row={...meta,slot,version,time:unchanged?old.time:Date.now()};
+    if(hold)awaiting.set(row,hold);
+    write(s,book,row,body);
   }
   // The server compares an ordered prefix of already projected events.
   // Reassemble it before exposing the response to any live consumer.
@@ -403,7 +456,9 @@ const historyCache=(()=>{
     // A locally shortened page is not a server-issued base for its new cursor.
     const old=entries().find(item=>item.before===before&&same(item,key));
     const saved=old?.take?null:await read(s,old);
-    const active=()=>s===state&&s.book===book&&view===version&&revision===observationRevision&&
+    // Older pages are pinned to their cursor across route/foreground changes.
+    // A live watch must still belong to the latest observation.
+    const active=()=>s===state&&s.book===book&&view===version&&(before!==null||revision===observationRevision)&&
       current&&same(key,identity(current));
     if(!active())return call(args);
     if(saved&&!snapshot&&before===null&&!pages.resuming){
@@ -421,8 +476,11 @@ const historyCache=(()=>{
     }
     if(page.writer_busy&&!page.events.length)return result;
     // Read at most one extra slot on explicit page-back, never on a watch.
-    if(op==="transcript"&&before!=null&&old?.take&&page.before!=null&&active())
-      await read(s,boundary(book,old,page.events.length));
+    if(op==="transcript"&&before!=null&&page.before!=null&&active()){
+      const parent=book.rows.find(r=>same(r,key)&&r.next===before);
+      const edge=old?.take?boundary(book,old,page.events.length):candidate(book.rows,parent);
+      if(edge)await read(s,edge);
+    }
     if(active()&&book.grant===page.grant_revision&&validTime(book.until)&&
        current?.session===row.session&&stamp.test(page.event_version)&&
        Number(page.event_version.split(":")[0])===page.events.length&&!page.events.some(e=>e.streaming)){
@@ -505,7 +563,7 @@ const historyCache=(()=>{
     const root=el("div",null,"cacheItems");
     for(const event of events){
       if(event.kind==="tool"){
-        root.append(el("p",event.name||"工具调用","drawerHint"));continue;
+        root.append(phone.savedTool(event));continue;
       }
       if(event.role==="assistant"||event.role==="user"||event.role==="peer"){
         // Only the local resolver sees the original identity. Do not supply
@@ -516,13 +574,14 @@ const historyCache=(()=>{
           const f=part?.path?messageFiles.projectRef(part.path,{session,project},event.cwd):{...part,session};
           root.append(f&&!part?.unavailable?offlineFiles.reference(f):el("small","附件未保存到本机"));
         }
-      }else if(event.text)root.append(el("p",event.text,"drawerHint"));
+      }else if(["system","summary","plan"].includes(event.role))root.append(transcriptNote(event));
+      else if(event.text)root.append(el("p",event.text,"drawerHint"));
     }
     return root;
   }
   function preview(row,events){
     if($("cachePreview"))return;
-    const box=el("div");box.id="cachePreview";
+    const box=el("div");box.id="cachePreview";box.reading=row;
     box.append(el("p","本机记录 · 正在核对最新消息","drawerHint"),render(events,row));
     $("messages").before(box);end();
   }

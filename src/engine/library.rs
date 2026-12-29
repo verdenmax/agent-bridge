@@ -1501,6 +1501,17 @@ impl Library {
                     .filter_map(|e| e.native_name.as_ref().map(|name| (&e.key, &name.text)))
                     .collect::<std::collections::BTreeMap<_, _>>();
                 result["names_revision"] = json!(digest(serde_json::to_vec(&names)?));
+                // An unnamed rollout can enter an empty search or move between
+                // pages. Compare the visible index across filters, independent
+                // of iteration order. Never include out-of-scope sessions.
+                if parent.is_none() {
+                    let mut items = all()
+                        .filter(|e| allowed(e))
+                        .map(|e| (&e.key, e.stamp, e.title()))
+                        .collect::<Vec<_>>();
+                    items.sort_unstable();
+                    result["items_revision"] = json!(digest(serde_json::to_vec(&items)?));
+                }
                 if parent.is_some() {
                     result["agent_running"] = json!(
                         selected
