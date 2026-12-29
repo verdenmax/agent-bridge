@@ -276,6 +276,22 @@ fn history_bounds_and_escapes() {
     assert_eq!(oldest["events"].as_array().unwrap().len(), 4);
     assert!(oldest["before"].is_null());
     assert!(timeline.view(None, false, "", Some(1)).is_err());
+
+    // An interruption landing at the start of a full page belongs with
+    // its call. Appending another message must not move that saved cursor.
+    timeline.append(json!({"kind":"tool","status":"running","id":"last"}));
+    timeline.append(json!({"role":"system","notice":"turn_aborted"}));
+    for _ in 0..127 {
+        timeline.append(text_event("user", "next"));
+    }
+    let page = timeline.view(None, false, "", None).unwrap();
+    assert_eq!(page["events"].as_array().unwrap().len(), 127);
+    timeline.append(text_event("assistant", "done"));
+    let older = timeline
+        .view(None, false, "", page["before"].as_u64())
+        .unwrap();
+    assert_eq!(older["events"][126]["id"], "last");
+    assert_eq!(older["events"][127]["notice"], "turn_aborted");
 }
 #[test]
 fn snapshot_visible_changes_invalidate_revision() {

@@ -58,9 +58,11 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 
 ## 中断一轮
 
+共享终端读取分页历史时，在同一次 `thread/turns/list` 中取最近至多 64 个轮次的状态，`itemsView` 仍为 `notLoaded`。完整轮次模式按每轮的原生状态处理。只把已确认的 `interrupted` 标记贴到相同轮次的最后一个可见条目之后。缺少状态、条目不匹配或超出元数据窗口时不推断中断。命令的写前核对仍只取最新一轮。
+
 使用 [turn/interrupt](https://developers.openai.com/codex/app-server/) 时传原生 threadId 和 turnId。读历史及重新加入后都必须命中相同活动轮次。原生返回空对象仅表示受理。history 最近一轮的状态应为 interrupted。禁止用结束整个服务代替中断。真实终端用例走 Iroh，发送端断开后在原终端提交尚未发送的草稿。
 
-受管任务先比对 Bridge 的 active_turn，再由本轮 stdio 连接向原生轮次发送一次 turn/interrupt。收到对应的 turn/completed 后按原生状态记录 stop_reason，让 Codex 完成日志收尾。三秒内未能核实结果时只清理该任务的受管子进程，状态为 unknown。后续发言仍须通过原有的日志占用和写入锁检查。
+受管任务先比对 Bridge 的 active_turn，再由本轮 stdio 连接向原生轮次发送一次 turn/interrupt。收到对应的 turn/completed 后按原生状态记录 stop_reason，让 Codex 完成日志收尾。仅在明确中断时，按正常消息顺序把中断记进受管时间线。没有用户消息的控制操作单独标记轮次边界，后续发言不覆盖上轮结果。三秒内未能核实结果时只清理该任务的受管子进程，状态为 unknown。后续发言仍须通过原有的日志占用和写入锁检查。
 
 受管内联审查的执行轮次和结束轮次可能不同。中断使用 turn/started 给出的活动轮次，结束匹配 review/start 回执中的 turn.id，并核对 reviewThreadId。受管上下文压缩只在 item/completed 时显示完成一次。
 

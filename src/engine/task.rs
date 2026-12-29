@@ -289,6 +289,7 @@ struct State {
     active: Option<String>,
     stop: Option<oneshot::Sender<()>>,
     events: Timeline,
+    control_boundary: bool,
     partial: bool,
     stopped: Option<String>,
     usage: Value,
@@ -310,6 +311,10 @@ impl State {
         }
     }
     fn record(&mut self, mut event: Value) {
+        // Unlike sends, reviews and compactions have no leading user row.
+        if std::mem::take(&mut self.control_boundary) {
+            event["turn_boundary"] = json!(true);
+        }
         if event["kind"] == "tool"
             && let Some(id) = event["id"].as_str()
         {
@@ -367,6 +372,7 @@ impl Task {
                 active: None,
                 stop: None,
                 events: Timeline::default(),
+                control_boundary: false,
                 partial: false,
                 stopped: None,
                 usage: Value::Null,
@@ -1077,6 +1083,7 @@ impl Task {
                 s.streaming.clear();
                 s.unbound_turn = None;
                 s.active = Some(marker.into());
+                s.control_boundary = matches!(op, Op::Control { .. });
                 s.stop = Some(stop);
                 s.stopped = None;
 
@@ -1170,6 +1177,9 @@ impl Task {
                     }
                     if let Some(message) = problem {
                         s.events.append(received(text_event("system", message)));
+                    }
+                    if task.engine == "codex" && outcome == "interrupted" {
+                        s.record(codex::interruption());
                     }
                     s.events.finish_reply(outcome == "completed");
                 });

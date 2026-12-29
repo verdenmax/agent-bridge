@@ -488,6 +488,7 @@ async def codex_receipts(b, _link):
     version, resumed = "99.42.0", None
     stop = "never"
     head = "old"
+    headers = []
     missing, misses, reviews = {"thread/compact/start"}, [], []
     observer = None
 
@@ -495,9 +496,12 @@ async def codex_receipts(b, _link):
         nonlocal observer
         ws = web.WebSocketResponse()
         await ws.prepare(request)
+        reading_history = False
         async for message in ws:
             req = message.json()
             method, params = req["method"], req.get("params",{})
+            if reading_history:
+                assert method in ("thread/items/list","thread/turns/list")
             if method == "initialized":
                 continue
             if method in missing:
@@ -526,8 +530,10 @@ async def codex_receipts(b, _link):
                     full.append(method)
                     result = {"thread":dict(thread,turns=[{"text":"x"*(16<<20)}])}
             elif method == "thread/turns/list":
-                assert params["itemsView"] == "notLoaded" and params["limit"] == 1
-                result = {"data":[dict(id=head,rootTurnId=head,status=latest)]}
+                assert params["itemsView"] == "notLoaded"
+                assert params["limit"] in (1,64)
+                reading_history = params["limit"] > 1
+                result = {"data":[dict(id=head,rootTurnId=head,status=latest),*headers][:params["limit"]]}
             elif method == "review/start":
                 reviews.append(stop)
                 result = {"reviewThreadId":thread["id"],"turn":{"id":"old"}}
@@ -726,9 +732,23 @@ async def codex_receipts(b, _link):
             prior=await b.call("watch",key,"--since",prior["cursor"])
             stopped=prior["snapshot"]
             assert stopped["last_turn"]=={"id":head,"status":latest} and not stopped["active_turn"]
+            events=stopped["events"]
+            assert len(events)==128
+            assert [e["turn"] for e in events if e.get("notice")=="turn_aborted"]==([head] if latest=="interrupted" else [])
             assert "reply_ref" not in stopped and stopped["visible_reply_refs"]==[recent["reply_ref"]]
         tail=await b.call("transcript",key,"--before",str(stopped["before"]))
         assert len(tail["visible_reply_refs"])==1 and recent["reply_ref"] not in tail["visible_reply_refs"]
+        # The native turn and item reads are separate. Never move an
+        # interruption onto a different turn when no item matches.
+        head,latest="absent","interrupted"
+        assert not any(e.get("notice") for e in (await b.call("history",key))["events"])
+        head,latest="following","completed"
+        headers=[dict(id="new",status="interrupted")]
+        entries.insert(0,dict(turnId=head,item=dict(type="agentMessage",id="129",text="Done")))
+        history=(await b.call("history",key))["events"]
+        assert [e["turn"] for e in history if e.get("notice")=="turn_aborted"]==["new"]
+        assert history[-1]["text"]=="Done"
+        headers=[]
         entries,head,latest=previous,"old","completed"
         # The item proving that a next page exists must not evict the newest
         # attachment from a full page of 128 messages with eight images each.
@@ -751,7 +771,15 @@ async def codex_receipts(b, _link):
         restored = await b.call("transcript",key,"--before",str(dense["before"]))
         assert restored["events"][0]["attachments"][0] == old_file
         assert (await b.call("attachment",key,old_file["id"]))["data"] == image(0,0)
-        entries = previous
+        # The last item of an interrupted turn is an image at the cursor.
+        # Seeking past the image must also skip its already delivered notice.
+        head,headers="newer",[dict(id="old",status="interrupted")]
+        for entry in entries[:126]:
+            entry["turnId"]=head
+        dense=await b.call("history",key)
+        rest=await b.call("transcript",key,"--before",str(dense["before"]))
+        assert dense["events"][1]["notice"]=="turn_aborted" and len(rest["events"])==2
+        head,headers,entries="old",[],previous
         # A failed page may only fall back to the validated, project-scoped log.
         stop="bad-page"
         logs=b.project/".codex"/"sessions"

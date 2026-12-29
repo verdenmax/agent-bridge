@@ -210,20 +210,26 @@ impl Client {
         *self = fresh;
         Ok(())
     }
-    async fn latest_turn(&mut self, id: &str) -> Result<Value> {
-        let page = self
+    async fn turn_metadata(&mut self, id: &str, limit: u32) -> Result<Vec<Value>> {
+        let mut page = self
             .preflight(
                 "thread/turns/list",
                 json!({
-                    "threadId":id, "sortDirection":"desc", "limit":1, "itemsView":"notLoaded"
+                    "threadId":id, "sortDirection":"desc", "limit":limit, "itemsView":"notLoaded"
                 }),
             )
             .await?;
-        Ok(page["data"]
-            .as_array()
-            .context("CODEX_PREFLIGHT_FAILED")?
-            .first()
-            .cloned()
+        match page["data"].take() {
+            Value::Array(rows) => Ok(rows),
+            _ => bail!("CODEX_PREFLIGHT_FAILED"),
+        }
+    }
+    async fn latest_turn(&mut self, id: &str) -> Result<Value> {
+        Ok(self
+            .turn_metadata(id, 1)
+            .await?
+            .into_iter()
+            .next()
             .unwrap_or(Value::Null))
     }
     // A server without turn metadata may still expose paginated items or
@@ -733,6 +739,7 @@ pub(super) fn reply_ref(turn: &Value) -> Option<String> {
 struct Recent {
     rows: Vec<Value>,
     visible_reply_refs: BTreeSet<String>,
+    interrupted: HashSet<String>,
     media_bytes: usize,
     seek: Option<u64>,
     more: bool,
@@ -741,6 +748,11 @@ struct Recent {
 }
 impl Recent {
     fn latest(&mut self, turn: &Value) {
+        if turn["status"] == "interrupted"
+            && let Some(id) = turn["id"].as_str().filter(|id| identifier(id))
+        {
+            self.interrupted.insert(id.to_owned());
+        }
         if self.last.is_none() {
             self.last = Some(json!({"id":turn["id"],"status":turn["status"]}));
             if turn["status"] == "inProgress" {
@@ -771,6 +783,10 @@ impl Recent {
             // for a next page must not evict the images in the current one.
             if let Some(seek) = self.seek {
                 if seek == position(turn, &key, 0) {
+                    // This row and any trailing notice are on the newer page.
+                    if let Some(id) = turn.as_str() {
+                        self.interrupted.remove(id);
+                    }
                     self.seek = None;
                 }
                 return;
@@ -786,6 +802,15 @@ impl Recent {
         }
         let mut batch = Vec::new();
         item(&mut batch, i, turn.as_str());
+        // Traverse newest first. Bind the end to the last visible item,
+        // so a newer turn arriving after the metadata read stays separate.
+        if !batch.is_empty() && turn.as_str().is_some_and(|id| self.interrupted.remove(id)) {
+            if self.rows.len() >= 127 {
+                self.more = true;
+                return;
+            }
+            batch.push(interruption());
+        }
         for (part, mut event) in batch.into_iter().enumerate().rev() {
             let pos = position(turn, &key, part);
             if let Some(seek) = self.seek {
@@ -821,6 +846,10 @@ impl Recent {
                 {
                     event["id"] = json!(binding("tool", id, raw));
                 }
+            }
+            if event["notice"] == "turn_aborted" {
+                self.rows.push(stamped(event, end, "turn"));
+                continue;
             }
             let time = if event["role"] == "assistant" && end.is_number() {
                 end
@@ -895,11 +924,18 @@ async fn recent(
     };
     let by_item = t["historyMode"] == "paginated";
     if by_item {
-        let head = c
-            .history_turn(t["id"].as_str().context("BAD_PAGE")?)
-            .await?;
-        if !head.is_null() {
-            window.latest(&head);
+        // One bounded metadata read for display, even after another reply.
+        // Control preflights still request only the head. Never request items
+        // through the turns API when the native history is paginated.
+        let id = t["id"].as_str().context("BAD_PAGE")?;
+        match c.turn_metadata(id, 64).await {
+            Ok(turns) => {
+                for turn in turns.iter().take(64) {
+                    window.latest(turn);
+                }
+            }
+            Err(e) if e.to_string() == "UNSUPPORTED" => {}
+            Err(e) => return Err(e),
         }
     }
     let mut limit = if by_item { 64u32 } else { 4 };
@@ -1356,6 +1392,11 @@ pub(super) fn settings(v: &Value) -> EngineSettings {
         ..Default::default()
     }
 }
+pub(super) fn interruption() -> Value {
+    let mut event = text_event("system", "本轮已中断");
+    event["notice"] = json!("turn_aborted");
+    event
+}
 pub(crate) fn record(v: &Value, rows: &mut Vec<Value>) {
     let mut batch = Vec::new();
     decode_record(v, &mut batch);
@@ -1373,9 +1414,7 @@ fn decode_record(v: &Value, rows: &mut Vec<Value>) {
             push(rows, event)
         }
         if p["type"] == "turn_aborted" {
-            let mut notice = text_event("system", "本轮已中断");
-            notice["notice"] = json!("turn_aborted");
-            push(rows, notice)
+            push(rows, interruption())
         }
         return;
     }

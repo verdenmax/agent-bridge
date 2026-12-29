@@ -63,7 +63,7 @@ for line in sys.stdin:
         from pathlib import Path
         case=Path("startup").read_text()
         with Path("opened").open("a") as out:print(case,file=out)
-        if case in ("early-completion","late-failure","live-controls"):
+        if case in ("early-completion","late-failure","late-interruption","live-controls"):
             thread={"id":"00000000-0000-4000-8000-000000000097","cwd":req["params"]["cwd"],"status":{"type":"idle"}}
             print(json.dumps({"id":req["id"],"result":{"thread":thread}}),flush=True)
             continue
@@ -87,7 +87,7 @@ for line in sys.stdin:
         raise AssertionError(case)
     elif req["method"] == "turn/start":
         from pathlib import Path
-        if case not in ("early-completion","late-failure","live-controls"):
+        if case not in ("early-completion","late-failure","late-interruption","live-controls"):
             Path("unexpected-turn").touch()
             sys.exit(1)
         def notify(method,**payload):
@@ -98,8 +98,9 @@ for line in sys.stdin:
             if turn=="previous" or case=="early-completion":
                 notify("turn/completed",turn={"id":turn,"status":"completed"})
         print(json.dumps({"id":req["id"],"result":{"turn":{"id":"current"}}}),flush=True)
-        if case=="late-failure":
-            notify("turn/completed",turn={"id":"current","status":"failed"})
+        if case in ("late-failure","late-interruption"):
+            notify("item/started",turnId="current",item={"type":"commandExecution","id":"call","status":"inProgress"})
+            notify("turn/completed",turn={"id":"current","status":"failed" if case=="late-failure" else "interrupted"})
         continue
     elif req["method"] == "turn/steer":
         assert case=="live-controls" and req["params"]["expectedTurnId"]=="current"

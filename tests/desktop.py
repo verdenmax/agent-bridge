@@ -514,7 +514,8 @@ async def workspace(b,root,session,other,peer,remote):
     (root/"bad-model-page").unlink()
     assert (await b.call(*option,"no-model"))["detail"]=="BAD_MODEL"
     # The server launched for Send owns the catalog, including inherited settings.
-    for case,outcome in [("early-completion","completed"),("late-failure","failed")]:
+    outcomes={"early-completion":"completed","late-failure":"failed","late-interruption":"interrupted"}
+    for case,outcome in outcomes.items():
         (root/"startup").write_text(case)
         check_task=(await b.call("create","--harness","codex","--model","gpt-5.5","--id",case))["session"]
         if case=="early-completion":
@@ -531,7 +532,10 @@ async def workspace(b,root,session,other,peer,remote):
         assert (await b.call("send",check_task,"deliver","--id","prompt-"+case))["state"]=="submitted"
         view=await b.until(check_task,lambda s:not s["active_turn"])
         assert view["stop_reason"]==outcome
-        assert [e["text"] for e in view["events"] if e["role"]=="assistant"]==["current"]
+        assert [e["notice"] for e in view["events"] if e.get("notice")]==(["turn_aborted"] if outcome=="interrupted" else [])
+        if outcome=="interrupted":
+            assert view["events"][-2]["kind"]=="tool" and not view.get("reply_at")
+        assert [e["text"] for e in view["events"] if e.get("role")=="assistant"]==["current"]
         if case=="early-completion":
             assert view["model_revision"]!=rejected["model_revision"] and not view.get("model_choice_required")
             assert "gpt-5.5" in (await b.call("models",check_task))["models"]
@@ -551,7 +555,7 @@ async def workspace(b,root,session,other,peer,remote):
             assert [e["text"] for e in seen["events"] if e["role"]=="assistant"]==["current","outside reply"]
             late.unlink()
         await b.call("close",check_task)
-    assert (root/"opened").read_text().splitlines()==[*cases,"refuse-permission","early-completion","late-failure"]
+    assert (root/"opened").read_text().splitlines()==[*cases,"refuse-permission",*outcomes]
     # A duplicated refusal retires only that control, not the active turn.
     (root/"startup").write_text("live-controls")
     key=(await b.call("create","--harness","codex","--id","live-controls"))["session"]

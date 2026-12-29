@@ -288,13 +288,13 @@ impl Timeline {
             end = at.checked_sub(MEMORY_BASE).context("BAD_CURSOR")?;
             ensure!(end > start && end <= self.next_position(), "BAD_CURSOR");
         }
-        let begin = start.max(
-            end.saturating_sub(if streaming.is_empty() || before.is_some() {
+        let mut begin = start.max(end.saturating_sub(
+            if streaming.is_empty() || before.is_some() {
                 128
             } else {
                 127
-            }),
-        );
+            },
+        ));
         let mut rows: Vec<_> = self
             .older
             .iter()
@@ -309,6 +309,16 @@ impl Timeline {
                 e
             })
             .collect();
+        // Keep an interruption with the preceding call on the older page.
+        // Positions remain absolute, so the next cursor returns it once.
+        if begin > start
+            && rows
+                .first()
+                .is_some_and(|e| e["notice"] == "turn_aborted" && e["turn_boundary"] != true)
+        {
+            rows.remove(0);
+            begin += 1;
+        }
         if before.is_none() && !streaming.is_empty() {
             let mut e = text_event("assistant", streaming);
             e["streaming"] = json!(true);
