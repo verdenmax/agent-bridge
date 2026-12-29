@@ -211,6 +211,7 @@ const computers=(()=>{
     const id=destination.to.id,original=find(id),entry={...original,target:route(destination)};
     const entries=original?book.entries.map(e=>e===original?entry:e):[...book.entries,entry];
     await persist(entries,id,book.preferred||id,{paired:true});
+    await historyCache.erase(id).catch(()=>{});
     scratch.delete(id);
   }
   async function updateRoute(next){
@@ -232,6 +233,7 @@ const computers=(()=>{
     const preferred=id===book.preferred?active:book.preferred;
     const changed=active!==book.active;
     await persist(entries,active,preferred);
+    await historyCache.erase(id).catch(()=>{});
     taskReplies.forget(id);
     scratch.delete(id);
     if(!entries.length)landing();

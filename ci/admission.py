@@ -161,7 +161,7 @@ def main():
             checks=rust_cases(execute(command, timeout=600, suite=suite))
         else:
             checks=[]
-        # The two browser contexts share one host for all 26 UI cases.
+        # Browser scenarios include an isolated offline restart with its own host.
         # Keep each action's own timeout and bound the combined run separately.
         output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]],
                        timeout=420 if suite=="screens" else 180, suite=suite)

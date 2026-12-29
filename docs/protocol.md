@@ -37,7 +37,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `configure` | harness，可选 model、effort | 需工作区写权限，保存当前授权范围的默认选项 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
 | `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
-| `transcript` | session，before 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
+| `transcript` | session，before 和 event_base 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。call 使用当前页工具事件的 id，这是不透明值，不能从原生调用编号推算。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
 | `scope` | peer、workspace，可选 decide、files、file_mode、file_roots、hidden_files、preview_only、sandbox、if_revision | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
 | `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入。普通对话运行中可按 actions 改名，压缩与内联审查要求空闲。observe 与 detach 需决策权限。Antigravity 空闲时按原生命令列表提供操作。mode 传原生模式名，远端另需整机工作区、写入、decide 和 sandbox |
@@ -57,7 +57,7 @@ Windows 允许新建任务的完整 catalog 增加 installations，复用 engine
 | `attachment` | session、id，可选 offset、length | 在同一授权下先读消息，使用 attachments 中的内容 ID 读取分块。授权设备和会话不匹配会拒绝 |
 | `file-chunk` | path，可选 session、root 或 project，以及 offset、version、length | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null。新版主机在 file_policy 中声明 ranges，两接口支持按字节指定 length，省略或超过 192 KiB 按 192 KiB 读取。length=0 只取大小和版本，非空文件的 next 保持原偏移。项目文件上限 64 MiB，ZIP 可按同一 version 跳读尾部、目录及指定成员 |
 | `read-file` | path，可选 session、root 或 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
-| `watch` | session，可选 --since 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
+| `watch` | session，可选 --since、--event-base 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
 | `send` | session，text，id，可选 model、effort、reviewer、permission、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id，可选 attachments | 受支持的写设备。只向 Codex 或支持追加的 Antigravity 受管会话的指定活动轮追问 |
 | `redirect` | session，turn，text，id | Claude 高优先级改方向。需与 interrupt 相同的授权。turn 为观察到的忙碌区间，操作会投递新消息 |
@@ -111,6 +111,10 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 Antigravity 冷启动时，如果只有已保存的默认模型，catalog 在对应条目中返回 `saved: true`。它只用于回显偏好。客户端不能当作实时能力证明，主机在新会话内再次验证。
 
 Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。旧客户端可忽略这两个可选字段。缺少标识时不要按正文在整份历史中去重。
+
+手机在 catalog（含 scope_only）收到 `event_cache.version=1` 和 `grant_revision` 后，可为 transcript 或 watch 附加 `event_base`。授权期限 `event_cache.expires` 为 Unix 秒，持续授权为 null。省略 event_base 时响应格式不变。首次传字符串 `"0"`，以后传该页的 `event_version`。服务端先按原路径鉴权、投影并登记附件，再核对授权版本、会话、请求的 before 和有序事件前缀。
+
+匹配时，页内 `reused_events` 是沿用本地前缀的条数，`events` 只含新增部分。客户端拼接后才交给渲染器。未命中时直接返回该页的完整 events。before、权限和可操作状态始终以当次响应为准。watch 的 since 仍用于完整快照的变化检查，心跳不含快照。已缓存事件既不能替代新授权，也不能恢复未决审批。
 
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 

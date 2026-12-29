@@ -1212,6 +1212,7 @@ function replyHandoff(settled,following){
   return ()=>{for(const apply of restore)apply();};
 }
 function draw(view,settled){
+  $("cachePreview")?.remove();
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
   const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
@@ -1461,7 +1462,7 @@ function messageRow(e,thread,status,replies){
   row.setAttribute("aria-label",label);
   if(e.role==="peer")wrap.append(el("div",label,"who"));
   const footer=messageFooter(e,agent);
-  if(thread&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
+  if(thread?.session&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
   if(status)footer.prepend(el("span",status));
   const files=messageFiles.cards(e,thread,refs);
   if(files&&!agent)wrap.append(files);
