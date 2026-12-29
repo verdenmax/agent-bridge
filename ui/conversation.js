@@ -1463,7 +1463,8 @@ function extendResponse(parent,next){
           extendResponse(pre,part.lastChild);
           old.querySelector("button").textContent="复制";
         }
-      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code,strong")){
+      }else if(old.matches(".markdownTable,table,tr,th,td,ul,li,h3,h4,blockquote,code,strong")||
+          old.localName==="ol"&&old.start===part.start){
         extendResponse(old,part);
       }else break;
     }

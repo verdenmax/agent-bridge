@@ -1296,8 +1296,14 @@ class Device:
         await touch_targets(page,"header .readStop")
         await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'")
         try:
-            assert await page.locator("header .readStop").evaluate(
-                "el=>el.clientHeight<=2*parseFloat(getComputedStyle(el).lineHeight)+1")
+            # The 48px touch target can exceed two lines at desktop font sizes.
+            # Check the line box budget independently from the touch minimum.
+            assert await page.locator("header .readStop").evaluate("""el=>{
+              const style=getComputedStyle(el);
+              const limit=Math.max(parseFloat(style.minHeight),2*parseFloat(style.lineHeight));
+              return el.clientHeight<=limit+1&&
+                el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
+            }""")
         finally:
             await page.evaluate("document.documentElement.style.webkitTextSizeAdjust=''")
         assert await page.evaluate("""()=>{

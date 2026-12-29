@@ -35,6 +35,16 @@
     if(!wide.isConnected||!wide.scrollLeft||body.querySelectorAll("math").length!==4||
        !body.textContent.includes("\\unknown")||body.querySelector("a,img,.fileLink")||
        !row.message.text.startsWith(more))throw Error("lost reading position, raw source or literal text");
+    const step="1. 展开：$$"+"x+".repeat(50)+"1$$";
+    host.replaceChildren(live);
+    syncAssistantStream(live,step);
+    const scrolled=live.querySelector("ol .katex-display");
+    scrolled.scrollLeft=35;
+    syncAssistantStream(live,step+"\n2. 验算 $x=0$。");
+    if(!scrolled.isConnected||!scrolled.scrollLeft||live.querySelectorAll("li math").length!==2)
+      throw Error("ordered list lost the preceding equation");
+    syncAssistantStream(live,"3."+step.slice(2));
+    if(live.querySelector("ol").start!==3)throw Error("ordered list kept a stale start");
     const mixed="单价 $5，数量$x$，cd $HOME/dir/$USER\n"+
       "|运算|示例|\n|--|--|\n|$P(A|B)$|$2 + \\text{ src/t.md }$|\n"+
       "得：\\[\nx=1\n\\]，证毕。\n下一段\n- $$\ny=1\n$$\n\\[\n\\text{[示例](src/raw.md)}";
