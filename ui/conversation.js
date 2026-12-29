@@ -1748,12 +1748,12 @@ function answerScope(row){
 }
 // A newer follow-up can replace a visible card or arrive while another
 // task is selected. Both paths leave delivery recovery to the receipt.
-function recoverAnswer(session,{key,text}){
+function recoverAnswer(session,{key,text},keep=keepUnsentForSession){
   const r=attempts.get(session);
   if(!text||answeredFollowups.has(key)||r?.followup===key&&(r.outgoing||r.accepted)||
      [...unconfirmed].some(item=>item.followup===key)||
      r?.unsent?.some(item=>item.followup===key&&item.text===text))return;
-  keepUnsentForSession(session,text,key);
+  keep(session,text,key);
 }
 // A blocking question belongs to its live request. A non-blocking question
 // sends a normal message. Never manufacture a decision from chat text.

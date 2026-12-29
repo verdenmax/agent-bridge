@@ -1870,8 +1870,10 @@ function observeClosedDrafts(list){
   for(const [key,draft] of questionDrafts){
     if(!draft.managed||remaining.has(draft.managed))continue;
     questionDrafts.delete(key);
-    if(draft.reply?.text)closedDrafts.set(draft.reply.key,{text:draft.reply.text,
-      label:"未发送的回答 · "+(draft.title||"未命名任务")+" · "+short(draft.managed)});
+    if(draft.reply)recoverAnswer(draft.managed,draft.reply,(session,text,id)=>{
+      const label="未发送的回答 · "+(draft.title||"未命名任务")+" · "+short(session);
+      closedDrafts.set(id,{text,label});
+    });
   }
   if(before!==closedDrafts.size)updateTaskChecks();
 }
