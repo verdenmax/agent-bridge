@@ -84,7 +84,7 @@ impl Methods {
         missing.instance != instance || !missing.methods.contains(method)
     }
 
-    pub fn filter(&self, instance: &str, actions: &mut Vec<&str>) {
+    pub fn filter(&self, instance: &str, actions: &mut Vec<&str>, recovering: bool) {
         let missing = self.0.lock().unwrap();
         if missing.instance != instance || missing.methods.is_empty() {
             return;
@@ -93,21 +93,20 @@ impl Methods {
         actions.retain(|action| {
             let method = match *action {
                 "models" => return has("model/list"),
-                "send_with_model" => {
-                    return has("thread/resume") && has("turn/start") && has("model/list");
-                }
-                "send" => "turn/start",
+                "observe" => return has("thread/resume"),
+                "send_with_model" if !has("model/list") => return false,
+                "send" | "send_with_model" => "turn/start",
                 "steer" => "turn/steer",
                 "interrupt" => "turn/interrupt",
-                "observe" => "thread/resume",
                 "compact" => "thread/compact/start",
                 "review" => "review/start",
                 "rename" => "thread/name/set",
                 _ => return true,
             };
-            has("thread/resume")
-                && has(method)
-                && (!matches!(*action, "steer" | "interrupt") || has("thread/turns/list"))
+            // All writes from systemError need positive evidence that the last
+            // turn ended. Ordinary idle writes do not depend on that method.
+            let needs_turn = recovering || matches!(*action, "steer" | "interrupt");
+            has("thread/resume") && has(method) && (!needs_turn || has("thread/turns/list"))
         });
     }
 }
@@ -134,15 +133,10 @@ pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
     };
     let mut options = Vec::new();
     for row in models.as_array().context("CLAUDE_UNSUPPORTED_PROTOCOL")? {
-        let Some(id) = row["value"].as_str().filter(|id| {
-            !id.is_empty()
-                && id.len() <= 128
-                && !id.starts_with('-')
-                && *id != "default"
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.:-[]/".contains(&b))
-        }) else {
+        let Some(id) = row["value"]
+            .as_str()
+            .filter(|id| *id != "default" && model_id(id))
+        else {
             continue;
         };
         if options.len() >= 256 {
@@ -151,7 +145,8 @@ pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
         if options.iter().any(|m: &Value| m["id"] == id) {
             continue;
         }
-        let efforts: Vec<_> = row["supportedEffortLevels"]
+        let mut efforts = Vec::new();
+        for effort in row["supportedEffortLevels"]
             .as_array()
             .into_iter()
             .flatten()
@@ -160,8 +155,11 @@ pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
                 row["supportsEffort"] != false
                     && matches!(*e, "low" | "medium" | "high" | "xhigh" | "max")
             })
-            .take(5)
-            .collect();
+        {
+            if !efforts.contains(&effort) {
+                efforts.push(effort);
+            }
+        }
         options.push(json!({"id":id,"efforts":efforts}));
     }
     Ok(Some(options))

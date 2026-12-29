@@ -68,11 +68,19 @@ const offlineFiles=(()=>{
       }
     });
   }
-  async function erase(peer){
+  async function erase(peer,retire=false){
     const s=currentStore?.peer===peer?currentStore:null;
     if(s){s.epoch++;s.clearing=true;refresh();}
     try{
-      await serial(()=>disk(peer,"clear"));
+      await serial(async()=>{
+        // Forget and opt-out also invalidate the index if the OS can only
+        // remove part of the directory. Manual file cleanup stays retryable.
+        if(retire){
+          if(s)s.rows=[];
+          await disk(peer,"write",{data:"[]"}).catch(()=>{});
+        }
+        await disk(peer,"clear");
+      });
       if(s){s.rows=[];s.failed=false;}
     }catch{
       throw Error("未能清空离线文件，请检查手机存储后重试。");
@@ -116,7 +124,7 @@ const offlineFiles=(()=>{
   // Do not stall the preview on the phone's key store or filesystem.
   function writer(f,key){
     const s=currentStore;
-    if(!s?.enabled||s.failed||s.clearing||target?.to.id!==s.peer||!f.name||(!f.path&&!f.id))return;
+    if(!s?.enabled||s.failed||s.clearing||!computers.offlineReading(s.peer)||target?.to.id!==s.peer||!f.name||(!f.path&&!f.id))return;
     const epoch=s.epoch,limited=!!(f.path&&catalog?.file_policy?.preview_only);
     const live=()=>s===currentStore&&s.epoch===epoch&&s.enabled&&!s.failed&&!s.clearing;
     return (stamp,blob)=>{
@@ -211,20 +219,21 @@ const offlineFiles=(()=>{
   function copyOrigins(rows){
     const projects=projectLabels(new Set(rows.map(r=>r.project).filter(Boolean)));
     const groups=new Map(),origins=new Map();
+    const origin=row=>row.rootLabel||projects.get(row.project)||"";
     for(const row of rows){
-      const path=row.path||"/"+row.name;
+      const path=(row.path||"/"+row.name).normalize("NFC");
       if(!groups.has(path))groups.set(path,[]);
       groups.get(path).push(row);
     }
     for(const group of groups.values()){
-
+      if(group.length===1){origins.set(group[0],origin(group[0]));continue;}
       // Reading a copy moves it to the top. Number ambiguous attachments
       // by receipt time, so opening one does not exchange their labels.
       group.sort((a,b)=>a.time-b.time||a.key.localeCompare(b.key));
       const ids=group.map(r=>short(fileSnapshots.copySession(r.key)||""));
       group.forEach((row,i)=>{
-        const label=row.rootLabel||projects.get(row.project);
-        const duplicate=group.some(r=>r!==row&&r.project===row.project&&r.rootLabel===row.rootLabel);
+        const label=origin(row);
+        const duplicate=group.some(r=>r!==row&&origin(r).normalize("NFC")===label.normalize("NFC"));
         const id=ids[i],unique=id&&ids.indexOf(id)===ids.lastIndexOf(id);
         const hint=duplicate&&(unique?"任务 #"+id:"副本 "+(i+1));
         origins.set(row,[label,hint].filter(Boolean).join(" · "));
@@ -248,7 +257,12 @@ const offlineFiles=(()=>{
       for(const row of shown){
         let b=existing.get(row.key);
         if(!b){
-          b=button("","settingsItem",()=>show(s.peer,b.row,{rootLabel:b.origin}));
+          b=button("","settingsItem",()=>{
+            const latest=s.rows.find(item=>item.key===row.key);
+            if(!latest||s.removing||s.clearing||!computers.offlineReading(s.peer))
+              throw Error("此副本已移除，请重新打开离线文件。");
+            show(s.peer,latest,{rootLabel:b.origin});
+          });
           b.append(icon("document"),el("span"),icon("chevron"));
         }
         existing.delete(row.key);

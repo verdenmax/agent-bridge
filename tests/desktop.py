@@ -15,31 +15,102 @@ async def claude_contract(b,root,key):
     # incompatible settings must never receive a user payload.
     binary=root/"bin"/"claude"
     binary.write_text("""#!/usr/bin/env python3
-import json,sys
+import json,sys,uuid
 from pathlib import Path
 request=json.loads(sys.stdin.readline())
 assert request["type"]=="control_request" and request["request"]["subtype"]=="initialize"
 mode=Path("sdk-mode").read_text()
 cid="wrong" if mode=="mismatch" else request["request_id"]
-choices=[dict(value="sonnet",supportsEffort=True,supportedEffortLevels=["low"]),dict(value="future")]
+sid=str(uuid.uuid4())
+if mode=="identity":
+    print(json.dumps(dict(type="system",subtype="init",session_id="invalid")),flush=True)
+elif mode=="resume":
+    sid=Path("sdk-session").read_text()
+    assert sys.argv[sys.argv.index("--resume")+1]==sid
+elif mode!="recover":
+    Path("sdk-session").write_text(sid)
+    print(json.dumps(dict(type="system",subtype="init",session_id=sid,model="sonnet",permissionMode="plan")),flush=True)
+choices=[dict(value="sonnet",supportsEffort=True,supportedEffortLevels=["low"]),
+         dict(value="opus[1m]",supportedEffortLevels=["low","low","medium","high","xhigh","max"])]
 result=dict(request_id=cid,subtype="success",response=dict(models=choices,account="private"))
 print(json.dumps(dict(type="control_response",response=result)),flush=True)
-if sys.stdin.readline():
+if not sys.stdin.readline(): sys.exit()
+if mode in ("identity","mismatch","narrow"):
     Path("unexpected-turn").touch()
+    sys.exit(1)
+if mode=="recover":
+    assert "--resume" not in sys.argv
+    assert sys.argv[sys.argv.index("--model")+1]=="opus[1m]"
+    assert sys.argv[sys.argv.index("--effort")+1]=="max"
+    print(json.dumps(dict(type="system",subtype="init",session_id=sid,model="opus[1m]")),flush=True)
+    print(json.dumps(dict(type="result",subtype="success",session_id=sid)),flush=True)
+    sys.exit()
+if mode=="changed":
+    sid=str(uuid.uuid4())
+if mode=="changed-control":
+    print(json.dumps(dict(type="control_request",session_id=str(uuid.uuid4()),request_id="foreign",
+                          request=dict(subtype="can_use_tool",tool_name="Read",input={}))),flush=True)
+reply=dict(type="assistant",message=dict(model="sonnet",content="Synthetic reply"))
+end=dict(type="result",subtype="success")
+if mode!="early":
+    reply["session_id"]=end["session_id"]=sid
+if mode=="error":end["subtype"]="error_during_execution"
+if mode=="future":end["subtype"]="future_result"
+if mode=="malformed":end["is_error"]="false"
+print(json.dumps(reply),flush=True)
+print(json.dumps(end),flush=True)
 """)
     binary.chmod(0o700)
-    for case,reason in [("mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),("narrow","BAD_EFFORT")]:
+    for case,reason in [("mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),
+                        ("identity","STALE_BINDING"),("narrow","BAD_EFFORT")]:
         (root/"sdk-mode").write_text(case)
         op=("send",key,"never delivered","--id","sdk-"+case)
         receipt=await b.call(*op)
         assert (receipt["state"],receipt["detail"])==("rejected",reason),receipt
         assert await b.call(*op)==receipt and not (root/"unexpected-turn").exists()
     history=await b.call("history",key)
-    assert not history["events"] and history["model_revision"]
+    assert not history["events"] and history["model_revision"] and history["model_choice_required"]
+    assert not history.get("engine_settings")
     models=await b.call("models",key)
-    assert models["options"]==[dict(id="sonnet",efforts=["low"]),dict(id="future",efforts=[])]
+    reset,*choices=models["options"]
+    assert reset["reset"] and reset["id"]=="default"
+    assert choices==[dict(id="sonnet",efforts=["low"]),
+                     dict(id="opus[1m]",efforts=["low","medium","high","xhigh","max"])]
     assert "private" not in str(models)
-    binary.unlink()
+    (root/"sdk-mode").write_text("recover")
+    op=("send",key,"recover","--model","opus[1m]","--effort","max","--id","sdk-recover")
+    receipt=await b.call(*op)
+    assert receipt["state"]=="submitted" and receipt==await b.call(*op),receipt
+    for _ in range(100):
+        history=await b.call("history",key)
+        if not history.get("active_turn"):
+            break
+        await asyncio.sleep(.02)
+    assert history["stop_reason"]=="completed" and not history.get("model_choice_required"),history
+    assert history["settings"]["model"]=="opus[1m]"
+    # A single early init can be the only session evidence. Neither a later
+    # frame nor an approval request may move a turn onto another session.
+    for case in ("early","changed","changed-control","error","future","malformed"):
+        (root/"sdk-mode").write_text(case)
+        fresh=(await b.call("create","--harness","claude","--model","sonnet","--effort","low",
+                            "--id","sdk-new-"+case))["session"]
+        op=("send",fresh,"prompt","--id","sdk-"+case)
+        receipt=await b.call(*op)
+        assert receipt["state"]=="submitted" and await b.call(*op)==receipt
+        page=await b.until(fresh,lambda s:not s.get("active_turn"))
+        row=next(r for r in await b.call("list") if r["session"]==fresh)
+        assert row["state"]=="idle" and row["thread_ref"] and "send" in row["actions"]
+        assert page["engine_settings"]["permission_mode"]=="plan"
+        assert page["stop_reason"]==("completed" if case=="early" else "failed"),page
+        assert bool(row.get("reply_at"))==(case=="early"),row
+        if case.startswith("changed"):
+            assert "Synthetic reply" not in str(page) and "会话编号不一致" in str(page)
+        if case in ("early","changed"):
+            (root/"sdk-mode").write_text("resume")
+            await b.call("send",fresh,"continue","--id","sdk-continue-"+case)
+            continued=await b.until(fresh,lambda s:not s.get("active_turn"))
+            assert continued["stop_reason"]=="completed",continued
+        await b.call("close",fresh)
 
 
 async def workspace(b,root,session,other,peer,remote):
@@ -49,6 +120,21 @@ async def workspace(b,root,session,other,peer,remote):
     assert not {"grant","shutdown","address"} & actions.keys()
     catalog=await b.call("action",stdin=b'{"op":"catalog"}')
     assert catalog["defaults"]["harness"]=="codex"
+    # No CLI must not leave a phantom managed conversation. Distinguish
+    # missing from non-executable, and notice installation without a restart.
+    cli=root/"bin"/"claude"
+    before={row["session"] for row in await b.call("list")}
+    for status,error in [("not_found","HARNESS_UNAVAILABLE"),("denied","HARNESS_DENIED")]:
+        item=(await b.call("catalog"))["installations"]["claude"]
+        assert item["status"]==status and not item["selected"] and "path" not in item
+        op=("create","--harness","claude","--id","install-"+status)
+        rejected=await b.call(*op)
+        assert (rejected["state"],rejected["detail"])==("rejected",error),rejected
+        assert rejected==await b.call("status",op[-1])==await b.call(*op)
+        cli.write_text("#!/bin/sh\nexit 1\n")
+    assert before=={row["session"] for row in await b.call("list")}
+    cli.chmod(0o700)
+    assert (await b.call("catalog"))["installations"]["claude"]["selected"]=="path"
     model,=catalog["harnesses"]["codex"]
     assert model["id"]=="gpt-5.5" and model["efforts"]==["low","medium","high","xhigh"]
     await remote("quota","codex",error="DENIED")
@@ -139,6 +225,7 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await b.call("resolve",other,q,"approve","--id","late"))["detail"]=="STALE_REQUEST"
     await b.until(other,lambda s:"allowed once" in str(s))
     await acp_question(b,remote,other)
+    await acp_receipts(b,remote,root)
     await acp_options(b,remote,root)
     print("PASS DEC01 DEC02 ACT01")
 
@@ -211,6 +298,8 @@ async def workspace(b,root,session,other,peer,remote):
     assert "Foreign" in str(await remote("transcript",foreign["session"]))
     assert (await remote("create","--id","there","--resume",foreign["session"]))["session"]==outside["session"]
     await b.call("grant",peer,session,"--write","--workspace")
+    info=(await remote("catalog"))["installations"]["claude"]
+    assert info["selected"]=="path" and "path" not in info
     await b.call("close",outside["session"])
     key=local["session"]
     view=await remote("transcript",key)
@@ -271,6 +360,46 @@ async def workspace(b,root,session,other,peer,remote):
     # A healthy preview can go stale before the first send.
     assert not view.get("resume_error")
     bound=await remote("create","--resume",key,"--id","healthy")
+    # The first rename can be acknowledged before the native index catches
+    # up. No list or history read has observed this external title yet.
+    names.write_text(name_line("旧标题"))
+    held=root/"hold-name-index"
+    held.touch()
+    try:
+        for i,title in enumerate(("中间名称","本机确认")):
+            receipt=await b.call("control",bound["session"],"rename","--argument",title,"--id",f"delayed-name-{i}")
+            assert receipt["state"]=="accepted",receipt
+    finally:
+        held.unlink()
+    async def bound_title():
+        return next(r for r in await remote("list") if r["session"]==bound["session"])["title"]
+    assert await bound_title()=="本机确认"
+    before=await remote("history",bound["session"])
+    assert before["name"]=="本机确认" and not before["active_turn"]
+    names.unlink()
+    assert await bound_title()=="本机确认"
+    names.write_text(name_line("旧标题"))
+    assert await bound_title()=="本机确认"
+    # Moving the old row in a rebuilt index is not a new edit.
+    other_name=name_line("其他任务").replace(native,"10000000-0000-4000-8000-000000000009")
+    names.write_text(other_name+name_line("旧标题"))
+    assert await bound_title()=="本机确认"
+    with names.open("a") as f:
+        f.write(name_line("中间名称"))
+    assert await bound_title()=="本机确认"
+    # A later external rename can restore the old spelling between polls.
+    with names.open("a") as f:
+        f.write(name_line("本机确认")+name_line("旧标题"))
+    assert (await remote("history",bound["session"]))=={**before,"name":"旧标题"}
+    duplicate=records/"duplicate.jsonl"
+    duplicate.write_text(log("session_meta",id=native,cwd=str(elsewhere)))
+    names.write_text(name_line("不能串到其他项目"))
+    assert await bound_title()=="旧标题"
+    duplicate.unlink()
+    names.write_text(name_line("外部改名"))
+    assert await bound_title()=="外部改名"
+    names.unlink()
+    assert (await remote("history",bound["session"]))=={**before,"name":"外部改名"}
     path.rename(archived)
     idle=next(row for row in await remote("list") if row["session"]==bound["session"])
     assert idle["readonly_reason"]=="ARCHIVED" and not {"send","fork"}&set(idle["actions"])
@@ -327,6 +456,60 @@ async def workspace(b,root,session,other,peer,remote):
     assert (await b.call(*option,"no-list"))["detail"]=="CODEX_MODELS_FAILED"
     (root/"bad-model-page").unlink()
     assert (await b.call(*option,"no-model"))["detail"]=="BAD_MODEL"
+    # The server launched for Send owns the catalog, including inherited settings.
+    for case,outcome in [("early-completion","completed"),("late-failure","failed")]:
+        (root/"startup").write_text(case)
+        check_task=(await b.call("create","--harness","codex","--model","gpt-5.5","--id",case))["session"]
+        if case=="early-completion":
+            (root/"alternate-model").touch()
+            stale=("send",check_task,"withheld","--id","inherited-stale")
+            assert (await b.call(*stale))["detail"]=="BAD_MODEL"
+            (root/"alternate-model").unlink()
+            assert (await b.call(*stale))["detail"]=="BAD_MODEL"
+            rejected=await b.call("history",check_task)
+            assert not rejected["events"] and rejected["model_choice_required"]
+            # The daemon has already changed back. Offer the actual writer's
+            # negotiated replacement, not the model it just refused.
+            assert (await b.call("models",check_task))["models"]==["gpt-5.7"]
+        assert (await b.call("send",check_task,"deliver","--id","prompt-"+case))["state"]=="submitted"
+        view=await b.until(check_task,lambda s:not s["active_turn"])
+        assert view["stop_reason"]==outcome
+        assert [e["text"] for e in view["events"] if e["role"]=="assistant"]==["current"]
+        if case=="early-completion":
+            assert view["model_revision"]!=rejected["model_revision"] and not view.get("model_choice_required")
+            assert "gpt-5.5" in (await b.call("models",check_task))["models"]
+            # A delayed rollout must match the acknowledged native turn.
+            late=records/"late.jsonl"
+            late.write_text(log("session_meta",id="00000000-0000-4000-8000-000000000097",cwd=str(root))+
+                            log("event_msg",type="user_message",message="late-rollout"))
+            await b.call("create","--resume","log-absent","--id","index-late")
+            item,=(await b.call("library","--query","late-rollout"))["items"]
+            reopen=("create","--resume",item["session"])
+            assert (await b.call(*reopen,"--id","before-marker"))["detail"]=="STALE_BINDING"
+            with late.open("a") as out:
+                out.write(log("event_msg",type="task_complete",turn_id="current")+
+                          log("response_item",type="message",role="assistant",content=[{"text":"outside reply"}]))
+            assert (await b.call(*reopen,"--id","after-marker"))["session"]==check_task
+            seen=await b.call("history",check_task)
+            assert [e["text"] for e in seen["events"] if e["role"]=="assistant"]==["current","outside reply"]
+            late.unlink()
+        await b.call("close",check_task)
+    assert (root/"opened").read_text().splitlines()==[*cases,"refuse-permission","early-completion","late-failure"]
+    # A duplicated refusal retires only that control, not the active turn.
+    (root/"startup").write_text("live-controls")
+    key=(await b.call("create","--harness","codex","--id","live-controls"))["session"]
+    start=await b.call("send",key,"begin","--id","live-start")
+    await b.until(key,lambda s:any(e.get("text")=="current" for e in s["events"]))
+    refused=await b.call("steer",key,start["detail"],"withheld","--id","live-refused")
+    assert refused["detail"]=="UNSUPPORTED" and refused==await b.call("status","live-refused")
+    actions=next(r for r in await b.call("list") if r["session"]==key)["actions"]
+    assert "steer" not in actions and {"rename","interrupt"}<=set(actions)
+    conflict=await b.call("control",key,"rename","--argument","unconfirmed","--id","live-conflict")
+    assert conflict["state"]=="unknown"
+    ended=await b.until(key,lambda s:not s["active_turn"])
+    assert ended["stop_reason"]=="completed" and "withheld" not in str(ended["events"])
+    await b.call("close",key)
+    (root/"startup").write_text("refuse-permission")
     await remote("configure","claude","--model","sonnet","--effort","high")
     assert (await remote("create","--harness","claude","--model","haiku","--effort","high","--id","bad-effort"))["detail"]=="BAD_EFFORT"
     new=await remote("create","--id","make")
@@ -345,8 +528,20 @@ async def workspace(b,root,session,other,peer,remote):
     print("PASS TASK02 POL06")
 
     # Scope grants must apply even to direct RPCs using keys obtained before a re-pair.
+    probe=("catalog","--project",str(elsewhere))
+    (elsewhere/"alternate-model").touch()
+    await remote(*probe,error="DENIED")  # single task
+    await b.call("grant",peer,"--machine")
+    await remote(*probe,error="DENIED")  # read-only
     await b.call("grant",peer,"--machine","--write","--files")
-    assert (await remote("catalog"))["machine"]
+    base=await remote("catalog")
+    assert base["machine"] and base["model_project"]==str(root)
+    selected=await remote(*probe)
+    assert selected["project"]==str(root) and selected["model_project"]==str(elsewhere)
+    assert "projects" not in selected and selected["defaults"]==base["defaults"]
+    assert [v["id"] for v in selected["harnesses"]["codex"]]==["gpt-5.7"]
+    assert [v["id"] for v in base["harnesses"]["codex"]]==["gpt-5.5"]
+    await b.call("action",stdin=json.dumps(dict(op="catalog",scope_only=True,project=str(root))).encode(),error="BAD_INPUT")
     await remote("file-roots",error="DENIED")
     (elsewhere/"history.txt").write_text("other project")
     assert (await remote("read-file","history.txt","--session",foreign["session"]))["text"]=="other project"
@@ -359,6 +554,9 @@ async def workspace(b,root,session,other,peer,remote):
     scoped=await remote("catalog")
     await remote("quota","codex",error="DENIED")
     assert not scoped["machine"] and scoped["projects"]==[str(elsewhere)]
+    assert (await remote(*probe))["harnesses"]["codex"]==scoped["harnesses"]["codex"]
+    for path in (root,root/"missing"):
+        await remote("catalog","--project",str(path),error="DENIED")
     assert (await remote("library"))["projects"]==[str(elsewhere)]
     assert [s["session"] for s in await remote("list")]==[new["session"]]
     await remote("history",other,error="DENIED")
@@ -547,6 +745,19 @@ async def workspace(b,root,session,other,peer,remote):
     received=await b.call("history",binding)
     assert received["events"][:-1]==prior["events"]
     assert received["events"][-1]["text"]=="Outside reply"
+    # Archive and restore move the same file. Both retain the original binding.
+    archived=root/".codex"/"archived_sessions"/desktop.name
+    archived.parent.mkdir(exist_ok=True)
+    for src,dst,action in ((desktop,archived,"archived"),(archived,desktop,"restored")):
+        src.rename(dst)
+        reopened=await b.call("create","--resume",row["session"],"--id","reopen-"+action)
+        if action=="archived":
+            assert reopened["detail"]=="ARCHIVED",reopened
+            archived_row=next(item for item in await b.call("list") if item["session"]==binding)
+            assert archived_row["readonly_reason"]=="ARCHIVED" and "send" not in archived_row["actions"]
+        else:
+            assert reopened["session"]==binding,reopened
+        assert (await b.call("history",binding))["events"]==received["events"]
     # Same path and UUID on a replacement file do not revive an old handle.
     replaced=desktop.with_suffix(".tmp")
     replaced.write_text(data)
@@ -580,8 +791,73 @@ async def workspace(b,root,session,other,peer,remote):
     print("PASS LIB05")
 
 
+async def acp_receipts(b,remote,root):
+    gate=root/"acp-startup"
+    calls=root/"calls"
+    # An error after the prompt was written is a turn outcome, not a new
+    # receipt. Only a safe explanation belongs in the shared transcript.
+    gate.write_text("1.6.4")
+    key=(await b.call("new"))["session"]
+    for case,hint in (("prompt-login","登录"),("prompt-sign-in","登录"),
+                      ("prompt-unsupported","不支持"),("prompt-refused","未能完成")):
+        op=("send",key,case,"--id",case)
+        receipt=await remote(*op)
+        state=await b.until(key,lambda s:not s["active_turn"])
+        assert state["stop_reason"]=="error" and not state["offline"] and not state.get("reply_at")
+        note=state["events"][-1]
+        assert note["role"]=="system" and hint in note["text"] and "private diagnostic" not in str(state)
+        assert receipt["state"]=="submitted" and receipt==await remote("status",case)==await remote(*op)
+        assert calls.read_text().splitlines().count(case+" a")==1
+    await remote("send",key,"after-refusal","--id","after-refusal")
+    assert (await b.until(key,lambda s:s["stop_reason"]=="end_turn"))["reply_at"]
+    await b.call("close",key)
+    for case in ("invalid-prompt-version","conflicting-prompt"):
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        op=("send",key,case,"--id",case)
+        receipt=await remote(*op)
+        state=await b.until(key,lambda s:not s["active_turn"])
+        assert state["offline"] and state["stop_reason"]=="unknown" and not state.get("reply_at")
+        assert state["events"][-1]["text"]=="partial" and receipt["state"]=="submitted"
+        assert receipt==await remote("status",case)==await remote(*op)
+        assert calls.read_text().splitlines().count(case+" a")==1
+        await b.call("close",key)
+
+    gate.write_text("interleaved")
+    key=(await b.call("new"))["session"]
+    assert (await remote("models",key))["models"]==["a","b"]
+    assert (await remote("history",key))["usage"]==dict(used=20,size=500)
+    await remote("send",key,"wait","--id","wait-steers")
+    turn=(await remote("history",key))["active_turn"]
+    for text in ("deferred","uncertain","late"):
+        op=("steer",key,turn,text,"--id","steer-"+text)
+        receipt=await remote(*op)
+        assert receipt["state"]=="submitted" and receipt==await remote(*op)
+        if text=="uncertain":
+            state=await b.until(key,lambda s:s["events"][-1]["text"]=="partial")
+            assert state["active_turn"]==turn and state["events"][-2]["delivery"]=="unknown"
+    done=await b.until(key,lambda s:not s["active_turn"] and s["events"][-1].get("delivery")=="rejected")
+    assert done["stop_reason"]=="end_turn" and not done["offline"]
+    op=("send",key,"obsolete-model","--model","b","--id","obsolete")
+    refused=await remote(*op)
+    assert (refused["state"],refused["detail"])==("rejected","NATIVE_REJECTED")
+    assert refused==await remote("status","obsolete")==await remote(*op)
+    state=await remote("history",key)
+    assert not state["offline"] and state["name"]=="Updated" and state["stop_reason"]=="end_turn"
+    assert (await remote("models",key))["models"]==["a","c"]
+    assert "rename" in next(r for r in await remote("list") if r["session"]==key)["actions"]
+    assert [(e["text"],e["delivery"]) for e in state["events"] if "delivery" in e]==[
+        ("deferred","rejected"),("uncertain","unknown"),("late","rejected")]
+    assert calls.read_text().splitlines()[-4:]==["wait a","deferred a","uncertain a","late a"]
+    await b.call("close",key)
+    gate.unlink()
+
 async def acp_options(b,remote,root):
     gate=root/"acp-startup"
+    # Configuration announcements cannot establish a binding on their own.
+    gate.write_text("invalid-resume")
+    await b.call("new","--resume","invalid-resume",error="STALE_BINDING")
+
     gate.write_text("options")
     key=(await b.call("new"))["session"]
     models=await remote("models",key)
@@ -595,6 +871,9 @@ async def acp_options(b,remote,root):
     assert refusal==await b.call("status",invalid[-1])==await b.call(*invalid)
     mode=("control",key,"mode","--argument","plan","--id","plan")
     await remote(*mode,error="DENIED")
+    enabled=await b.call("control",key,"mode","--argument","accept-edits","--id","offered-mode")
+    assert enabled["state"]=="accepted"
+    assert (await b.call("history",key))["engine_settings"]["permission_mode"]=="accept-edits"
     assert (await b.call(*mode))["state"]=="accepted"
     result=await remote("send",key,"try","--model","b","--effort","high","--id","level")
     assert result["state"]=="submitted",result
@@ -623,7 +902,164 @@ async def acp_options(b,remote,root):
     await remote("control",key,"compact","--id","compact-options")
     await b.until(key,lambda s:not s["active_turn"] and "/compact b high plan" in str(s))
     await b.call("close",key)
+
+    # The second acknowledgement confirms high but switches back to a.
+    gate.write_text("model-drift")
+    key=(await b.call("new"))["session"]
+    # Same protocol, different session. This writer never offered accept-edits.
+    denied=await b.call("control",key,"mode","--argument","accept-edits","--id","absent-mode")
+    assert (denied["state"],denied["detail"])==("rejected","BAD_PERMISSION")
+    assert denied==await b.call("status","absent-mode")
+    selection=("--model","b","--effort","high")
+    op=("send",key,"wrong-model",*selection,"--id","drift")
+    rejected=await remote(*op)
+    assert (rejected["state"],rejected["detail"])==("rejected","NATIVE_REJECTED")
+    assert rejected==await remote("status","drift")==await remote(*op)
+    state=await remote("history",key)
+    assert not state["offline"] and not state["events"] and state["current_model"]=="a"
+    assert state["engine_settings"]["effort"]=="high"
+    assert "wrong-model" not in (root/"calls").read_text()
+    failed=await b.call("create","--harness","antigravity",*selection,"--id","drift-create")
+    assert (failed["state"],failed["detail"])==("rejected","NATIVE_REJECTED")
+    await remote("send",key,"retry-model",*selection,"--id","drift-retry")
+    await b.until(key,lambda s:not s["active_turn"] and "retry-model b high default" in str(s))
+    await b.call("close",key)
+
+    # A missing or ambiguous setting receipt cannot confirm a permission change.
+    # On send we still know the message itself never reached the agent.
+    for case in ("duplicate-model","duplicate-thought_level","conflicting-legacy","duplicate-mode","lost-mode"):
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        if case.endswith("-mode"):
+            op=("control",key,"mode","--argument","auto")
+            expected=("unknown","UNKNOWN_RESULT")
+        else:
+            op=("send",key,case,"--model","b")
+            if case=="duplicate-thought_level":op+=("--effort","high")
+            expected=("rejected","AGY_MODEL_UNCONFIRMED")
+        receipt=await b.call(*op,"--id",case)
+        assert (receipt["state"],receipt["detail"])==expected,receipt
+        assert receipt==await b.call("status",case)==await b.call(*op,"--id",case)
+        state=await b.until(key,lambda s:s["offline"])
+        assert not state["events"] and not any(state["engine_settings"].values())
+        assert case not in (root/"calls").read_text()
+        await b.call("close",key)
+    assert (root/"modes").read_text().splitlines()==["auto"]
+
+    # Both the mode receipt and a later update omit the separate legacy catalog.
+    gate.write_text("legacy-mode")
+    key=(await b.call("new"))["session"]
+    before=await remote("models",key)
+    assert before["current"]=="a" and before["models"]==["a","b"]
+    assert all(not m["efforts"] for m in before["options"])
+    assert (await remote("history",key))["engine_settings"]["effort"]=="low"
+    await b.call("control",key,"mode","--argument","plan","--id","legacy-plan")
+    assert await remote("models",key)==before
+    await remote("send",key,"mixed","--model","b","--id","legacy-send")
+    await b.until(key,lambda s:not s["active_turn"] and "mixed b low plan" in str(s))
+    assert await remote("models",key)==dict(before,current="b")
+    await b.call("close",key)
+    await acp_negotiation(b,remote,root)
     gate.unlink()
+
+async def acp_negotiation(b,remote,root):
+    gate=root/"acp-startup"
+    # A read-only mode notification survives model-only catalogs. Once a
+    # mode option replaces it, its withdrawal cannot revive the notification.
+    gate.write_text("notified-mode")
+    key=(await b.call("new"))["session"]
+    for model in ("b","a"):
+        state=await remote("history",key)
+        assert state["engine_settings"]["permission_mode"]=="default" and "modes" not in state
+        result=await remote("send",key,"switch","--model",model,"--id","notified-"+model)
+        assert result["state"]=="submitted"
+        await b.until(key,lambda s:not s["active_turn"])
+    assert "default" in (await remote("history",key))["modes"]
+    lost=await remote("send",key,"withdrawn","--model","b","--id","notified-withdrawn")
+    assert (lost["state"],lost["detail"])==("rejected","AGY_MODE_CHANGED")
+    assert (await remote("history",key))["engine_settings"]["permission_mode"] is None
+    await b.call("close",key)
+
+    # Model selection does not authorize switching out of plan mode. Keep the
+    # new observation, block all prompts and require an explicit confirmation.
+    for field in ("model","thought_level","refused","late","control"):
+        case="mode-drift-"+field
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        await b.call("control",key,"mode","--argument","plan","--id",case+"-plan")
+        selection=("--model","b","--effort","high")
+        if field=="control":
+            # Asking for default did not authorize the auto mode announced
+            # alongside the refusal. Preserve the original refusal receipt.
+            op=("control",key,"mode","--argument","default","--id",case)
+            call,reason=b.call,"NATIVE_REJECTED"
+        else:
+            op=("send",key,"unsent",*selection,"--id",case)
+            call,reason=remote,"NATIVE_REJECTED" if field=="late" else "AGY_MODE_CHANGED"
+        receipt=await call(*op)
+        assert (receipt["state"],receipt["detail"])==("rejected",reason)
+        assert receipt==await call("status",case)==await call(*op)
+        state=await b.until(key,lambda s:s.get("mode_confirmation_required"))
+        assert state["mode_confirmation_required"] and state["engine_settings"]["permission_mode"]=="auto"
+        if field=="model":assert state["engine_settings"]["effort"]=="low"
+        row=next(r for r in await remote("list") if r["session"]==key)
+        assert row["readonly_reason"]=="AGY_MODE_CHANGED" and not {"mode","send","send_with_model","compact"}.intersection(row["actions"])
+        confirm=("control",key,"mode","--argument","auto","--id",case+"-confirm")
+        await remote(*confirm,error="DENIED")
+        assert (await remote("send",key,"plain","--id",case+"-plain"))["detail"]=="AGY_MODE_CHANGED"
+        assert (await b.call("control",key,"compact","--id",case+"-compact"))["detail"]=="AGY_MODE_CHANGED"
+        assert not (await remote("history",key))["events"]
+        assert (await b.call(*confirm))["state"]=="accepted"
+        assert (await remote("send",key,"reviewed","--id",case+"-done"))["state"]=="submitted"
+        await b.until(key,lambda s:not s["active_turn"] and not s.get("mode_confirmation_required"))
+        await b.call("close",key)
+        if field=="model":
+            failed=await b.call("create","--harness","antigravity",*selection,"--id",case+"-create")
+            assert (failed["state"],failed["detail"])==("rejected","AGY_MODE_CHANGED")
+
+    # A mode update during a turn revokes steering, never the ability to stop.
+    gate.write_text("mode-drift-live")
+    key=(await b.call("new"))["session"]
+    await remote("send",key,"wait","--id","live-mode-send")
+    state=await b.until(key,lambda s:s.get("mode_confirmation_required"))
+    turn=state["active_turn"]
+    row=next(r for r in await b.call("list") if r["session"]==key)
+    assert "interrupt" in row["actions"] and "steer" not in row["actions"]
+    assert (await b.call("steer",key,turn,"blocked","--id","live-mode-add"))["detail"]=="AGY_MODE_CHANGED"
+    assert (await b.call("interrupt",key,turn,"--id","live-mode-stop"))["state"]=="submitted"
+    await b.until(key,lambda s:not s["active_turn"] and s["stop_reason"]=="cancelled")
+    await b.call("close",key)
+
+    # Method-not-found retires only the failed setter for this ACP process.
+    cases=["missing-config","legacy-missing-model","legacy-missing-config"]
+    for case in cases:
+        gate.write_text(case)
+        key=(await b.call("new"))["session"]
+        model=("send",key,"select","--model","b","--id")
+        mode=("control",key,"mode","--argument","plan","--id")
+        op=mode if case=="legacy-missing-config" else model
+        for attempt in ("1","2"):
+            assert (await b.call(*op,case+attempt))["detail"]=="UNSUPPORTED"
+        actions=next(r for r in await b.call("list") if r["session"]==key)["actions"]
+        assert {"send","models","history"}.issubset(actions)
+        assert ("mode" in actions)==(case=="legacy-missing-model")
+        assert ("send_with_model" in actions)==(case=="legacy-missing-config")
+        assert (await remote("models",key))["models"]==["a","b"]
+        if "mode" in actions:assert (await b.call(*mode,case+"-plan"))["state"]=="accepted"
+        send=model if "send_with_model" in actions else ("send",key,"plain","--id")
+        assert (await b.call(*send,case+"-ok"))["state"]=="submitted"
+        await b.until(key,lambda s:not s["active_turn"] and s["stop_reason"]=="end_turn")
+        await b.call("close",key)
+    assert (root/"missing-methods").read_text().splitlines()==cases
+
+    gate.write_text("aliases")
+    key=(await b.call("new"))["session"]
+    options=await remote("models",key)
+    assert options["models"]==["a","provider:opus[1m]"] and options["options"][0]["efforts"]==["low","high"]
+    assert (await remote("history",key))["modes"]==["default","plan","auto"]
+    await remote("send",key,"alias","--model","provider:opus[1m]","--id","acp-alias")
+    await b.until(key,lambda s:not s["active_turn"] and "used provider:opus[1m]" in str(s))
+    await b.call("close",key)
 
 async def acp_question(b,remote,key):
     # An acknowledgement of the second prompt cannot complete the first.
@@ -733,7 +1169,9 @@ async def acp_history(root):
         await b.call("grant",peer,fork["session"],"--write")
         await b.call("transcript",key,to=addr,state=phone,error="DENIED")
         await b.call("scope",peer,"--workspace")
-        assert (await b.call("transcript",key,to=addr,state=phone))["events"][-1]["text"]=="replayed"
+        (root/"load-updates").touch()
+        replay=await b.call("transcript",key,to=addr,state=phone)
+        assert replay["events"][-1]["text"]=="replayed" and replay["model_options"]==page["model_options"]
         (root/"moved").mkdir()
         await b.call("transcript",key,to=addr,state=phone,error="NO_HISTORY")
         (root/"moved").rmdir()
@@ -742,6 +1180,7 @@ async def acp_history(root):
         (root/"ambiguous").unlink()
         live=(await b.call("create","--resume",key,"--id","continue"))["session"]
         assert live!=fork["session"] and (await b.call("history",live))["events"][-1]["text"]=="replayed"
+        assert (await b.call("models",live))["models"]==["a","b"]
         assert (await b.call("create","--resume",key,"--id","reuse"))["session"]==live
         await b.call("configure","antigravity","--model","b")
         closed=await b.call("close",live)
@@ -842,6 +1281,10 @@ async def main(root):
         assert a==c and a["status"]=="ok" and a["windows"][0]["remaining"]==83,a
         assert a["source"]=="standalone" and not a.get("observed") and "not-public" not in str(a) and not (root/"opened").exists()
         assert (root/"quota-reads").read_text().splitlines()==["account/rateLimits/read"]
+        assert (await b.call("quota","claude"))["status"]=="missing"
+        # A Windows launcher can prefix usage JSON with a blank line and BOM.
+        usage=await b.call("quota","antigravity")
+        assert usage["status"]=="ok" and usage["windows"][0]["remaining"]==61,usage
     auth=root/"quota-auth"
     for mode,status in [("login","sign_in"),("api","no_plan")]:
         auth.write_text(mode)
@@ -854,7 +1297,6 @@ async def main(root):
         # Quota and the write path use independent commands. A successful
         # usage read cannot establish ACP protocol compatibility.
         start=root/"acp-startup"
-        assert (await b.call("quota","antigravity"))["status"]=="ok"
         for version in ("1.6.2","1.6.3","1.6.4","1.99.0"):
             start.write_text(version)
             probe=await b.call("probe")

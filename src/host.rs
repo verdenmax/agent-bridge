@@ -289,7 +289,7 @@ impl Host {
             && item
                 .actions
                 .iter()
-                .any(|s| matches!(*s, "send" | "steer" | "interrupt"))
+                .any(|s| matches!(*s, "send" | "steer" | "interrupt" | "observe"))
         {
             item.actions.push("stream");
             let input = item.actions.contains(&"send") || item.actions.contains(&"steer");
@@ -357,7 +357,7 @@ impl Host {
         // preference, never as evidence that the engine offers this model.
         if options.is_empty()
             && defaults["harness"] == "antigravity"
-            && let Some(id) = defaults["model"].as_str().filter(|id| identifier(id))
+            && let Some(id) = defaults["model"].as_str().filter(|id| model_id(id))
         {
             let levels: Vec<_> = defaults["effort"]
                 .as_str()
@@ -372,7 +372,6 @@ impl Host {
         let defaults = self.db.preferences(a, None).await?;
         let selection = task::Selection::new(&defaults, op)?;
         // Saving a preference never requires the engine to be installed.
-        #[cfg(windows)]
         if matches!(op, Op::Create { .. }) {
             cfg.program(selection.engine).await?;
         }
@@ -412,18 +411,15 @@ impl Host {
         }
         let defaults = self.db.preferences(a, None).await?;
         let acp = self.acp_models(a, &defaults).await;
-        let mut harnesses = json!({});
-        for h in task::ENGINES {
-            harnesses[h] = json!(task::models(&base, h, &acp).await?);
-        }
-        let result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
-            "defaults":defaults,
-            "harnesses":harnesses});
-        #[cfg(windows)]
+        let mut result = json!({"workspace":true,"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"machine":a.machine(),"project":base.project,"projects":projects,
+            "defaults":defaults,"model_project":base.project,"harnesses":{}});
+        // Refresh before the stdio probe. A lower-priority Windows CLI may
+        // still be cached and launchable after another one is installed.
         if a.write {
-            let mut result = result;
             result["installations"] = base.engine_report(false).await?;
-            return Ok(result);
+        }
+        for h in task::ENGINES {
+            result["harnesses"][h] = json!(task::models(&base, h, &acp).await?);
         }
         Ok(result)
     }
@@ -867,16 +863,32 @@ impl Host {
                 self.browse_files(&a, op.clone()).await?
             }
             Op::Quota { harness } => self.quotas.read(&self.cfg, &self.library, harness).await?,
-            Op::Catalog { scope_only: true } => {
+            Op::Catalog {
+                scope_only: false,
+                project: None,
+            } => self.catalog(&a).await?,
+            Op::Catalog {
+                scope_only,
+                project,
+            } => {
                 let mut scope = json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)});
-                // Editors can refresh shared defaults without scanning the project
-                // library or starting an engine to discover its model catalog.
+                if let Some(path) = project {
+                    // A project probe may launch a CLI in the requested directory.
+                    // Authorize it exactly as for creation before inspecting the path.
+                    ensure!(!*scope_only, "BAD_INPUT");
+                    ensure!(a.workspace && a.write, "DENIED");
+                    let cfg = self.select_project(&a, Some(path))?;
+                    scope["installations"] = cfg.engine_report(false).await?;
+                    let models = task::models(&cfg, "codex", &[]).await?;
+                    scope["model_project"] = json!(path);
+                    scope["harnesses"] = json!({"codex":models});
+                }
+                // Neither a scope refresh nor a model probe changes the defaults scope.
                 if a.workspace && a.write {
                     scope["defaults"] = self.db.preferences(&a, None).await?;
                 }
                 scope
             }
-            Op::Catalog { scope_only: false } => self.catalog(&a).await?,
             Op::Configure { .. } => {
                 let settings = self.settings(&a, &self.base_config(&a), &op).await?;
                 self.db.preferences(&a, Some(settings)).await?
@@ -1471,6 +1483,7 @@ impl Host {
                         | "CLAUDE_UNSUPPORTED_PROTOCOL"
                         | "CLAUDE_INBOX_UNAVAILABLE"
                         | "AGY_MODEL_UNCONFIRMED"
+                        | "AGY_MODE_CHANGED"
                         | "CODEX_PREFLIGHT_FAILED"
                         | "CODEX_IO_FAILED"
                         | "CODEX_OUTPUT_CLOSED"

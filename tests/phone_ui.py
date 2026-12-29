@@ -53,6 +53,8 @@ class Device:
         self.camera_granted = False
         self.settings_failure = False
         self.save_gate = None
+        self.save_error = None
+        self.watch_gate = None
         self.disconnect_gate = None
         self.scope_gate = None
         self.scope_offline = False
@@ -68,11 +70,14 @@ class Device:
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
         if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
+        if action=="historyCache":return self.history.call(req)
         body=req.get("body",{})
         if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}
         if body.get("scope_only") and self.scope_gate:
             await asyncio.wait_for(self.scope_gate.wait(),15)
+        if body.get("op")=="watch" and self.watch_gate:
+            await asyncio.wait_for(self.watch_gate.wait(),15)
         if body.get("op")=="send" and self.lost_send=="armed":
             self.lost_send=body["id"]
             return {"ok":False,"error":"OFFLINE"}
@@ -82,6 +87,7 @@ class Device:
             return {"ok":True,"data":{"state":"rejected","detail":"BUSY"}}
         if action=="save" and self.save_gate:
             await self.save_gate.wait()
+            if self.save_error:return {"ok":False,"error":self.save_error}
         if action=="disconnect" and self.disconnect_gate:
             await asyncio.wait_for(self.disconnect_gate.wait(),15)
         if action in ("savePart","copyImagePart","shareFilePart"):
@@ -418,6 +424,57 @@ class Device:
         await page.locator("#disconnect").click()
         await page.locator(".computers").click()
 
+    async def failed_switch(self):
+        page=self.page
+        # Reuse the authorized session for the post-create first watch.
+        # A save timeout must neither send the draft nor hide the active PC.
+        self.save_gate,self.watch_gate=asyncio.Event(),asyncio.Event()
+        self.save_error="OFFLINE"
+        self.lost_send="armed"
+        try:
+            await page.evaluate("""()=>select(current,{
+              initialText:"等待首屏的草稿",createdAtRevision:observationRevision})""")
+            await self.device_menu()
+            name=await page.locator(".deviceSelect b").first.inner_text()
+            await page.locator(".deviceSelect").last.click()
+            await expect(page.locator("#dialogBody [role=status]")).to_have_text("正在切换电脑…")
+            await expect(page.locator(".deviceSelect,.addComputer")).to_have_count(0)
+            await page.locator("#close").click()
+            await expect(page.locator("#deviceStatus")).to_be_visible()
+            self.watch_gate.set()
+            await expect(page.locator("#text")).to_have_value("等待首屏的草稿")
+            self.save_gate.set()
+            await expect(page.locator("#banner")).to_contain_text("保存电脑列表")
+            await expect(page.locator("#banner")).to_contain_text(name)
+            await expect(page.locator("#deviceStatus")).to_be_hidden()
+            await expect(page.locator("#shell")).to_have_js_property("inert",False)
+            await expect(page.locator("#send")).to_be_enabled()
+            assert self.lost_send=="armed"
+        finally:
+            self.watch_gate.set()
+            self.save_gate.set()
+            self.watch_gate=self.save_gate=self.save_error=self.lost_send=None
+        # An unanswered question belongs only to this conversation. Neither
+        # selecting the current computer nor cancelling a switch discards it.
+        await page.evaluate("""()=>decisions([{kind:"question",request:"switch-test",
+          title:"提问",questions:[{question:"备注"}]}])""")
+        answer=page.locator("#decisions textarea")
+        await answer.fill("本次回答")
+        await self.device_menu()
+        await page.locator(".deviceSelect").first.click()
+        await expect(answer).to_have_value("本次回答")
+        await self.device_menu()
+        await page.locator(".deviceSelect").last.click()
+        await page.get_by_text("返回继续回答",exact=True).click()
+        await expect(answer).to_have_value("本次回答")
+        await self.device_menu()
+        await page.locator(".addComputer").click()
+        await expect(page.locator("#choicePanel")).to_contain_text("放弃回答并添加电脑")
+        await page.keyboard.press("Escape")
+        await page.locator("#close").click()
+        await expect(answer).to_have_value("本次回答")
+        await page.evaluate("draw(snapshot)")
+
     async def computers(self, other, invitation, store, capture):
         page=self.page
         first=store["target"]["to"]["id"]
@@ -532,6 +589,8 @@ class Device:
         await expect(page.locator(".connectionInfo")).to_contain_text("仅查看")
         await expect(page.locator(".connectionInfo")).not_to_contain_text("审批和回答问题")
         await page.locator("#dialogBack").click()
+        await expect(page.locator(".noticeHelp")).to_contain_text("允许发送消息和处理审批")
+        await expect(page.locator(".noticeHelp")).not_to_contain_text("需重新开启")
         await page.locator(".computers").click()
         await page.locator(".deviceEdit").last.click()
         await page.emulate_media(color_scheme="dark")
@@ -613,6 +672,7 @@ class Device:
             try{await prior.call("history")}catch(e){return e.message==="STALE_BINDING"}
             return false
         }""")
+        await self.failed_switch()
         assert store["target"]["active"]==first and store["target"]["preferred"]==second
         # Notification relaunch targets its own active device. An ordinary launch follows the preference.
         store["notice"]=first
@@ -674,16 +734,20 @@ class Device:
         confirm=page.get_by_text("确认忘记",exact=True)
         await confirm.scroll_into_view_if_needed()
         await expect(confirm).to_be_in_viewport(ratio=1)
-        # Do not lose the active computer or the retry path on a storage error.
+        # A failed local deletion must not drop the route or strand the
+        # user on a transition screen. Retry without rescanning.
+        selected=store["target"]["active"]
         self.unsupported.add("fileCache")
         try:
             await confirm.click()
-            await expect(page.locator("#dialogError")).to_contain_text("未能清空")
-            assert len(store["target"]["entries"])==2
+            await page.set_viewport_size(viewport)
+            await expect(page.locator("#dialogError")).to_contain_text("已保留这台电脑")
+            assert store["target"]["active"]==selected and len(store["target"]["entries"])==2
         finally:
             self.unsupported.remove("fileCache")
+        await page.get_by_role("button",name="管理 "+name,exact=True).click()
+        await page.get_by_text("忘记这台电脑",exact=True).click()
         await confirm.click()
-        await page.set_viewport_size(viewport)
         await expect(page.locator("#modal")).to_be_hidden()
         assert len(store["target"]["entries"])==1
         assert store["target"]["active"]==store["target"]["preferred"]
@@ -745,6 +809,27 @@ class Device:
         await expect(page.locator("#text")).to_have_value(draft)
         await page.locator("#text").fill("")
 
+    async def offline_settings(self):
+        page=self.page
+        defaults=page.get_by_text("新任务默认设置",exact=True)
+        enable=page.get_by_role("switch",name="后台审批提醒",checked=False)
+        await expect(defaults).to_be_visible()
+        await expect(enable).to_be_visible()
+        self.list_offline=True
+        try:
+            await page.wait_for_function("!refreshing")
+            await page.evaluate("refresh()")
+            # A separate grant read cannot revive stale host actions.
+            await page.evaluate("queryScope()")
+            await expect(defaults).to_have_count(0)
+            await expect(enable).to_have_count(0)
+        finally:
+            self.list_offline=False
+        await page.wait_for_function("!refreshing")
+        await page.evaluate("refresh()")
+        await expect(defaults).to_be_visible()
+        await expect(enable).to_be_visible()
+
     async def settings_grants(self,change_scope,visibility,phone_tag):
         page=self.page
         # An open form must follow the connection without losing edits.
@@ -760,6 +845,7 @@ class Device:
         await expect(page.locator("#startTask")).to_be_enabled()
         await expect(page.locator("#harness")).to_have_value("claude")
         await page.locator("#dialogBack").click()
+        await self.offline_settings()
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
         for item,title in [("系统权限","系统权限"),("切换或添加电脑","我的电脑"),("检查更新","应用更新")]:
@@ -964,6 +1050,34 @@ class Device:
         await expect(page.locator("#hearing")).to_have_text("请核对")
         await cancel_twice()
         await expect(box).to_have_value(draft)
+        # While the previous steer awaits its receipt, an empty editor can
+        # already belong to a new dictation. A rejection must keep both.
+        await page.evaluate("""()=>{
+          const session=current.session;
+          window.voiceSend={session,rpc,attempt:attempts.get(session)};
+          rpc=(op,args)=>op==="steer"?new Promise(resolve=>{voiceSend.resolve=resolve}):voiceSend.rpc(op,args);
+          voiceSend.sent=submit("steer");
+        }""")
+        try:
+            await expect(page.locator("#mic")).to_be_enabled()
+            await page.locator("#mic").tap()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            await page.evaluate("""()=>{
+              voiceSend.resolve({state:"rejected",detail:"BUSY"});return voiceSend.sent;
+            }""")
+            await expect(box).to_have_value("")
+            await expect(page.locator("#receipt")).to_contain_text("查看未发送的消息")
+            await page.locator("#finishVoice").tap()
+            await expect(box).to_have_value("请核对手机端。")
+        finally:
+            await page.evaluate("""async()=>{
+              const {session,attempt,resolve,sent}=voiceSend;
+              resolve?.({state:"rejected",detail:"BUSY"});await sent;
+              rpc=voiceSend.rpc;delete window.voiceSend;phone.cancel();
+              if(attempt)attempts.set(session,attempt);else attempts.delete(session);
+              controls();
+            }""")
+            await box.fill(draft)
         # A keyboard can leave Stop immediately below an approval. Its upper
         # edge and the lower edge of Send must both stay in the scrolling footer.
         viewport=page.viewport_size
@@ -1009,11 +1123,32 @@ class Device:
         await expect(page.locator("#hearing")).to_have_text("请核对")
         viewport=page.viewport_size
         await page.evaluate("token=>voicePreview(token,'测试很长的转写。'.repeat(20))",next(reversed(self.voice)))
-        for height in (260,160):
-            await page.set_viewport_size({"width":568,"height":height})
+        try:
+            for height in (260,160):
+                await page.set_viewport_size({"width":568,"height":height})
+                for control in ("#stop","#finishVoice","#cancelVoice"):
+                    await expect(page.locator(control)).to_be_in_viewport(ratio=1)
+            # Simulate a larger system text size without scaling touch targets.
+            await page.evaluate("""()=>{
+              $("sessionTitle").style.fontSize="23px";$("sessionMeta").style.fontSize="17px";
+            }""")
             for control in ("#stop","#finishVoice","#cancelVoice"):
                 await expect(page.locator(control)).to_be_in_viewport(ratio=1)
-        await page.set_viewport_size(viewport)
+            await page.set_viewport_size({"width":568,"height":144})
+            assert await page.evaluate("""()=>{
+              const notice=$("banner"),main=notice.parentElement;
+              banner("暂时连不上电脑，正在重试…".repeat(8),"test");
+              try{
+                const r=notice.getBoundingClientRect();
+                if(r.height<parseFloat(getComputedStyle(notice).lineHeight)-1||r.top<0||r.bottom>innerHeight)return false;
+                notice.scrollTop=notice.scrollHeight;
+                main.scrollTop=main.scrollHeight;
+                return notice.scrollTop>0&&$("stop").getBoundingClientRect().bottom<=innerHeight+1;
+              }finally{recovered("test");main.scrollTop=0;}
+            }""")
+        finally:
+            await page.evaluate("""()=>{$("sessionTitle").style.fontSize=$("sessionMeta").style.fontSize="";}""")
+            await page.set_viewport_size(viewport)
         await page.evaluate("""()=>{
           [current,snapshot]=testTurn;delete window.testTurn;
           refreshing=false;controls();observeSession(current);
@@ -1025,8 +1160,32 @@ class Device:
           e.scrollTop+e.clientHeight>=e.scrollHeight-1""")
         await box.evaluate("el=>el.select()")
         await page.locator("#mic").click()
-        await page.locator("#finishVoice").click()
+        await expect(page.locator("#hearing")).to_have_text("请核对")
+        # The phone can finish dictation and retry input while its computer
+        # is unreachable. Repeated list failures must keep the selection.
+        self.list_offline=True
+        try:
+            await page.evaluate("refresh({writerCheck:true})")
+            await expect(page.locator("#live")).to_have_text("离线")
+            await page.locator("#finishVoice").click()
+            await expect(box).to_have_value("请核对手机端。")
+            await expect(page.locator("#send")).to_be_disabled()
+            self.speech_error="SPEECH_PERMISSION"
+            await page.locator("#mic").click()
+            again=page.get_by_text("重新听写",exact=True)
+            await expect(again).to_be_visible()
+            self.speech_error=None
+            await page.evaluate("refresh({writerCheck:true})")
+            await again.click()
+            await expect(page.locator("#hearing")).to_have_text("请核对")
+            assert await page.evaluate("bridgeBack()")
+            await expect(page.locator("#send")).to_be_disabled()
+        finally:
+            self.list_offline=False
+            self.speech_error=None
+            await page.evaluate("refresh({writerCheck:true})")
         await expect(box).to_have_value("请核对手机端。")
+        await expect(page.locator("#send")).to_be_enabled()
         for code, button, action in [
             ("SPEECH_PERMISSION","打开应用权限设置","microphoneSettings"),
             ("SPEECH_SERVICE_PERMISSION","打开系统语音设置","recognitionSettings")
@@ -1261,8 +1420,10 @@ class Device:
         await field.evaluate("e=>e.setSelectionRange(1,3)")
         copy=page.get_by_text("复制所选",exact=True)
         await expect(copy).to_be_in_viewport(ratio=1)
-        await page.set_viewport_size({"width":568,"height":185})
-        await expect(copy).to_be_in_viewport(ratio=1)
+        for height in (185,180):
+            await page.set_viewport_size({"width":568,"height":height})
+            for control in (field,copy,page.locator("#close")):
+                await expect(control).to_be_in_viewport(ratio=1)
         await page.set_viewport_size({"width":320,"height":250})
         await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='150%'")
         try:

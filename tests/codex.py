@@ -28,6 +28,9 @@ def check(condition, message):
 TOOL = "--tool" in sys.argv
 INTERRUPT = "--interrupt" in sys.argv
 BASELINE = "0.177.4"
+# Both startup paths install a cold service in a fresh CODEX_HOME. The CLI
+# can take longer to stage that package than to answer a running daemon RPC.
+COLD_START_SECONDS = 25
 SERVER = "0.180.0" if "--server-180" in sys.argv else "0.179.0" if "--updated-server" in sys.argv else None
 SERVER_ENV = {"0.179.0":"LAB_CODEX_SERVER","0.180.0":"LAB_CODEX_SERVER_180"}
 
@@ -716,7 +719,7 @@ async def attachment_labels(b,model,key,archive,image,peer,remote):
         file = await b.call("upload",key,name,data,"--finish")
         n = len(model.inputs)+1
         sent = await b.call("send",key,text,"--id",f"file-{n}","--attachment",file["token"])
-        assert sent["state"]=="accepted"
+        assert sent["state"]=="accepted",(name,sent["state"],sent.get("detail"))
         current = await b.until(key,lambda s:not s["active_turn"] and f"MOCKREPLY{n}" in str(s))
     await b.call("grant",peer,key)
     limited = await remote("history",key)
@@ -1074,11 +1077,11 @@ required = true
         if SERVER:
             starter = await spawn("app-server", "daemon", "start",
                                   binary=os.environ[SERVER_ENV[SERVER]])
-            stdout, stderr = await asyncio.wait_for(starter.communicate(), 12)
+            stdout, stderr = await asyncio.wait_for(starter.communicate(), COLD_START_SECONDS)
             check(starter.returncode == 0, f"临时服务启动失败 {stderr!r}")
         tui = await spawn("PCFIRST", terminal=slave)
         os.close(slave)
-        await wait_for(lambda: model.started[1].is_set() or tui.returncode is not None, 25)
+        await wait_for(lambda: model.started[1].is_set() or tui.returncode is not None, COLD_START_SECONDS)
         if not model.started[1].is_set():
             check(b"no complete local package" not in screen,
                   "Codex needs the full codex-package distribution to start the shared server")

@@ -10,9 +10,9 @@ const pickers=(()=>{
     anchor.setAttribute("aria-expanded","false");
     anchor=valid=back=point=null;
     panel().close();panel().replaceChildren();
-    // A rotation can move the focused file out of the transcript while the
-    // menu covers it. Never steal focus from a follow-up dialog or editor.
-    if(origin.matches(".fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
+    // A resize can move the opener outside the editor or transcript.
+    // Never steal focus from a follow-up dialog or editor.
+    if(origin.matches("#taskPicker,.fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
       if(!panel().open&&document.activeElement===origin)
         origin.scrollIntoView({block:"nearest",inline:"nearest"});
     });
@@ -146,7 +146,7 @@ const pickers=(()=>{
     }
     if(!trigger.hasAttribute("aria-haspopup"))trigger.setAttribute("aria-haspopup","dialog");
   }
-  function models(trigger,rows,model,effort,observed,change,allowed,reselect=false){
+  function models(trigger,rows,model,effort,observed,change,allowed,reselect=false,requireChoice=false){
     begin(trigger,allowed);
     const current=()=>selection(rows,model,effort,observed);
     function choose(id,level=""){
@@ -164,7 +164,8 @@ const pickers=(()=>{
       const fallback=selection(rows,{value:""},null,observed);
       const description=fallback.id?[fallback.name,strength(fallback.level)].filter(Boolean).join(" · "):
         observed?"沿用当前会话的设置":"由引擎根据项目设置决定";
-      const choices=[row("默认",description,()=>{choose("");close();},!model.value)];
+      const choices=requireChoice?
+        []:[row(rows.some(m=>m.reset)?"沿用当前会话":"默认",description,()=>{choose("");close();},!model.value)];
       for(const m of rows){
         const option=row(displayName(m.id,m.name),null,()=>{
           // Keep only an explicit, supported level. An observed default is
@@ -252,7 +253,7 @@ const pickers=(()=>{
     if(flags.modes?.length){
       items.push(list(flags.modes.filter(key=>Object.hasOwn(acpModes,key)).map(key=>{
         const [name,detail]=acpModes[key];
-        return row(name,detail,()=>{close();if(key!==flags.activeMode)subscribe("mode",key);},key===flags.activeMode);
+        return row(name,detail,()=>{close();if(flags.confirmMode||key!==flags.activeMode)subscribe("mode",key);},key===flags.activeMode);
       }),"会话模式"));
     }else if(flags.edit){
       const selected=mode.value||mode.dataset.active;
@@ -271,12 +272,14 @@ const pickers=(()=>{
       items.push(list(choices,"审批方式"));
       if(mode.value)items.push(row("取消下一轮变更",null,()=>{mode.value="";change();close();}));
     }else if(has("reviewer")&&snapshot?.active_turn)items.push(el("p","当前轮次结束后可切换审批方式。"));
+    if(flags.withdrawn)items.push(row("沿用当前权限",flags.detail,()=>{change();close();}));
     if(flags.subscribe){
       const cmd=flags.subscribe;
       items.push(row(cmd==="observe"?"接收审批与提问":"停止接收审批",null,()=>{close();subscribe(cmd);}));
     }else if(flags.receiving)items.push(el("p","已接收审批，由发起端管理。"));
     if(flags.edit&&mode.value)items.push(el("p","下次发送时生效，可能影响电脑端后续轮次。"));
-    items.push(el("p",mode.options[0].text));
+    if(!flags.withdrawn)items.push(el("p",mode.options[0].text));
+    if(flags.noDecide)items.push(el("p","这台手机没有审批和回答问题的权限。请在电脑上处理，或在电脑的「已配对设备」中核对权限。"));
     draw("审批方式",items);
   }
   function actions(trigger,groups,allowed,title="会话操作",previous=null,at=null){

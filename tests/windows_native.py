@@ -135,7 +135,8 @@ trust_level = "trusted"
         row=await b.call("create","--harness","codex","--project",extended,"--id","windows-task")
         assert row["project"]==str(project)
         session=row["session"]
-        wrong.unlink()
+        spare=npm/"not-a-cli.exe"
+        wrong.rename(spare)
         wrong.mkdir()
         shutil.copytree(cli.parent,payload)
         await b.call("grant",peer,session,"--write")
@@ -161,6 +162,16 @@ trust_level = "trusted"
         assert catalog["harnesses"]["codex"],"npm CLI failed model discovery"
         result=await inspect(b)
         assert result["selected"]=="npm" and Path(result["path"])==payload/"codex.exe",result
+        # The lower-priority npm CLI remains launchable throughout. The first
+        # refresh must not pair its models with the newly chosen native exe.
+        wrong.rmdir()
+        for args in [(),("--project",str(project))]:
+            spare.rename(wrong)
+            changed=await b.call("catalog",*args)
+            assert changed["installations"]["codex"]["selected"]=="native"
+            assert changed["harnesses"]["codex"]==[]
+            wrong.rename(spare)
+            assert (await inspect(b))["selected"]=="npm"
         print("PASS Windows wrapper rejection, early exit and refreshed npm launch",flush=True)
         await b.call("create","--harness","codex","--fork",session,"--id","scope",error="DENIED",**remote)
         await b.call("revoke",peer)

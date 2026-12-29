@@ -479,7 +479,8 @@ async def codex_receipts(b, _link):
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
     writes, full, retries, actions = [], [], [], []
     version, resumed = "99.42.0", None
-    stop, compactions = "never", []
+    stop = "never"
+    missing, misses, reviews = {"thread/compact/start"}, [], []
     observer = None
 
     async def serve(request):
@@ -491,18 +492,22 @@ async def codex_receipts(b, _link):
             method, params = req["method"], req.get("params",{})
             if method == "initialized":
                 continue
+            if method in missing:
+                misses.append(method)
+                await ws.send_json({"id":req["id"],"error":{"code":-32601,"message":"Method not found"}})
+                continue
             if method == "initialize":
                 result = {"userAgent":"codex/"+version} if version else {"userAgent":None}
             elif method=="account/rateLimits/read":
                 result={"rateLimits":{"primary":{"usedPercent":36,"windowDurationMins":300}}}
-            elif method=="thread/compact/start":
-                compactions.append(method)
-                await ws.send_json({"id":req["id"],"error":{"code":-32601,"message":"Method not found"}})
-                continue
             elif method == "thread/loaded/list":
                 result = {"data":[{} if stop=="unknown-row" else thread["id"]]}
+            elif method == "config/read":
+                assert params["includeLayers"] is False and params["excludeOrigins"]
+                provider="second" if params["cwd"]==str(b.project/"next") else "first"
+                result={"config":{"model_provider":provider,"private":"never-emit"}}
             elif method == "model/list":
-                result = {"data":[{"id":"other","hidden":stop=="hidden-models"}]}
+                result = {"data":[{"id":params.get("modelProvider") or "other","hidden":stop=="hidden-models"}]}
             elif method in ("thread/read","thread/resume"):
                 if method == "thread/resume" and stop == "before":
                     break
@@ -516,7 +521,12 @@ async def codex_receipts(b, _link):
                 assert params["itemsView"] == "notLoaded" and params["limit"] == 1
                 result = {"data":[dict(id="old",rootTurnId="old",status=latest)]}
             elif method == "review/start":
+                reviews.append(stop)
                 result = {"reviewThreadId":thread["id"],"turn":{"id":"old"}}
+                if stop=="wrong-review":
+                    result["reviewThreadId"]="sibling"
+                if stop=="empty-review":
+                    result["turn"]={}
             elif method == "thread/items/list":
                 assert params["sortDirection"] == "desc" and 0 < params["limit"] <= 64
                 if stop == "large-page" and params["limit"] > 16:
@@ -569,6 +579,13 @@ async def codex_receipts(b, _link):
         assert report["source"]=="shared" and report["windows"][0]["remaining"]==64 and not (b.project/"quota-reads").exists()
         row, = await b.call("list")
         latest="completed"
+        # A shared daemon has its own cwd. Resolve the target provider without
+        # disclosing project settings or changing an existing session.
+        project=b.project/"next"
+        project.mkdir()
+        for path,expected in [(b.project,"first"),(project,"second")]:
+            catalog=await b.call("catalog","--project",str(path))
+            assert catalog["harnesses"]["codex"][0]["id"]==expected and "never-emit" not in str(catalog)
         assert "compact" in row["actions"] and "send" in row["actions"]
         version=""
         r=await b.call("send",row["session"],"sample","--id","broken-init")
@@ -583,7 +600,7 @@ async def codex_receipts(b, _link):
             assert (r["state"],r["detail"])==("rejected","UNSUPPORTED"),r
             after,=await b.call("list")
             assert set(after["actions"])==set(row["actions"])-{"compact"},after
-        assert len(compactions)==1 and not writes
+        assert misses==["thread/compact/start"] and not writes
         # A catalog with no visible entries cannot prove a chosen model is absent.
         for stop,reason in [("hidden-models","CODEX_MODELS_FAILED"),("other-model","BAD_MODEL")]:
             args=("send",row["session"],"sample","--model","chosen","--id",stop)
@@ -626,6 +643,28 @@ async def codex_receipts(b, _link):
         result=await b.call("interrupt",row["session"],"old","--id","interrupt")
         assert result["state"]=="accepted" and result["detail"]=="old"
         assert actions==["turn/steer","turn/steer","turn/interrupt"]
+        # A still-running turn on its own cannot authorize control. Check both
+        # sides of resume even when an older client kept an enabled button.
+        key=row["session"]
+        for before,after in [("futureState","active"),("active","futureState"),
+                             ("active","notLoaded"),("active","idle"),("idle","active")]:
+            thread["status"],resumed={"type":before},{"type":after}
+            for command,text in [("steer",["sample"]),("interrupt",[])]:
+                args=(command,key,"old",*text,"--id",f"{command}-{before}-{after}")
+                blocked=await b.call(*args)
+                assert (blocked["state"],blocked["detail"])==("rejected","STALE_TURN"),blocked
+            if after=="idle":
+                assert (await b.call("send",key,"unsent","--id","changed-state"))["detail"]=="BUSY"
+                assert (await b.call("control",key,"review","--id","changed-review"))["detail"]=="BUSY"
+        assert actions==["turn/steer","turn/steer","turn/interrupt"] and not reviews
+        thread["status"],resumed,latest={"type":"idle"},None,"completed"
+        for stop in ("wrong-review","empty-review","valid-review"):
+            args=("control",key,"review","--id",stop)
+            receipt=await b.call(*args)
+            expected=("accepted","review") if stop=="valid-review" else ("unknown","UNKNOWN_RESULT")
+            assert (receipt["state"],receipt["detail"])==expected,receipt
+            assert await b.call("status",stop)==receipt==await b.call(*args)
+        assert reviews==["wrong-review","empty-review","valid-review"]
         # The stale resume exception is specific to a confirmed 0.177.4 review.
         version, latest = "0.177.4", "completed"
         thread["status"]={"type":"idle"}
@@ -794,6 +833,37 @@ async def codex_receipts(b, _link):
         await phone.call("send",session=live["session"],text="received",id="rotated",error="RECEIPT_WITHHELD")
         assert (await phone.call("status",id="rotated"))["state"]=="accepted"
         assert len(writes)==sent_before_move+2
+        # Missing turn metadata leaves both native items and the verified
+        # local log readable. Never infer a usable turn ID from either.
+        key,stop,latest=live["session"],"never","inProgress"
+        missing.add("thread/turns/list")
+        thread["status"]={"type":"active","activeFlags":["waitingOnApproval"]}
+        native=await b.call("history",key)
+        assert not native["active_turn"] and native["waiting_on"]=="approval"
+        assert any(e.get("text")=="text" for e in native["events"])
+        active,=await b.call("list")
+        assert {"stream","observe","rename","models"} <= set(active["actions"])
+        assert not {"steer","interrupt","send","upload"} & set(active["actions"])
+        thread["historyMode"]="legacy"
+        local=await b.call("history",key)
+        assert not local["active_turn"] and local["partial"] and local["events"][-1]["text"]=="100"
+        thread["historyMode"]="paginated"
+        thread["status"]={"type":"systemError"}
+        failed,=await b.call("list")
+        assert {"stream","observe","fork","models","history"} <= set(failed["actions"])
+        assert not {"send","send_with_model","compact","review","rename","permission"} & set(failed["actions"])
+        blocked=await b.call("send",key,"unsent","--id","no-turn-status")
+        assert blocked["detail"]=="UNSUPPORTED" and len(writes)==sent_before_move+2
+        thread["status"]={"type":"idle"}
+        restored,=await b.call("list")
+        assert {"send","send_with_model","review","rename","permission"} <= set(restored["actions"])
+        missing.add("model/list")
+        await b.call("models",key,error="UNSUPPORTED")
+        default,=await b.call("list")
+        assert set(default["actions"])==set(restored["actions"])-{"models","send_with_model"}
+        sent=await b.call("send",key,"without-model","--id","no-model-list")
+        assert sent["state"]=="accepted" and len(writes)==sent_before_move+3
+        assert misses==["thread/compact/start","thread/turns/list","model/list"]
         print("PASS RES03/codex")
     finally:
         await server.cleanup()

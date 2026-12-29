@@ -15,6 +15,8 @@ const historyCache=(()=>{
   const validTime=until=>Number.isFinite(until)&&until>Date.now();
   const fresh=record=>validTime(record.time+retention)&&record.time<=Date.now()+60000;
   let state,expiry,homeKey,queue=Promise.resolve();
+  // A failed OS deletion must not reopen that index on a device switch.
+  const uncleared=new Map();
   // A clear must run after outstanding writes and before the next mount.
   function serial(fn){
     const job=queue.then(fn);
@@ -34,7 +36,7 @@ const historyCache=(()=>{
       // index. Reclaim them only after its replacement is durable.
       for(const slot of retired)await disk(s.peer,"write",slot,"");
     }).catch(()=>{
-      if(s===state&&s.book===book){s.error="save";refresh();}
+      if(s===state&&s.book===book){s.error="保存失败";refresh();}
     });
   }
   function entries(){
@@ -75,11 +77,11 @@ const historyCache=(()=>{
     const items=heads(),visible=items.length>0;
     for(const b of document.querySelectorAll(".cachedHistory"))b.hidden=!visible;
     const status=$("cacheStatus");
-    if(status)status.textContent=state?.loading?"正在读取…":state?.error?(state.enabled?"读取或保存失败":"清空失败"):!state?.enabled?"已关闭":
-      state.grant===null?"离线会话不可用":`已用 ${entries().length}/${slots} 页`;
+    if(status)status.textContent=state?.busy||state?.saving||state?.error||(state?.saveError?"设置未保存":!state?.enabled?"已关闭":
+      state.grant===null?"电脑端暂不支持":`已用 ${entries().length}/${slots} 页`);
+    if($("cacheAction")&&state)syncPolicy(state);
     const offline=state&&!current&&!online&&!$("shell").hidden;
     const showHome=offline&&visible;
-    $("cachePolicy")?.sync();
     const buttons=$("dialogBody").querySelectorAll(".cacheReader.cacheRows .settingsItem");
     if(buttons.length){
       const labels=projects(items);
@@ -98,10 +100,9 @@ const historyCache=(()=>{
     home.hidden=!showHome;
     if(!offline||!visible&&!copies&&isConnecting())return false;
     $("empty").hidden=false;
-    const reason=state.loading?"正在读取离线记录…":!state.enabled?"离线阅读已关闭":
-      state.error?"暂时无法读取离线记录":"暂无离线记录";
+    const reason=state.busy||state.error||(!state.enabled?"离线阅读已关闭":"暂无离线记录");
     syncPlainText($("emptyTitle"),visible?"最近查看":copies?"已保存到手机":reason);
-    const hint=visible||copies?"本机只读":"可从左上角菜单的设置中切换电脑";
+    const hint=visible||copies?"本机只读":state.error?"请在设置中检查离线阅读。":"可从左上角菜单的设置中切换电脑";
     syncPlainText($("emptyBody"),computers.title()+" · "+hint);
     return true;
   }
@@ -116,31 +117,47 @@ const historyCache=(()=>{
   function detach(){
     clearTimeout(expiry);state=null;clearView();refresh();
   }
-  function erase(peer){
-    if(state?.peer===peer){
+  // A watch may have advanced its cursor while the index was unavailable.
+  // Fetch just the visible page without restarting a draft or other observers.
+  function refreshPage(s){
+    if(!s.enabled||s.saving||!s.grant||!validTime(s.until)||!current||!online||document.hidden)return;
+    rpc(current.state==="history"?"transcript":"watch",{session:current.session}).catch(()=>{});
+  }
+  function erase(peer,includeFiles=false){
+    // A retry after a failed "forget" must also remove files even if
+    // offline reading remains enabled for that computer.
+    includeFiles||=uncleared.get(peer)===true;
+    uncleared.set(peer,includeFiles);
+    const s=state?.peer===peer?state:null;
+    if(s){
       clearTimeout(expiry);
-      state.book=null;state.hot.clear();state.epoch++;
+      s.book=null;s.hot.clear();s.busy="正在清空…";s.error=null;
+      const epoch=++s.epoch;
       clearView();refresh();
+      return serial(clear).finally(()=>{
+        if(state===s&&epoch===s.epoch){
+          s.busy=null;
+          if(uncleared.has(peer))s.error="清空失败";
+          refresh();
+          if(!s.error&&!includeFiles)refreshPage(s);
+        }
+      });
     }
-    return serial(async()=>{
-      // Invalidate the entry point first. If cleanup is interrupted, a cold
-      // start sees the empty index and finishes removing only chat pages.
-      await disk(peer,"write",-1,"").catch(()=>{});
-      return disk(peer,"clear");
-    });
-  }
-  // Stop both producers before the first native clear. A switch can detach
-  // this store while the OS is working, so always address the original peer.
-  function enable(peer,value){
-    if(state?.peer!==peer)return;
-    state.enabled=value;
-    offlineFiles.enabled(value);
-  }
-  async function clearAll(peer){
-    enable(peer,false);
-    const results=await Promise.allSettled([erase(peer),offlineFiles.erase(peer)]);
-    if(results.some(r=>r.status==="rejected"))
-      throw Error("未能清空全部离线数据，请检查手机存储后重试。");
+    return serial(clear);
+    async function clear(){
+      // Replace the index before deletion so a cold start cannot open old
+      // pages. A partial deletion may remove the index before a page fails.
+      const mark=()=>disk(peer,"write",-1,json({clear:true,includeFiles})).catch(()=>{});
+      await mark();
+      try{
+        const clearing=[disk(peer,"clear")];
+        if(includeFiles)clearing.push(offlineFiles.erase(peer,true));
+        const failure=(await Promise.allSettled(clearing)).find(r=>r.status==="rejected");
+        if(failure)throw failure.reason;
+      }
+      catch(e){uncleared.set(peer,includeFiles);await mark();throw e;}
+      uncleared.delete(peer);
+    }
   }
   // A removed middle page also retires everything that can no longer be
   // reached from a head. Clean up old indexes when mounting them as well.
@@ -180,8 +197,8 @@ const historyCache=(()=>{
     const until=policy?.expires===null?Number.MAX_SAFE_INTEGER:policy?.expires*1000;
     const grant=policy?.version===1&&validTime(until)&&data.grant_revision;
     state.grant=grant||null;state.until=until;
-    if(state.error==="index"&&!state.loading&&state.enabled){
-      restore(state);
+    if(state.error==="读取失败"&&!state.busy&&!state.saving&&state.enabled){
+      loadIndex(state);
     }else if(state.book&&(state.book.grant!==grant||state.book.until>until))
       erase(state.peer).catch(()=>{});
     else refresh();
@@ -189,108 +206,102 @@ const historyCache=(()=>{
   function mount(peer){
     detach();
     const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),epoch:0,reads:0};
-    if(!s.enabled){
-      // Finish a removal interrupted by closing the app after opting out.
-      s.ready=clearAll(peer).catch(()=>{if(s===state){s.error="clear";refresh();}});
-      return;
-    }
-    restore(s);
+    loadIndex(s);
   }
-  function restore(s){
+  function loadIndex(s){
     const {peer,epoch}=s,waitingForScope=s.grant===undefined;
-    s.loading=true;
+    s.busy="正在读取…";
+    if(s.error==="读取失败")s.error=null;
+    refresh();
     return s.ready=serial(async()=>{
+      // A disabled computer must finish removing both stores even if the
+      // process stopped just after persisting the preference.
+      if(!s.enabled||uncleared.has(peer)){erase(peer,!s.enabled).catch(()=>{});return;}
       const raw=await disk(peer,"read");
-      if(s!==state||s.epoch!==epoch)return;
-      s.error=null;
-      if(raw===""){await disk(peer,"clear");return;}
-      if(!raw)return;
+      if(s!==state||s.epoch!==epoch||raw==null)return;
+      // Older versions invalidated the chat index with an empty string.
+      if(raw===""){erase(peer).catch(()=>{});return;}
       const book=JSON.parse(raw);
-      if(!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
+      if(!book||book.clear||!book.grant||!validTime(book.until)||!Array.isArray(book.rows)||book.rows.length>slots||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
-        erase(peer).catch(()=>{});return;
+        erase(peer,book?.clear===true&&book.includeFiles===true).catch(()=>{});return;
       }
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
     }).catch(()=>{
       if(s!==state||s.epoch!==epoch)return;
-      s.error="index";
+      s.error="读取失败";
       // The scope update may have raced the failed read. Apply its retry
       // once, just as if it arrived immediately after the read failed.
-      if(waitingForScope&&s.grant!==undefined&&s.enabled)return restore(s);
+      if(waitingForScope&&s.grant!==undefined&&s.enabled)return loadIndex(s);
     }).finally(()=>{
-      if(s===state){s.loading=false;refresh();}
+      if(s===state&&s.epoch===epoch){s.busy=null;refresh();}
     });
   }
-  function syncPage(){
-    // Refresh only the visible conversation, never prefetch other pages.
-    if(current&&online){
-      restartObservations();
-      if(current.state==="history"&&snapshot)readHistory();
-    }
+  function syncPolicy(s){
+    const action=$("cacheAction"),hint=$("cacheHint"),read=$("cacheRetry");
+    const retry=s.error==="清空失败",clear=s.enabled||retry;
+    const available=s.grant&&validTime(s.until),busy=s.busy||s.saving;
+    read.hidden=!s.enabled||s.error!=="读取失败";
+    read.disabled=!!busy;
+    action.disabled=!!busy||(!clear&&!available);
+    action.className=clear?"border danger wide":"primary wide";
+    action.textContent=busy||(retry?"重试清空":clear?"关闭并清空":"开启离线阅读");
+    if(busy)hint.textContent="";
+    else if(retry)hint.textContent="未能清空离线记录，手机上可能仍有副本。请检查应用存储后重试。";
+    else if(s.saveError)hint.textContent=s.saveError;
+    else if(!read.hidden)hint.textContent="暂时无法读取离线历史。请先重试，关闭并清空会删除消息记录和文件副本。";
+    else if(s.error)hint.textContent="离线记录"+s.error+"，请检查应用存储和可用空间。";
+    else if(s.grant===null)hint.textContent=s.enabled?
+      "当前电脑端不支持保存会话记录，已收到的文件仍可离线查看。关闭后需先更新电脑端才能重新开启。":"请更新电脑端后再开启离线阅读。";
+    else hint.textContent=!clear&&!available?"请先连接电脑，再开启离线阅读。":"";
+    hint.hidden=!hint.textContent;
   }
   function policy(back){
     const s=state;
     if(!s)return;
-    const mode=()=>s.error||(s.enabled?s.grant===null?"unsupported":"on":s.grant&&validTime(s.until)?"off":"waiting");
-    const initial=mode(),on=s.enabled;
     const intro=el("p",`仅限「${computers.title()}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
     const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
-    const label=on?"关闭并清空":s.error?"重试清空":"开启离线阅读";
-    const action=button(label,on||s.error?"border danger wide":"primary wide",async()=>{
-      if(state!==s||initial!==mode())return;
-      action.busy=action.disabled=true;
-      try{
-        if(on||s.error){
-          await computers.setOfflineReading(s.peer,false);
-          try{await clearAll(s.peer);}
-          catch(e){s.error="clear";refresh();throw e;}
-        }else{
-          if(!s.grant||!validTime(s.until))throw Error("请先连接已更新的电脑端。");
-          await s.ready;
-          if(s!==state||s.error)return;
-          await computers.setOfflineReading(s.peer,true);
-          if(s!==state)return;
-          enable(s.peer,true);
-          syncPage();
-        }
-        if(state!==s)return;
-        s.error=null;refresh();
-        if(inDialog(action))policy(back);
-      }catch(e){
-        if(state===s&&!inDialog(action)){
-          flash(s.enabled?"未能关闭离线阅读，当前仍会保存本机副本。":
-            s.error?"离线阅读已关闭，未能清空全部副本。":"未能开启离线阅读。");
-        }
-        throw e;
-      }finally{action.busy=action.disabled=false;action.sync();}
+    const action=button("","wide",async()=>{
+      if(state!==s||s.busy||s.saving)return;
+      s.saveError=null;
+      // Automatic cleanup (e.g. a grant change) must not opt the user out.
+      if(s.error==="清空失败")return erase(s.peer,!s.enabled).catch(()=>{});
+      const enable=!s.enabled;
+      if(enable&&(!s.grant||!validTime(s.until)))throw Error("请先连接已更新的电脑端。");
+      s.saving=enable?"正在开启…":"正在关闭…";refresh();
+      try{await computers.setOfflineReading(s.peer,enable);}
+      catch(e){s.saveError=failure(e);}
+      finally{s.saving=null;}
+      if(state!==s)return;
+      if(s.saveError)return refresh();
+      s.enabled=enable;
+      offlineFiles.enabled(enable);
+      if(!enable)return erase(s.peer,true).catch(()=>{});
+      refresh();refreshPage(s);
+    },{keepFocus:true});
+    // The same button can turn into the opposite action under a second tap.
+    let tap;
+    action.addEventListener("click",e=>{
+      if(!e.detail)return;
+      if(tap&&tap.label!==action.textContent&&s.error!=="清空失败"&&repeatTap(tap,e)){
+        e.preventDefault();e.stopImmediatePropagation();return;
+      }
+      tap={label:action.textContent,x:e.clientX,y:e.clientY,time:e.timeStamp};
+    },true);
+    const read=button("重新读取离线历史","border wide",async()=>{
+      if(state!==s||s.busy||s.saving||!s.enabled||s.error!=="读取失败")return;
+      await loadIndex(s);
+      if(state===s&&!s.busy&&!s.error)refreshPage(s);
     });
-    action.id="cachePolicy";
-    action.sync=()=>{
-      if(s===state&&!action.busy&&inDialog(action)&&initial!==mode())policy(back);
-    };
+    read.id="cacheRetry";
+    const hint=el("p");
+    hint.id="cacheHint";hint.setAttribute("role","status");
+    action.id="cacheAction";
     const list=shortcut(()=>policy(back));
-    settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),action);
-    if(s.error&&on){
-      if(s.error==="index"){
-        const retry=button("重新读取离线历史","border wide",async()=>{
-          if(s!==state||s.loading||!s.enabled||s.error!=="index"||action.busy)return;
-          action.disabled=true;
-          try{
-            await restore(s);
-            if(s===state&&s.enabled&&!s.error)syncPage();
-          }finally{action.disabled=false;}
-        });
-        action.before(el("p","暂时无法读取离线历史。请先重试，关闭并清空会删除消息记录和文件副本。","problem"),retry);
-      }else action.before(el("p","部分记录未能保存。请检查手机存储后重新打开应用。","problem"));
-    }
-    if(s.error&&!on)action.before(el("p","离线阅读已关闭，部分数据未能清除。请检查手机存储后重试。","problem"));
-    if(!s.error&&(s.grant===null||initial==="waiting")){
-      action.disabled=!on;
-      const unsupported=on?"当前电脑端不支持保存会话记录，已收到的文件仍可离线查看。关闭后需先更新电脑端才能重新开启。":"请更新电脑端后再开启离线阅读。";
-      action.after(el("p",s.grant===null?unsupported:"请先连接电脑，再开启离线阅读。"));
-    }
+    settingsModal("离线阅读",intro,el("p",`会话最多保留 ${days} 天，授权提前过期时停止显示。`),privacy,list,copies,offlineFiles.shortcut(()=>policy(back)),hint,read,action);
+    syncPolicy(s);
     parentPage(back);
   }
   // Keep only recently used decoded pages, independently of disk capacity.
@@ -443,7 +454,7 @@ const historyCache=(()=>{
     if(!s?.enabled||!s.grant||!row||row.session!==args.session)
       return call(args);
     await s.ready;
-    if(s!==state||!s.enabled||s.error||!s.grant||!validTime(s.until))return call(args);
+    if(s!==state||!s.enabled||!computers.offlineReading(s.peer)||s.error||s.busy||!s.grant||!validTime(s.until))return call(args);
     // A fresh pairing needs no setup write. Save the index with the first
     // authorized page, after the local preference and host scope are known.
     const book=s.book??={grant:s.grant,until:s.until,rows:[]};
@@ -603,5 +614,5 @@ const historyCache=(()=>{
     }
     await older();
   }
-  return {mount,detach,scope,erase,clearAll,enable,request,shortcut,policy,refresh,titles};
+  return {mount,detach,scope,erase,request,shortcut,policy,refresh,titles};
 })();
