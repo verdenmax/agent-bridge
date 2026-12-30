@@ -1176,7 +1176,7 @@ $("agentMessages").addEventListener("toggle",e=>{
   if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
 },true);
 $("earlier").onclick=()=>loadEarlier();
-let liveAssistant=false,streamReady=false,flowPaused=false,flowHadReply=false,flowRevision=0;
+let liveAssistant=false,streamReady=false,flowPaused=false,flowReplyTurn,flowRevision=0;
 // Feed removes an assistant item independently of watch publishing its
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
@@ -1272,10 +1272,11 @@ function retiredOutput(item,events){
   if(finishedFlowTurn(item.turn))return true;
   // A start row, or a result with no output yet, cannot replace the only
   // visible command output. Tool IDs already include the turn on newer hosts.
+  const replied=flowReplyTurn===(item.turn??null);
   return toolPart(item)&&events?.some(e=>e.kind==="tool"&&e.id===item.id&&
     (!e.turn||!item.turn||e.turn===item.turn)&&
-    (flowHadReply&&e.output===item.text||
-     (flowHadReply||e.output)&&["done","failed","denied"].includes(e.status)));
+    (replied&&e.output===item.text||
+     (replied||e.output)&&["done","failed","denied"].includes(e.status)));
 }
 function reconcileFlow(events){
   const pane=$("flow");
@@ -1290,8 +1291,12 @@ function renderFlow(parts,trackReplies=false){
   else{streamedReplies.clear();endedFlowTurns.clear();++flowRevision;}
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
   const held=messageFiles.pressedAnchor(bottom&&end);
-  liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
-  flowHadReply=liveAssistant||flowHadReply&&parts.length>0;
+  // Polling may skip the empty frame between turns. A reply can retire
+  // only its own turn's tools. Legacy frames without a turn share null.
+  const reply=parts.findLast(p=>p.role==="assistant"&&p.text?.trim());
+  liveAssistant=!!reply;
+  if(reply)flowReplyTurn=reply.turn??null;
+  else if(!parts.length)flowReplyTurn=undefined;
   // Keep the stream's complete append baseline, but don't reinsert a command
   // already shown in history on every new chunk of the assistant's reply.
   const visible=parts.filter(p=>!retiredOutput(p,snapshot?.events));

@@ -1122,6 +1122,17 @@ async def check_composer(page):
             await tick(stream,{parts:[second]});check(true,1);
             renderFlow([]);
           }
+          // A poll can skip the empty frame between turns. A reply from
+          // the last turn must not erase the next command's only output.
+          snapshot=prior;draw(snapshot);
+          await tick(stream,{parts:[first]});
+          await tick(watch,{snapshot:{events:published.events}});
+          const nextOutput={...output,turn:"next"};
+          await tick(stream,{parts:[nextOutput]});await tick(stream,Error("OFFLINE"));
+          await tick(watch,{snapshot:{active_turn:"next",events:[...published.events,
+            {...tool,turn:"next",position:4,status:"done"}]}});
+          if(!$("flow").textContent.includes(nextOutput.text))throw Error("lost next turn's only command output");
+          renderFlow([]);snapshot=final;draw(snapshot);
           const running={...prior,events:[...prior.events,tool]};
           await tick(stream,frame);await tick(stream,Error("OFFLINE"));
           await tick(watch,{snapshot:running});
