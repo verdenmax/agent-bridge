@@ -2203,10 +2203,11 @@ function startedNextDraft(){
   return !!$("text").value||draftDialog&&$("modal").open||messageFiles.choosingPath()||
     mobile&&phone.recording();
 }
-function editingDraft(){
+function editingDraft({recoveringUpload=false}={}){
   // A picker can already belong to the next message before it returns a value.
+  // A read-only preview cannot start one. Task paths are checked above.
   return firstDraft||startedNextDraft()||selected.length||$("model").value||$("reviewer").value||
-    fileCheck||$("picker").onchange||$("fileViewer").open||$("choicePanel").open;
+    fileCheck||$("picker").onchange||(!recoveringUpload&&$("fileViewer").open)||$("choicePanel").open;
 }
 function setAttempt(session,r){
   // Keep unread text available without adding it to the next action's payload.
@@ -3845,7 +3846,7 @@ function finishOutgoing(r,late=false,lockedChoice){
     delete r.outgoing;
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.
-    const editing=late?editingDraft():startedNextDraft();
+    const editing=late?editingDraft({recoveringUpload:!!draft.local?.length}):startedNextDraft();
     // A resume receipt can replace the status later. Keep only the count
     // with the receipt, without retaining files or inspecting a new draft.
     if(draft.files&&(late||editing||!here))r.missingAttachments=draft.files;
@@ -3889,7 +3890,7 @@ function finishOutgoing(r,late=false,lockedChoice){
       // An archive can still list the model the resumed engine refused.
       // Reuse the verified live binding, only for this untouched draft.
       if(refused&&choice.binding&&current.state==="history"&&r.draftSource===current.session&&
-         !document.querySelector("dialog[open]")&&attempts.get(r.session)===r){
+         !document.querySelector("dialog[open]:not(#fileViewer)")&&attempts.get(r.session)===r){
         // The resume response itself verifies this binding until the first
         // newer roster. A newer list that omits the row always wins.
         const live=roster.find(row=>row.session===r.session)||
@@ -4092,6 +4093,7 @@ async function submit(op,reply){
     if(r.accepted&&currentFollowup(r))draw(snapshot);
     if(returnToDraft&&guard===version)keyboardTask=version;
     controls();
+    return newerDraft;
   }
   let linked=null,listed;
   // Validation, binding and uploading yield to other clients. A removed project
@@ -4251,18 +4253,37 @@ async function submit(op,reply){
           writeAtStart,grant,origin,binding:linked,listed,resumeGrant};
       }
     }
-    finish();
+    const newDraft=finish();
     // A refused ACP request may still announce a new permission mode.
     // Only the resumed binding can show or confirm it. Never resubmit.
     const rejectedAcp=linked?.engine==="antigravity"&&sameDraft&&r.failed&&!r.check&&
       !["DENIED","WRITER_BUSY","STALE_BINDING"].includes(r.rejection);
-    if(linked&&(rejectedModel||rejectedAcp)&&(!resumeGrant||resumeGrant===grantKey(catalog))){
+    if(linked&&!newDraft&&(rejectedModel||rejectedAcp)&&(!resumeGrant||resumeGrant===grantKey(catalog))){
       openRejectedResume(linked,source,rejectedModel,returnToDraft);
     }
     if(r.generation===cycle)refresh();
   }
 }
 function openRejectedResume(linked,source,rejectedModel,returnToDraft=false){
+  const viewer=$("fileViewer");
+  if(viewer.open){
+    // select() disposes the preview. Keep the choice blocked on the log
+    // until the reader exits the entire preview, including nested files.
+    if(rejectedModel){rejectedSelection=true;controls();}
+    const id=version,scope=watchScopeRevision,listed=rosterRead,text=$("text").value;
+    const record=attempts.get(source.session);
+    viewer.addEventListener("close",function afterPreview(){
+      if(viewer.open)return;
+      viewer.removeEventListener("close",afterPreview);
+      if(id!==version||scope!==watchScopeRevision||!sessionReady()||document.querySelector("dialog[open]")||
+         record?.draftSource!==current.session||attempts.get(current.session)!==record||
+         attempts.get(linked.session)!==record||$("text").value!==text)return;
+      const live=roster.find(row=>row.session===linked.session)||(listed===rosterRead&&linked);
+      if(live?.managed&&pinBinding(live)===pinBinding(linked)&&(!rejectedModel||live.actions.includes("models")))
+        openRejectedResume(live,current,rejectedModel);
+    });
+    return;
+  }
   const files=selected,choice=$("model").value,level=$("effort").value,policy=$("reviewer").value;
   selected=[];
   select({...linked,title:linked.title||source.title},{resuming:!!source.thread_ref&&!!snapshot?.events.length});

@@ -1245,7 +1245,6 @@ async def check_lost_close(b,link,browser,*,revisit=None):
         await page.get_by_role("button",name="查看已断开任务的草稿").click()
         await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
         assert not await b.call("list")
-        if revisit=="before":return
         # Exercise the same late refusal on an existing task and on the
         # first message sent to a new binding from the reopened log.
         if revisit:
@@ -1261,6 +1260,44 @@ async def check_lost_close(b,link,browser,*,revisit=None):
         await page.locator('[data-model="gpt-5.5"]').click()
         await page.locator("#effortRange").press("End")
         await page.keyboard.press("Escape")
+        if revisit=="before":
+            # Reading the upload while checking its receipt is not a new draft.
+            # Stay in the preview until Back, then review the refused live model.
+            await page.locator("#attach").click()
+            async with page.expect_file_chooser() as pick:
+                await page.get_by_text("添加图片或文件",exact=True).click()
+            await (await pick.value).set_files(dict(name="note.txt",mimeType="text/plain",buffer=b"note body"))
+            await expect(page.locator("#attachments .chip")).to_contain_text("note.txt")
+            writes,checked,release_status=[],asyncio.Event(),asyncio.Event()
+            async def late_refusal(route):
+                body=route.request.post_data_json
+                if body["op"]=="send":
+                    writes.append(body)
+                    return await route.abort()
+                if body["op"]!="status" or body["id"]!=writes[0]["id"]:return await route.fallback()
+                checked.set()
+                await release_status.wait()
+                await route.fulfill(json=dict(ok=True,data=dict(state="rejected",detail="BAD_EFFORT")))
+            await page.route("**/rpc",late_refusal)
+            try:
+                await page.locator("#send").click()
+                await page.locator("#receipt").get_by_text("查询状态").click()
+                await asyncio.wait_for(checked.wait(),6)
+                await page.locator("#outgoing .fileOpen").click()
+                await expect(page.locator("#fileBody")).to_contain_text("note body")
+            finally:
+                release_status.set()
+            await expect(page.locator("#outgoing")).to_be_hidden()
+            await expect(page.locator("#fileViewer")).to_be_visible()
+            await page.keyboard.press("Escape")
+            await expect(page.locator("#text")).to_have_value("历史页的新草稿")
+            await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=writes[0]["session"])
+            await expect(page.locator("#model")).to_have_value("gpt-5.5")
+            await expect(page.locator("#effort")).to_have_value("xhigh")
+            await expect(page.locator("#send")).to_be_disabled()
+            await expect(page.locator("#receipt")).to_contain_text("原消息的 1 个附件未保留")
+            assert len(writes)==1 and writes[0]["attachments"] and writes[0]["effort"]=="xhigh"
+            return
         sent,reply=asyncio.get_running_loop().create_future(),asyncio.Event()
         async def refuse(route):
             body=route.request.post_data_json
