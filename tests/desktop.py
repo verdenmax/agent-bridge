@@ -1400,7 +1400,7 @@ async def busy_history(b,root,key,prior):
     assert user["text"]=="my question" and user["timestamp"]=="2026-10-09T12:23:01Z"
     assert answer["text"]=="checking" and answer["usage"]["input_tokens"]==15
     assert call["status"]=="done" and call["output"]=="ok" and call["exit_code"]==0
-    assert error["role"]=="system" and "engine failed" in error["text"]
+    assert error["role"]=="system" and "错误" in error["text"] and "engine failed" not in str(page)
     assert "secret" not in str(page) and "private binary" not in str(page)
     details=(await b.call("tool-detail",key,call["id"]))["text"]
     assert "echo ok" in details and "secret" not in details
@@ -1414,6 +1414,25 @@ async def busy_history(b,root,key,prior):
     head=await b.call("transcript",key,"--before",str(tail["before"]))
     tool,=[e for e in head["events"]+tail["events"] if e["kind"]=="tool"]
     assert tool["status"]=="done" and tool["name"]=="run_command" and tool["output"]=="ok"
+    # Untyped mirror links stay in place, but can never expose local paths.
+    link=dict(uri="file:///INTERNAL_TEST/photo",mime_type="image/png")
+    media=[link,dict(data="iVBORw0KGgo=",mime_type="image/png"),dict(uri=" "),link]
+    log.write_text(step(0,"USER_INPUT",content="C:/visible",media=media)+
+        step(1,"PLANNER_RESPONSE",media=media,tool_calls=[dict(name="chart",id="img")])+
+        step(2,"GENERIC",tool_call_id="img",media=media,status="DONE")+
+        step(3,"SYSTEM_MESSAGE",content="INTERNAL_TEST")+
+        step(4,"ERROR_MESSAGE",error={"message":"INTERNAL_TEST"})+
+        step(5,"CONTEXT_CHECKPOINT")+step(6,"PLANNER_RESPONSE",media=[link]*13))
+    page=await b.call("transcript",key)
+    assert page["mirror_format"]==2 and "INTERNAL_TEST" not in str(page)
+    user,model,tool,error,checkpoint,many=page["events"]
+    assert user["text"]=="C:/visible" and model["text"]==""
+    assert "错误" in error["text"] and "压缩" in checkpoint["text"]
+    for row in (user,model,tool):
+        left,image,right=row["attachments"]
+        assert left==right=={"unavailable":True} and image["mime"]=="image/png"
+    assert len(many["attachments"])==12 and many["truncated"]
+    assert "INTERNAL_TEST" not in str(await b.call("tool-detail",key,tool["id"]))
     # The local mirror can outgrow the managed in-memory timeline.
     log.write_text("".join(step(i,"USER_INPUT",source="USER_EXPLICIT",content=str(i)) for i in range(1140)))
     found=[]

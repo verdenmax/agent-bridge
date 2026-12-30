@@ -4506,9 +4506,11 @@ async def check_acp_history(b, link, browser):
         await expect(page.locator("#writerMessage")).to_contain_text("本地只读")
         await expect(page.locator("#messages")).to_contain_text("local question")
         with log.open("a") as f:
-            f.write(json.dumps(dict(step_index=1,type="PLANNER_RESPONSE",content="local answer"))+"\n")
+            f.write(json.dumps(dict(step_index=1,type="PLANNER_RESPONSE",content="local answer",
+                                    media=[dict(uri="file:///private-test",mime_type="image/png")]))+"\n")
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("local answer")
+        await expect(page.locator("#messages")).to_contain_text("附件不可用")
         await expect(page.locator("#send")).to_be_disabled()
         log.unlink()
         await expect(page.locator("#forkWriter")).to_be_visible()
@@ -4922,6 +4924,11 @@ async def offline_history(b,link):
             stored.update(originals)
             assert not transfers
             files.update(pages)
+            # A pre-filter Antigravity page must never return on an offline boot.
+            legacy=json.loads(files[-1])
+            legacy["rows"].append(dict(head,engine="antigravity",session="log-agy-"+"a"*32,slot=990))
+            files[990]=files[head["slot"]]
+            files[-1]=json.dumps(legacy)
             # Keep storage unavailable through automatic retries. A manual
             # read after recovery must not require clearing local copies.
             fail_index=True
@@ -4932,6 +4939,8 @@ async def offline_history(b,link):
             fail_index=False
             await app.get_by_role("button",name="重新读取本机记录").click()
             await expect(app.locator("#cacheUsage")).to_have_text(re.compile(r"已保存 1 个会话 · 已用 [1-9]\d*/1024 页"))
+            async with asyncio.timeout(5):
+                while files.get(990) or "log-agy-" in files[-1]:await asyncio.sleep(.05)
             await expect(app.get_by_role("button",name="离线历史",exact=True)).to_have_count(0)
             await app.locator("#close").click()
             await app.locator("#showSessions").click()

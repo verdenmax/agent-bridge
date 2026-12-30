@@ -144,14 +144,37 @@ fn attach(row: &mut Value, part: Value) {
 }
 
 pub(super) fn media(row: &mut Value, blocks: &Value) {
-    for item in blocks.as_array().into_iter().flatten().take(64) {
+    collect(row, blocks, false);
+}
+
+pub(super) fn mirror_media(row: &mut Value, blocks: &Value) {
+    collect(row, blocks, true);
+}
+
+fn collect(row: &mut Value, blocks: &Value, mirror: bool) {
+    let Some(items) = blocks.as_array() else {
+        return;
+    };
+    if items.len() > 64 {
+        row["truncated"] = json!(true);
+    }
+    for item in items.iter().take(64) {
         let block = if item["type"] == "content" {
             &item["content"]
         } else {
             item
         };
-        if let Some(part) = attachment(block) {
+        // The CLI mirror also uses untyped {uri,mime_type} entries.
+        // A URI is evidence of an attachment only, never a read capability.
+        let link = mirror && block["uri"].as_str().is_some_and(|s| !s.trim().is_empty());
+        if let Some(part) = attachment(block).or_else(|| link.then(|| json!({"unavailable":true})))
+        {
             attach(row, part);
+            if row["truncated"] == true
+                && row["attachments"].as_array().is_some_and(|a| a.len() >= 12)
+            {
+                break;
+            }
         }
     }
 }

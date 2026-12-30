@@ -468,7 +468,10 @@ const historyCache=(()=>{
       if(!Array.isArray(book.rows)||book.rows.length>slots||new Set(book.rows.map(r=>r.slot)).size!==book.rows.length||
         book.rows.some(r=>!Number.isInteger(r.slot)||r.slot<0||r.slot>=slots))throw Error("DEVICE_STORAGE");
       for(const item of book.rows)item.seq=0;
-      s.book=book;retire(s,[]);expire(s);
+      // Legacy local Antigravity pages could include internal system context.
+      // Retire only affected histories, preserving drafts and unrelated tasks.
+      const outdated=book.rows.filter(r=>r.session?.startsWith("log-agy-")&&r.mirrorFormat!==2);
+      s.book=book;retire(s,outdated);expire(s);
       syncSavedTitles(s,s.known);
       // A title selected during a storage failure has no saved events.
       // Keep its verified reconnect eligible when the index retry succeeds.
@@ -751,6 +754,7 @@ const historyCache=(()=>{
       page.events=JSON.parse(json(saved)).concat(page.events);
     }
     if(page.writer_busy&&!page.events.length)return result;
+    if(page.history_source==="local"&&page.mirror_format!==2)return result;
     // Read at most one extra slot on explicit page-back, never on a watch.
     if(op==="transcript"&&before!=null&&page.before!=null&&active()){
       const parent=book.rows.find(r=>same(r,key)&&r.next===before);
@@ -767,6 +771,7 @@ const historyCache=(()=>{
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
         const hints=before===null?{pinned:reader.pinned,updated:page.updated||reader.updated,
           thread_origin:threadOrigin(reader)??old?.thread_origin}:{};
+        if(row.session.startsWith("log-agy-"))hints.mirrorFormat=2;
         remember(s,book,{...key,...hints,origin,before,next:page.before??null,title:cacheTitle(title),seq},page.events,page.event_version);
       }
     }

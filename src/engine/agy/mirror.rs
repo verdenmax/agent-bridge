@@ -229,7 +229,7 @@ impl Mirror {
         for (offset, step) in steps.into_iter().rev() {
             history.add(&row.key, offset, &step);
         }
-        let mut page = json!({"writer_busy":true,"history_source":"local","events":history.rows,
+        let mut page = json!({"writer_busy":true,"history_source":"local","mirror_format":2,"events":history.rows,
             "before":next,"partial":missing || next.is_some(),"history_incomplete":missing});
         if let Some(usage) = history.usage {
             page["usage"] = usage;
@@ -321,7 +321,7 @@ impl History {
                 ) =>
             {
                 let mut message = text_event("user", user_body(text));
-                content::media(&mut message, &step["media"]);
+                content::mirror_media(&mut message, &step["media"]);
                 self.rows.push(message);
             }
             "PLANNER_RESPONSE" | "MODEL_RESPONSE" => {
@@ -341,7 +341,7 @@ impl History {
                     self.usage = Some(usage.clone());
                 }
                 let mut message = text_event("assistant", text);
-                content::media(&mut message, &step["media"]);
+                content::mirror_media(&mut message, &step["media"]);
                 if !text.is_empty() || message["attachments"].is_array() {
                     let id = step["response_id"]
                         .as_str()
@@ -410,8 +410,12 @@ impl History {
                 if let Some(code) = step["exit_code"].as_i64() {
                     event["exit_code"] = json!(code);
                 }
-                content::media(&mut event, &step["media"]);
-                let event = native(event, step);
+                content::mirror_media(&mut event, &step["media"]);
+                // Tool detail is a separate projection. Do not send the original
+                // media list (including local URIs) through that channel.
+                let mut record = step.clone();
+                record.as_object_mut().unwrap().remove("media");
+                let event = native(event, &record);
                 if let Some(i) = paired {
                     let old = &mut self.rows[i];
                     merge_tool(old, &event);
@@ -423,23 +427,14 @@ impl History {
                 }
             }
             "ERROR" | "ERROR_MESSAGE" => {
-                let reason = step["error"]["message"]
-                    .as_str()
-                    .or_else(|| step["error"].as_str())
-                    .unwrap_or(text);
-                self.rows.push(text_event(
-                    "system",
-                    if reason.is_empty() {
-                        "引擎报告错误"
-                    } else {
-                        reason
-                    },
-                ));
+                // Never export free-form engine diagnostics or local paths.
+                self.rows
+                    .push(text_event("system", prompt_failure(&step["error"])));
             }
             "CHECKPOINT" | "CONTEXT_CHECKPOINT" => {
                 self.rows.push(text_event("system", "已压缩上下文"))
             }
-            "SYSTEM_MESSAGE" if !text.is_empty() => self.rows.push(text_event("system", text)),
+            "SYSTEM_MESSAGE" => (),
             _ => (),
         }
         for (i, e) in self.rows[start..].iter_mut().enumerate() {
