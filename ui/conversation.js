@@ -724,8 +724,9 @@ function taskButton(r,log){
   b.onclick=()=>openTask(b.task);
   b.dataset.session=r.session;b.dataset.thread=threadKey(r);
   const body=el("div");
-  const info=el("small");
-  info.append(el("span",null,"taskInfo"),el("span",null,"taskWhen"));
+  const info=el("small"),summary=el("span",null,"taskSummary");
+  summary.append(el("span",null,"taskPlace"),el("span",null,"taskInfo"));
+  info.append(summary,el("span",null,"taskWhen"));
   body.append(el("b"),info);
   b.append(badge(r.engine),body);
   return b;
@@ -824,12 +825,13 @@ function taskMarkers(rows){
         known.push({r,date,day,kind:origin.forked?"分支":"原会话"});
       }
       for(const {r,date,day,kind} of known){
-        const time=days.get(day)>1?clocks.time.format(date):"";
-        const stamp=kind+" · "+day+(time?" "+time:"");
-        hints.set(r,{stamp,cut:stamp.length-(time||day).length,suffix:time?" 创建":"创建"});
+        const time=days.get(day)>1?" "+clocks.time.format(date):"";
+        const numeric=date.getFullYear()===year?clocks.day:clocks.date;
+        const short=kind+" "+numeric.format(date)+time;
+        hints.set(r,{full:kind+" · "+day+time,short,cut:time?short.length-time.length+1:kind.length+1});
       }
       // Legacy rows may still be distinguishable by their visible timestamp.
-      for(const same of duplicates(peers,r=>hints.get(r)?.stamp??clockLabel(taskTime(r))))
+      for(const same of duplicates(peers,r=>hints.get(r)?.full??clockLabel(taskTime(r))))
         sessionMarkers(same,codes);
     }
     for(const r of group)markers.set(r.session,{place:places?.get(r.project),code:codes.get(r.session),origin:hints.get(r)});
@@ -840,6 +842,22 @@ function taskMarkers(rows){
     if(cut)markers.set(r.session,{...markers.get(r.session),cut});
   }
   return markers;
+}
+// Let the available row width select the date format without measuring
+// each task on every poll. Preserve the pressed text node in WebKit.
+function syncTaskInfo(field,origin,detail){
+  if(field.origin===origin?.full&&field.detail===detail)return;
+  field.origin=origin?.full;field.detail=detail;
+  if(!origin){
+    field.textContent=detail;
+    return;
+  }
+  const full=el("span",origin.full,"taskOrigin");
+  full.append(el("span","创建","creationLabel"));
+  const brief=el("span",null,"taskBrief");
+  syncTaskTitle(brief,origin.short,origin.cut);
+  field.replaceChildren(full,brief);
+  if(detail)field.append(" · "+detail);
 }
 function taskEntries(list,markers,panel){
   const previous=new Map(Array.from(list.children,b=>[b.dataset.session,b]));
@@ -856,10 +874,10 @@ function taskEntries(list,markers,panel){
       r.desktop_running||r.state!=="history"&&!actionable(r)?"仅查看":"";
     const source=r.local?r.source:log?"":connectionSource(r),pinned=r.pinned;
     const shared=panel?.marker(r.session),local=markers.get(r.session);
-    const marker=shared?.code||local?.code,place=shared?.place||local?.place;
+    const marker=shared?.code||local?.code,place=shared?.place||local?.place||project;
     const origin=shared?.origin||local?.origin;
     const cut=local?.cut||shared?.cut;
-    const label=json([marker,place,origin,cut,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
+    const label=json([marker,place,origin,cut,title,state,source,r.project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
       // Collision hints share the metadata line. Live updates can add or
@@ -869,34 +887,21 @@ function taskEntries(list,markers,panel){
         if(!b.taskCode){
           b.taskCode=el("span",null,"taskCode");
           b.taskCode.append(el("bdi"));
-          meta.prepend(b.taskCode);
+          meta.querySelector(".taskSummary").append(b.taskCode);
         }
         syncPlainText(b.taskCode.firstChild,marker);
       }else if(b.taskCode){b.taskCode.remove();b.taskCode=null;}
-      if(place){
-        if(!b.taskPlace){
-          b.taskPlace=el("span",null,"taskPlace");
-          meta.insertBefore(b.taskPlace,meta.querySelector(".taskInfo"));
-        }
-        syncPlainText(b.taskPlace,place);
-      }else if(b.taskPlace){b.taskPlace.remove();b.taskPlace=null;}
-      // Reserve the last part of the creation stamp or short code before
-      // optional context. Keep its full text for the title and screen readers.
-      const info=(origin?[origin.suffix,state,r.local&&source]:[state,source,!place&&(project||(!log&&names[r.engine]))]).filter(Boolean).join(" · ");
+      const detail=(origin?[state,r.local&&source]:[state,source,!place&&!log&&names[r.engine]]).filter(Boolean).join(" · ");
+      syncTaskInfo(meta.querySelector(".taskInfo"),origin,detail);
       meta.classList.toggle("hasOrigin",!!origin);
       const stamp=clockLabel(time);
       syncTaskTitle(b.querySelector("b"),title,cut);
-      const detail=meta.querySelector(".taskInfo");
-      if(origin){
-        if(!detail.firstElementChild)detail.prepend(el("span"));
-        syncTaskTitle(detail.firstElementChild,origin.stamp,marker?undefined:origin.cut);
-      }else detail.firstElementChild?.remove();
-      // WebKit also keeps the hit-tested text node during a press.
-      for(const [field,text] of [[detail,info],[meta.querySelector(".taskWhen"),stamp&&info&&!origin?" · "+stamp:stamp]]){
-        if(field.lastChild?.nodeType!==Node.TEXT_NODE)field.append(text);
-        else if(field.lastChild.data!==text)field.lastChild.data=text;
+      for(const [tag,text] of [[".taskPlace",place||""],[".taskWhen",stamp&&(place||detail)&&!origin?" · "+stamp:stamp]]){
+        const field=b.querySelector(tag);
+        if(!field.firstChild)field.textContent=text;
+        else if(field.firstChild.data!==text)field.firstChild.data=text;
       }
-      b.title=[title,origin&&origin.stamp+origin.suffix,marker,!log&&names[r.engine],source,r.project,clockLabel(time,true)].filter(Boolean).join(" · ");
+      b.title=[title,r.project,origin&&origin.full+"创建",marker,!log&&names[r.engine],state,source,clockLabel(time,true)].filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){
         const pin=el("i",null,"pinMark");
