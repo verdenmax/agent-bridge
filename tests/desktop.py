@@ -403,6 +403,20 @@ async def workspace(b,root,session,other,peer,remote):
     assert [frame["call_id"] for frame in frames]==["z","z"]
     assert "PRIVATE" in full and frames[1]["output"]==output
     assert "PRIVATE" not in (await remote("tool-detail",key,tool_id))["text"]
+    # Imported standalone records have no call ID. Equal records stay
+    # distinct, and an unlabelled result must never join a nearby input.
+    search=log("response_item",type="web_search_call",action={"query":"lookup"})
+    loose=log("response_item",type="function_call",name="read",arguments="{}")
+    loose+=log("response_item",type="function_call_output",output="independent")
+    path.write_text(data+search*2+loose)
+    items=(await remote("transcript",key))["events"][-4:]
+    assert len({e["id"] for e in items})==4 and all(e["status"]=="unknown" for e in items)
+    assert [e["name"] for e in items[:3]]==["web_search","web_search","read"]
+    for row,kind in zip(items,["web_search_call"]*2+["function_call","function_call_output"],strict=True):
+        raw=json.loads((await remote("tool-detail",key,row["id"]))["text"])
+        assert [r["type"] for r in raw]==[kind]
+    path.write_text(data+search.replace("lookup","edited")+search+loose)
+    await remote("tool-detail",key,items[0]["id"],error="NO_HISTORY")
     # Place the tool result on the 96th row. Its call must stay with it across the page edge.
     tail=log("response_item",type="message",role="user",content=[{"text":"tail"}])
     path.write_text(data+tail*95)

@@ -391,7 +391,7 @@ const phone=(()=>{
     row.ontoggle=()=>{
       if(!row.open||row.childElementCount!==1)return;
       const parts=toolPreview(e,view);
-      if(e.record||!parts.length)parts.push(el("p","完整记录需联网后在原会话中查看。","drawerHint"));
+      if(hasToolRecord(e)||!parts.length)parts.push(el("p","完整记录需联网后在原会话中查看。","drawerHint"));
       row.append(...parts);
     };
     return row;
@@ -405,7 +405,7 @@ const phone=(()=>{
     if(child)parts.push(child);
     parts.push(...toolPreview(e,view,body,{linkQueries:true}));
     if(e.status==="unreported")parts.push(el("p","本轮已中断，未收到这次调用的结果。","drawerHint"));
-    if(e.record)parts.push(recordButton(body,session,source));
+    if(hasToolRecord(e))parts.push(recordButton(body,session,source));
     else if(!parts.length)parts.push(el("p","没有可查看的详情。请检查电脑端工作区权限。"));
     if(body){
       $("dialogTitle").textContent=view.title;

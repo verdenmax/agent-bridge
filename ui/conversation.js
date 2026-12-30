@@ -2669,6 +2669,8 @@ function toolSummary(title,tools,interrupted){
     if(interrupted)title.append(el("small","已中断","interrupted"));
   }
 }
+// Older hosts can provide a record digest without an ID for tool_detail.
+const hasToolRecord=e=>e.record&&typeof e.id==="string"&&e.id.length>0;
 function recordButton(parent,session,source){
   return parent?.querySelector(":scope > .toolRecord")||
     button("查看工具记录",mobile?"toolRecord border wide":"toolRecord quiet",()=>{
@@ -2687,8 +2689,9 @@ function decodeTool(value){
 }
 function describeTool(e){
   const input=decodeTool(e.input), args=decodeTool(input?.arguments)??input;
-  const action=input?.action||args, name=e.name||"工具调用";
-  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已",unreported:"未返回结果 · "})[e.status]||"";
+  const action=input?.action||args, name=e.name;
+  const status=({running:"正在",failed:"失败 · ",denied:"已拒绝 · ",done:"已",unreported:"未返回结果 · ",unknown:"状态未知 · "})[e.status]||"";
+  if(!name)return {title:"工具调用",icon:"tool",label:status?status+"调用工具":"工具调用"};
   // A clipped JSON fragment is neither a shell command nor a search query.
   const fragment=e.truncated&&typeof args==="string"&&(args===e.input||args===input?.arguments);
   const command=args?.cmd??args?.command??(typeof args==="string"?args:"");
@@ -2793,6 +2796,8 @@ function toolPreview(e,view,owner,{linkQueries=false}={}){
     updateRows(meta,lines);
     parts.push(meta);
   }
+  if(!parts.length&&e.record&&!hasToolRecord(e))
+    parts.push(el("p","缺少调用编号，无法查看完整记录。","drawerHint"));
   return parts;
 }
 // Progress often changes only the output. Preserve the pressed label and
@@ -2831,7 +2836,7 @@ function toolCard(event,open,thread=current,previous){
   const child=childLink(event,thread,box);
   if(child)parts.push(child);
   parts.push(...toolPreview(event,description,box));
-  if(event.record)parts.push(recordButton(box,session,box));
+  if(hasToolRecord(event))parts.push(recordButton(box,session,box));
   else if(parts.length===1)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
   return box;
@@ -2858,10 +2863,7 @@ function toolRecord(session,call,cursor,raw=false){
         page=await read(cursor());
       }
       if(!active())return;
-      if(offset&&revision!==page.revision){
-        offset=0;
-        throw Error("工具记录已更新，请重试以读取最新版本");
-      }
+      if(offset&&revision!==page.revision)throw Error("BAD_CURSOR");
       const first=!offset;
       if(first)content.replaceChildren();
       revision=page.revision;offset=page.next;content.append(page.text);
@@ -2879,7 +2881,14 @@ function toolRecord(session,call,cursor,raw=false){
     }catch(e){
       if(!active())return;
       if(mobile&&e.message==="DENIED"){dismiss();return recheckGrant();}
-      $("dialogError").textContent=e.message==="NO_HISTORY"?"当前页未找到这条工具记录，请重试或从原调用重新打开。":failure(e);
+      // A shorter record or a new UTF-8 boundary can invalidate the
+      // offset before the host has a chance to return the new revision.
+      if(offset&&e.message==="BAD_CURSOR"){
+        offset=0;
+        $("dialogError").textContent="工具记录已变化，请重试以从头读取。";
+      }else if(e.message==="BAD_CURSOR"||e.message==="NO_HISTORY"){
+        $("dialogError").textContent="当前页未找到这条工具记录，请重试或从原调用重新打开。";
+      }else $("dialogError").textContent=failure(e);
       more.textContent="重试";
     }
   }

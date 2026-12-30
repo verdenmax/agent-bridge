@@ -2395,6 +2395,21 @@ async def check_composer(page):
           if(box.querySelector(".part pre").textContent!==expected||box.querySelector("button").ariaLabel!==label)
             throw Error("lossy command preview");
         }
+        // A native record can have a digest even when the engine omitted
+        // the call ID. Its visible input is still readable and copyable.
+        for(const [id,input] of [[null,"sample"],["",""]]){
+          const event={kind:"tool",status:"unknown",id,record:"digest",input};
+          const row=toolCard(event,true);
+          if(mobile)row.click();
+          const view=mobile?$("dialogBody"):row;
+          if(view.querySelector(".toolRecord")||!(mobile?row:row.firstElementChild).textContent.includes("状态未知")||
+             (input?view.querySelector("pre")?.textContent!==input||!view.querySelector(".copyPart"):
+               !view.textContent.includes("缺少调用编号")))
+            throw Error("unidentified tool offered a broken lookup or lost its preview");
+          if(mobile)dismiss();
+        }
+        if(!describeTool({name:"exec_command",status:"unknown"}).label.includes("状态未知"))
+          throw Error("a tool name does not establish its outcome");
         // Keep the same selection, scroll and keyboard target as output grows,
         // both in the transcript and in a request that references the tool.
         for(const approval of [false,true]){
@@ -2472,13 +2487,19 @@ async def check_composer(page):
             draw({events:[tail],before:52});
             if(!$("previous").contains(source))throw Error("tool did not move to older history");
           }
-          response={text:"changed",next:null,revision:"b"};await more.onclick();
+          // A shorter revision can invalidate the byte offset before the
+          // host can return its new revision. Both cases need a fresh read.
+          response=approval?Error("BAD_CURSOR"):{text:"changed",next:null,revision:"b"};await more.onclick();
           if(calls.at(-1).before!==52||calls.at(-1).offset!==512)throw Error("stale cursor after moving tool");
-          if(!content.textContent.startsWith("details")||more.hidden)throw Error("combined tool revisions");
+          if(!content.textContent.startsWith("details")||more.hidden||!$("dialogError").textContent.includes("从头"))
+            throw Error("combined tool revisions or lost retry");
           response={text:"latest\\n".repeat(120),next:512,revision:"b"};await more.onclick();
-          if(calls.at(-1).offset!==0||content.scrollTop||!content.textContent.startsWith("latest"))
+          if(calls.at(-1).offset!==0||calls.at(-1).before!==52||content.scrollTop||!content.textContent.startsWith("latest"))
             throw Error("retry skipped the new beginning");
+          response=Error("OFFLINE");await more.onclick();
           response={text:"tail",next:null,revision:"b"};await more.onclick();
+          if(calls.at(-1).offset!==512||$("dialogError").textContent||content.textContent!=="latest\\n".repeat(120)+"tail")
+            throw Error("transport retry lost the first part");
           const raw=$("modal").querySelector(".recordActions .quiet");
           if(!more.hidden||raw.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2))||
              Math.abs(initial-closeTop())>1)throw Error("last tool page displaced actions");

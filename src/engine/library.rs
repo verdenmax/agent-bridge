@@ -2383,6 +2383,16 @@ fn read_since(
     for mut v in blocks.into_iter().rev().flat_map(|(_, rows)| rows) {
         if let Some(start) = v["id"].as_str().and_then(|id| tools.pairs.get(id)) {
             v["id"] = json!(start);
+        } else if v["kind"] == "tool"
+            && v["id"].is_null()
+            && v["_native"].is_array()
+            && let Some(position) = v["position"].as_str()
+        {
+            // Give a standalone archive record a read handle only after
+            // pairing. A missing call ID never links inputs to outputs.
+            let fingerprint = digest(serde_json::to_vec(&v["_native"])?);
+            v["id"] = json!(binding("record", position, &fingerprint));
+            v["record"] = json!(fingerprint);
         }
         push(&mut events, v)
     }

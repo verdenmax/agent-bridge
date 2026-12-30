@@ -938,10 +938,11 @@ pub fn text_event(role: &str, s: &str) -> Value {
     v
 }
 pub fn tool(id: &Value, name: &Value, status: &str) -> Value {
-    if !id.is_string() {
-        return json!({"kind":"tool","status":"unknown"});
-    }
-    json!({"kind":"tool","id":clean(id.as_str().unwrap()),"name":name.as_str().map(clean),"status":status})
+    let name = name.as_str().map(clean);
+    let Some(id) = id.as_str().filter(|id| !id.is_empty()) else {
+        return json!({"kind":"tool","name":name,"status":"unknown"});
+    };
+    json!({"kind":"tool","id":clean(id),"name":name,"status":status})
 }
 /// Limit the view before it reaches any transport. Never expose credential fields.
 fn scrub(v: &Value, depth: u8) -> Value {
@@ -1182,6 +1183,7 @@ pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
                 }
                 if let Some(raw) = obj.remove("_native")
                     && details
+                    && !obj.contains_key("record")
                 {
                     obj.insert(
                         "record".into(),
