@@ -205,7 +205,14 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           let blob=snapshot?snapshot.blob:await reader.prefix(32768,live);
           if(!blob||!live())return;
           const total=reader.size;
-          if(binary&&total>blob.size&&total<=limit){
+          // A background excerpt must not queue a whole illustrated
+          // document ahead of a click. The viewer and the card can reuse
+          // ranges for this version, each with its own authorization check.
+          if(!mobile&&f.path&&catalog?.file_policy?.ranges&&reader.group&&total>768*1024&&
+             total<=limit&&/\.(docx|pptx)$/i.test(f.name)){
+            version=reader.version;
+            blob=reader.group();
+          }else if(binary&&total>blob.size&&total<=limit){
             const tail=await reader.read(blob.size,total-blob.size,live);
             blob=new Blob([blob,tail]);
           }

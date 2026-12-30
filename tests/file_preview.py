@@ -779,7 +779,7 @@ async def preview_contract(pc,app,device,capture):
             await expect(toggle).to_be_focused()
         await close.click()
         # Native selection must cross paint boundaries in minified data.
-        compact="0"*8189+"BridgeFindValue"+"1"*65536
+        compact="中文\t"+"0"*8186+"BridgeFindValue"+"1"*65536
         await show("单行.txt",compact.encode())
         await expect(source).to_be_visible()
         assert await source.text_content()==compact
