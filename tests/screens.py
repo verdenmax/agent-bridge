@@ -4016,7 +4016,20 @@ async def offline_history(b,link):
             # The mobile library can jump to an uncached page. Neither the
             # outline nor the historical window may replace the cached head.
             await app.locator("#outlineButton").tap()
-            await app.locator(".outlineEntry").filter(has_text="Cached message 0.").tap()
+            await app.locator(".outlineSearch input").fill("Cached message 0.")
+            # A landscape keyboard must leave a tappable match and keep
+            # the navigation controls clear of the title and folder.
+            portrait=app.viewport_size
+            await app.set_viewport_size({"width":650,"height":155})
+            match=app.locator(".outlineEntry").filter(has_text="Cached message 0.")
+            await expect(match).to_be_in_viewport(ratio=.95)
+            await match.tap()
+            await expect(app.locator("#jumpWindow")).to_be_visible()
+            await app.set_viewport_size({"width":650,"height":175})
+            await app.locator("#text").focus()
+            await app.locator("#commands").tap(trial=True)
+            await app.locator("#taskFolder").tap(trial=True)
+            await app.set_viewport_size(portrait)
             await expect(app.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
             await app.locator("#jumpBack").tap()
             await expect(app.locator("#previous .msg")).to_have_count(0)

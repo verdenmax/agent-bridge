@@ -2020,6 +2020,15 @@ body:not(.mobile) #outlinePanel{position:absolute;z-index:4;right:37px;bottom:8p
 #jumpIndex{font-variant-numeric:tabular-nums;color:var(--secondary)}
 #jumpBar #jumpBack{border-inline-end:1px solid var(--line);border-radius:18px 0 0 18px}
 .mobile #jumpBar button{min-width:44px;min-height:44px}
+/* The keyboard, approvals or a growing draft can leave less than one
+   control row. Keep the selected page, without covering the header. */
+.mobile .latestAnchor[data-short] :is(#outlineButton,#jumpBar,#latest){display:none}
+.mobile .latestAnchor[data-short] #jumpWindow{padding-bottom:0}
+@container phoneScreen (max-height:210px){
+  /* The first resize notification can arrive after the next touch. */
+  .mobile header{z-index:2;background:var(--canvas)}
+  .mobile .latestAnchor:has(~#footer:not([hidden])) :is(#outlineButton,#jumpBar,#latest){display:none}
+}
 .jumpTarget:focus{outline:none}
 .jumpTarget>.copy>:is(.bubble,.replyFiles){animation:jumpGlow 1.5s ease-out}
 @keyframes jumpGlow{0%,35%{box-shadow:0 0 0 4px #7885f039;background-color:#7885f031}100%{box-shadow:0 0 0 7px transparent}}
@@ -2030,4 +2039,20 @@ body:not(.mobile) #outlinePanel{position:absolute;z-index:4;right:37px;bottom:8p
   .mobile #modal:has(#outlinePanel) .dialogTop{padding-top:5px;margin-bottom:0}
   .mobile #modal:has(#outlinePanel) .dialogTop:before{top:0}
   .mobile .outlineStatus,.mobile .outlineStatus button{min-height:32px}
+}
+/* Share the title row with search even if the IME only shrinks visualViewport. */
+.mobile.shortViewport #modal:has(#outlinePanel){height:96dvh;padding-block:8px 4px}
+.mobile.shortViewport #modal:has(#outlinePanel) .dialogTop{position:absolute;inset:8px var(--gutter) auto;padding-top:0}
+.mobile.shortViewport #modal:has(#outlinePanel) .dialogTop:before{top:-4px}
+.mobile.shortViewport #outlinePanel{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:48px minmax(0,1fr)
+}
+.mobile.shortViewport #outlinePanel .outlineSearch{position:relative;margin-block:4px;margin-left:92px}
+.mobile.shortViewport .outlineStatus{position:relative;margin-right:52px;max-width:42vw;overflow:auto}
+.mobile.shortViewport .outlineStatus button{min-height:44px}
+.mobile.shortViewport .outlineList{grid-column:1/-1}
+@media(max-width:520px){
+  .mobile.shortViewport #modal:has(#outlinePanel) #dialogTitle{height:1px;clip-path:inset(50%)}
+  .mobile.shortViewport #outlinePanel .outlineSearch{margin-left:2px}
+  .mobile.shortViewport .outlineSearch svg{display:none}
 }

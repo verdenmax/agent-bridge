@@ -515,7 +515,9 @@ const conversationNav=(()=>{
       if(!scrollFrame)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;updateMarks();});
     },{passive:true});
     new ResizeObserver(()=>{
-      trigger.parentElement.style.setProperty("--reader-height",root.clientHeight+"px");
+      const anchor=trigger.parentElement,height=root.clientHeight;
+      anchor.style.setProperty("--reader-height",height+"px");
+      if(mobile)anchor.toggleAttribute("data-short",height<56);
     }).observe(root);
   }
   return {init,sync,sheetOpen,reset,expire,savedRows,sent,back};
