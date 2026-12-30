@@ -247,9 +247,11 @@ const quota=(()=>{
     for(const [key,entry] of cache){
       // An explicit owner scan covers all failed reads. An ordinary catalog
       // only invalidates a failure for a CLI that has just become available.
-      if(installed&&(!previous?.[key]||previous[key].selected||!installed[key]?.selected))continue;
+      if(installed&&(previous?.[key]?.selected||!installed[key]?.selected))continue;
       entry.promise.then(data=>{
         if(cache.get(key)!==entry||!recheckable(data))return;
+        // Without a prior catalog only a missing CLI report proves a change.
+        if(installed&&!previous?.[key]&&data.status!=="missing"&&data.live_error!=="missing")return;
         cache.delete(key);
         const row=visibleCard(key);
         if(row&&allowed())update(row);

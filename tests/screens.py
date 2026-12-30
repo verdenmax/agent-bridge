@@ -8596,6 +8596,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
+                // If the startup catalog failed, an earlier missing quota still
+                // proves this CLI was unavailable before the first good catalog.
+                const found={codex:{selected:"path"}};
+                const first=finish;
+                quota.recheckInstallations(found);
+                first({status:"unavailable",live_error:"missing"});
+                await new Promise(requestAnimationFrame);
+                if(finish===first)throw Error("stale missing quota after first catalog");
                 // A detection completed while the old quota lookup was in flight.
                 // Return to the same dialog after installation, login or switching plans.
                 for(const status of ["missing","sign_in","no_plan"]){
