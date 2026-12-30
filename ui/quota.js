@@ -132,6 +132,10 @@ const quota=(()=>{
     return active.includes(key)?key:active[0];
   };
   const allowed=()=>!mobile||catalog?.machine===true;
+  // Permission rechecks also put the roster in the connecting state.
+  // Only the first sync can precede an otherwise fresh quota reading.
+  let confirmedCycle;
+  const disconnected=()=>!online&&(confirmedCycle===cycle||!isConnecting());
   const format=n=>n>0&&n<0.01?"<0.01":n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
   const messages={updating:"正在刷新额度…",missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
@@ -193,7 +197,7 @@ const quota=(()=>{
       if(data.status==="offline"&&hasReading(next.view))data=lastReading(usable(next.view,now))||data;
       schedule(next,old,data,now);
       next.view=usable(data,now)||{status:"unavailable"};
-      if(!online)next.view=lastReading(next.view);
+      if(disconnected())next.view=lastReading(next.view);
       if(cache.get(harness)===next&&harness===selected())paint(next.view);
       return next.view;
     });
@@ -225,6 +229,10 @@ const quota=(()=>{
     // can supply the initial grant. Only fill the still-open waiting page.
     const waiting=mobile&&catalog&&document.querySelector("#modal[open].quotaPage .quotaGrant");
     if(waiting)populate(waiting.parentElement,true);
+    // A desktop reader can open the cards before discovery advertises refresh.
+    if(!mobile&&catalog?.quota_refresh&&$("modal").matches("[open].quotaPage"))
+      for(const row of $("modal").querySelectorAll("section[data-harness]"))
+        refreshState(row,cache.get(row.dataset.harness));
   }
   function render(node,data){
     const list=node.parentElement,body=$("dialogBody");
@@ -303,29 +311,33 @@ const quota=(()=>{
   function populate(list,verified=false){
     list.replaceChildren();
     if(!allowed()){list.append(el("p",messages.denied));return;}
+    if(!verified&&!online&&isConnecting()&&!cache.size){
+      list.append(el("p","正在同步任务列表…","quotaOpening"));return;
+    }
     for(const key of quotaDisplay.enabled()){
       const node=el("section"),head=el("h3",names[key]);
       node.dataset.harness=key;
       head.prepend(badge(key));
       const top=el("div",null,"quotaTop");
       top.append(head);
-      if(catalog?.quota_refresh){
-        const reload=button("","quotaRefresh",()=>{
-          if(online&&allowed()&&inDialog(node))update(node,{refresh:true});
-        });
-        reload.title="刷新 "+names[key]+" 额度";
-        reload.setAttribute("aria-label",reload.title);
-        reload.append(icon("refresh"));
-        top.append(reload);
-      }
       node.append(top,el("p","正在读取…"));
       list.append(node);
       update(node,{opening:true,verified});
     }
   }
   function refreshState(node,entry){
-    const reload=node?.querySelector(".quotaRefresh");
-    if(!reload)return;
+    if(!node||!entry||!catalog?.quota_refresh)return;
+    let reload=node.querySelector(".quotaRefresh");
+    if(!reload){
+      const key=node.dataset.harness;
+      reload=button("","quotaRefresh",()=>{
+        if(online&&allowed()&&inDialog(node))update(node,{refresh:true});
+      });
+      reload.title="刷新 "+names[key]+" 额度";
+      reload.setAttribute("aria-label",reload.title);
+      reload.append(icon("refresh"));
+      node.querySelector(".quotaTop").append(reload);
+    }
     const pending=online&&entry.until===Infinity;
     reload.setAttribute("aria-disabled",String(!online||pending));
     reload.setAttribute("aria-busy",String(pending));
@@ -343,7 +355,7 @@ const quota=(()=>{
     }
     // A drawer lookup may still be in flight. Show the offline state as
     // soon as all cards are mounted, then accept any late reading in place.
-    if(!online&&!verified&&entry.until===Infinity)queueMicrotask(show);
+    if(disconnected()&&!verified&&entry.until===Infinity)queueMicrotask(show);
     else if(old!==pending||opening&&hasReading(pending)){
       (opening?renderCard:render)(node,pending||{status:"updating"});
       // A settled cache hit has already been painted in this dialog.
@@ -354,12 +366,12 @@ const quota=(()=>{
   const visibleCard=key=>document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
   // Windows can expire during a slow refresh or an outage.
   function expire(){
-    const now=Date.now();
+    const now=Date.now(),offline=disconnected();
     for(const [key,entry] of cache){
-      if(online&&entry.until!==Infinity)continue;
+      if(!offline&&entry.until!==Infinity)continue;
       refreshState(visibleCard(key),entry);
       const valid=usable(entry.view,now);
-      const value=online?valid:lastReading(valid)||{status:"offline"};
+      const value=offline?lastReading(valid)||{status:"offline"}:valid;
       if(value===entry.view)continue;
       entry.view=value;
       if(key===selected())paint(entry.view);
@@ -370,6 +382,8 @@ const quota=(()=>{
   // The visible roster already has a foreground heartbeat.
   function tick(){
     if(document.hidden||!allowed())return;
+    const opening=document.querySelector("#modal[open].quotaPage .quotaOpening");
+    if(opening&&!isConnecting())populate(opening.parentElement);
     expire();
     if(!online)return;
     const panel=document.querySelector("#modal[open].quotaPage"),key=selected();
@@ -383,6 +397,7 @@ const quota=(()=>{
     }else if(key&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
   }
   function reconnect(){
+    confirmedCycle=cycle;
     // An old read can report a network failure after the roster reconnects.
     // A replacement request or device change already retired its cache entry.
     for(const [key,entry] of cache)entry.promise.then(()=>{

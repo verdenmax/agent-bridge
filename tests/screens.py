@@ -4250,9 +4250,14 @@ async def check_initial_quota(page,link,delayed):
     # ring waits for the saved default. A selected task outranks that default.
     started,release=asyncio.Event(),asyncio.Event()
     reads=[]
+    hold_discovery=False
+    discovery,resume=asyncio.Event(),asyncio.Event()
     async def delay(route):
         body=route.request.post_data_json
         if body["op"]=="quota":reads.append(body["harness"])
+        if hold_discovery and body["op"]=="catalog":
+            discovery.set()
+            await resume.wait()
         # Keep the initial scope form open without issuing a real ticket.
         if body["op"]=="pair_start":
             return await route.fulfill(json=dict(ok=True,data=dict(token="sample",ticket=dict(v=1),
@@ -4280,6 +4285,9 @@ async def check_initial_quota(page,link,delayed):
                 await expect(page.locator("#pairScope")).to_have_value("")
             else:
                 await page.wait_for_function("()=>catalog?.defaults?.harness==='codex'")
+                await ring.click()
+                await expect(page.locator(".quotaList")).to_contain_text("同步")
+                await page.locator("#close").click()
             assert not reads
         finally:
             release.set()
@@ -4309,15 +4317,21 @@ async def check_initial_quota(page,link,delayed):
             await page.get_by_role("switch",name="Antigravity").click()
             await expect(ring).to_have_accessible_name(re.compile("^Codex"))
             reads.clear()
+            # Keep the restored task's cards open while refresh support arrives.
+            hold_discovery=True
             await page.reload()
+            await asyncio.wait_for(discovery.wait(),6)
             await page.wait_for_function("()=>online&&!refreshing&&current?.engine==='antigravity'")
             await expect(ring).to_have_accessible_name(re.compile("^Codex"))
             await ring.click()
             await expect(page.locator(".quotaList section")).to_have_count(2)
             await expect(page.locator(".quotaList")).not_to_contain_text("正在读取")
-            assert set(reads)=={"codex","claude"},reads
+            await expect(page.locator(".quotaRefresh")).to_have_count(0)
+            resume.set()
+            await expect(page.locator(".quotaRefresh")).to_have_count(2)
+            assert sorted(reads)==["claude","codex"],reads
     finally:
-        release.set()
+        release.set();resume.set()
         await page.unroute("**/rpc",delay)
 
 
