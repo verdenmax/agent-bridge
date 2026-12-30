@@ -5560,10 +5560,10 @@ function rememberPreview(visit){
   if(visit?.previewTop==null||visit!==drawerVisit)return;
   const body=$("dialogBody");
   if(body.scrollTop===visit.previewTop)return;
-  // A taller viewport can clamp the pending list, even if it shrinks
-  // again before the response arrives. Keep the reader's original anchor.
-  const expected=Math.min(visit.previewTop,body.scrollHeight-body.clientHeight);
-  if(Math.abs(body.scrollTop-expected)>1){
+  // Allow rounding only when a taller viewport clamps the pending list.
+  // Slow wheels can move one pixel per event across the entire preview.
+  const limit=body.scrollHeight-body.clientHeight;
+  if(visit.previewTop<=limit||Math.abs(body.scrollTop-limit)>1){
     openingFocus=null;
     Object.assign(visit,drawerPosition(body),{trigger:null});
   }
