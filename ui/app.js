@@ -6036,7 +6036,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(filtering)revealTaskControl(pane);
     // Restore on the winning paint, even if a poll superseded the original
     // request. A failed first read keeps this position for an explicit retry.
-    if(!loading&&retry?.preview&&drawer?.panel===panel)restoreDrawer(drawer.restoring,q,true);
+    // Only a preview with task rows owns an interim reading position.
+    // A desktop error and its retry button shrink when the request starts.
+    if(previewAllowed&&!loading&&retry?.preview&&drawer?.panel===panel)restoreDrawer(drawer.restoring,q,true);
     if(afterFirstPage&&!loading&&!loadError){
       const restore=afterFirstPage;afterFirstPage=null;
       restore();
@@ -6102,7 +6104,14 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       depth=Math.max(depth,rows.length);
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
-    if(!rows.length)drawRows();
+    if(!rows.length){
+      // Removing Retry can clamp scrollTop in short windows. Only a
+      // movement before this repaint came from the reader.
+      const visit=retry?.preview&&drawer?.panel===panel&&drawer.restoring;
+      if(visit)rememberPreview(visit);
+      drawRows();
+      if(visit)visit.previewTop=pane.scrollTop;
+    }
     try{
       const previous=offset?{items:rows,next:offset,total,names_revision:namesRevision,items_revision:itemsRevision}:null;
       const page=await libraryRange(filter,active,depth,previous);
