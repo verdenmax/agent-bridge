@@ -4350,8 +4350,13 @@ async def check_initial_quota(page,link,delayed):
             # Its disabled engine must never be queried, even during startup.
             await page.locator("#settings").click()
             await page.locator("#quotaSettings").click()
-            await page.get_by_role("switch",name="Antigravity").click()
+            # The accessible name changes before the new default finishes
+            # reading. Keep that first request on this side of the reload.
+            async with page.expect_response(lambda r:r.url.endswith("/rpc") and
+                                            r.request.post_data_json.get("op")=="quota"):
+                await page.get_by_role("switch",name="Antigravity").click()
             await expect(ring).to_have_accessible_name(re.compile("^Codex"))
+            assert reads==["antigravity","codex"],reads
             reads.clear()
             # Keep the restored task's cards open while refresh support arrives.
             hold_discovery=True
