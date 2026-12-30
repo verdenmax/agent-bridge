@@ -11,12 +11,9 @@ use uuid::Uuid;
 // The local join is a standalone command, separate from the running host.
 // Resolve once so that help, status and join address the same program.
 async fn program() -> Result<PathBuf> {
-    #[cfg(windows)]
-    return crate::platform::Installations::default()
+    crate::platform::Installations::default()
         .program(Path::new("agy"), "antigravity")
-        .await;
-    #[cfg(unix)]
-    Ok("agy".into())
+        .await
 }
 
 async fn read(exe: &Path, args: &[&str]) -> Result<String> {

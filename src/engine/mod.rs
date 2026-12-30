@@ -57,8 +57,9 @@ impl Config {
 fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
     #[cfg(unix)]
     {
+        let program = Path::new(program.as_ref());
         let mut command = tokio::process::Command::new(program);
-        command.env("PATH", crate::platform::engine_path());
+        command.env("PATH", crate::platform::engine_path(Some(program)));
         command
     }
     #[cfg(windows)]

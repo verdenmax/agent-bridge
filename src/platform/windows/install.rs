@@ -2,7 +2,7 @@
 //! Windows-only inventory. Package paths come from the current user's registered
 //! families. WSL is a separate execution boundary, probed only by local request.
 use super::identity::wide;
-use crate::platform::engines::{Inventory, InventoryCache, Layout};
+use crate::platform::engines::{self, Inventory, InventoryCache, Layout};
 use anyhow::{Context, Result, ensure};
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -58,46 +58,16 @@ impl Installations {
 
 fn layout(agy: PathBuf) -> Layout {
     let mut dirs = Layout::default();
-    for (key, name) in [
-        ("codex", "BRIDGE_CODEX_EXE"),
-        ("claude", "BRIDGE_CLAUDE_EXE"),
-    ] {
-        if let Some(value) = env::var_os(name) {
-            dirs.overrides.insert(key, value.into());
+    for (name, _) in engines::COMMANDS {
+        if let Some(path) = engines::configured(name, &agy) {
+            dirs.overrides.insert(name, path);
         }
-    }
-    if agy != Path::new("agy") {
-        dirs.overrides.insert("antigravity", agy);
     }
     if let Some(path) = env::var_os("PATH") {
         dirs.search
             .extend(env::split_paths(&path).filter(|p| p.is_absolute()));
     }
-    let home = PathBuf::from(super::home());
-    dirs.search.extend([
-        home.join(".local/bin"),
-        home.join(".codex/bin"),
-        home.join(".antigravity/bin"),
-    ]);
-    if let Some(prefix) = env::var_os("npm_config_prefix") {
-        dirs.npm.push(prefix.into());
-    }
-    if let Some(appdata) = env::var_os("APPDATA") {
-        dirs.npm.push(PathBuf::from(appdata).join("npm"));
-    }
-    if let Some(local) = env::var_os("LOCALAPPDATA") {
-        let local = PathBuf::from(local);
-        dirs.search.push(local.join("Microsoft/WinGet/Links"));
-        let programs = local.join("Programs");
-        for name in ["Codex", "ChatGPT"] {
-            let dir = programs.join(name);
-            if dir.join(format!("{name}.exe")).is_file()
-                || dir.join("resources/codex.exe").is_file()
-            {
-                dirs.desktop.push(dir);
-            }
-        }
-    }
+    dirs.add_user_paths(Path::new(&super::home()), engines::absolute_dir);
     for name in ["Codex", "ChatGPT", "ChatGPT-Desktop", "CodexBeta"] {
         let family = format!("OpenAI.{name}_2p2nqsd0c76g0");
         dirs.desktop
@@ -183,26 +153,37 @@ async fn wsl(exe: &Path, args: &[&str]) -> Result<Vec<u8>> {
 
 // Non-login shell, no user arguments, no inherited Windows commands or CLI startup.
 // Checking an inactive distribution can start it. Never run this in a catalog poll.
-const CHECK: &str = r#"for c in codex claude agy; do
- for d in "$HOME/.local/bin" "$HOME/.codex/bin" "$HOME/.npm-global/bin" "$HOME/.nvm/versions/node/"*/bin "$HOME/.volta/bin" "$HOME/.local/share/pnpm" /usr/local/bin /usr/bin /opt/homebrew/bin /snap/bin; do
+fn wsl_inventory_script() -> String {
+    let bins = engines::USER_BINS
+        .iter()
+        .map(|suffix| format!(r#""$HOME/{suffix}""#))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        r#"for c in codex claude agy; do
+ for d in {bins} "$HOME/.nvm/versions/node/"*/bin /usr/local/bin /usr/bin /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin /snap/bin; do
   if [ -f "$d/$c" ] && [ -x "$d/$c" ]; then printf '%s\n' "$c"; break; fi
  done
-done"#;
+done"#
+    )
+}
 pub async fn check_wsl() -> Result<Value> {
     let exe = system_wsl()?;
     let raw = wsl(&exe, &["--list", "--quiet"])
         .await
         .context("WSL_UNAVAILABLE")?;
-    let names = super::super::engines::distributions(&raw);
+    let names = engines::distributions(&raw);
+    let check = wsl_inventory_script();
     // At most two cold starts at a time, within the owner IPC request deadline.
     let partial = names.len() > 8;
     let rows: Vec<_> = stream::iter(names.into_iter().take(8))
         .map(move |name| {
             let exe = exe.clone();
+            let check = check.clone();
             async move {
                 let result = wsl(
                     &exe,
-                    &["--distribution", &name, "--exec", "/bin/sh", "-c", CHECK],
+                    &["--distribution", &name, "--exec", "/bin/sh", "-c", &check],
                 )
                 .await;
                 let tools = result.ok().map(|bytes| {

@@ -17,7 +17,7 @@ pub async fn reveal_file(file: PathBuf) -> Result<()> {
     let launch = |program: &str, args: &[&std::ffi::OsStr]| {
         Command::new(program)
             .args(args)
-            .env("PATH", engine_path())
+            .env("PATH", engine_path(None))
             .current_dir("/")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -45,35 +45,123 @@ pub async fn reveal_file(file: PathBuf) -> Result<()> {
     }
     Ok(())
 }
+
+// Respect a deliberately isolated PATH (e.g. an owner running just a set
+// of private binaries). Do not add machine-wide installations to it.
+pub(super) fn system_search(dirs: &[PathBuf]) -> bool {
+    dirs.iter()
+        .any(|d| d == Path::new("/usr/bin") || d == Path::new("/bin"))
+}
+
 // Desktop launchers and user services need not inherit a login shell.
 // Keep absolute PATH entries first. Empty and relative entries must not
 // cause tools from the selected project to run. Build this per launch.
-pub fn engine_path() -> OsString {
+fn search_dirs() -> Vec<PathBuf> {
     let inherited = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
     let mut dirs: Vec<_> = std::env::split_paths(&inherited)
         .filter(|p| p.is_absolute())
         .collect();
+    let system = system_search(&dirs);
     let home = PathBuf::from(home());
-    if home.is_absolute() && std::env::join_paths([&home]).is_ok() {
-        for suffix in [
-            ".local/bin",
-            ".codex/bin",
-            ".antigravity/bin",
-            ".npm-global/bin",
-            ".volta/bin",
-            ".local/share/pnpm",
-        ] {
-            let dir = home.join(suffix);
-            if !dirs.contains(&dir) {
-                dirs.push(dir);
-            }
+    let mut add = |dir: PathBuf| {
+        // A colon in an installation prefix must not inject another PATH entry.
+        if dir.is_absolute() && std::env::join_paths([&dir]).is_ok() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    for suffix in engines::USER_BINS {
+        add(home.join(suffix));
+    }
+    for key in [
+        "npm_config_prefix",
+        "NPM_CONFIG_PREFIX",
+        "VOLTA_HOME",
+        "BUN_INSTALL",
+        "HOMEBREW_PREFIX",
+    ] {
+        if let Some(root) = engines::absolute_dir(key) {
+            add(root.join("bin"));
+        }
+    }
+    if let Some(root) = engines::absolute_dir("PNPM_HOME") {
+        add(root.join("bin"));
+        add(root);
+    }
+    if let Some(bin) = engines::absolute_dir("NVM_BIN") {
+        add(bin);
+    }
+    if let Some(root) = engines::absolute_dir("NVM_DIR") {
+        add(root.join("current/bin"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        add(home.join("Library/pnpm/bin"));
+        add(home.join("Library/pnpm"));
+    }
+    if system {
+        #[cfg(target_os = "macos")]
+        add("/opt/homebrew/bin".into());
+        add("/usr/local/bin".into());
+        #[cfg(target_os = "linux")]
+        {
+            add("/home/linuxbrew/.linuxbrew/bin".into());
+            add("/snap/bin".into());
         }
     }
     // An empty Unix PATH searches the current directory.
     if dirs.is_empty() {
-        return "/usr/bin:/bin".into();
+        dirs.extend([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
+    }
+    dirs
+}
+
+pub fn engine_path(program: Option<&Path>) -> OsString {
+    let mut dirs = search_dirs();
+    // An npm launcher from nvm may need the matching Node interpreter.
+    if let Some(bin) = program.and_then(Path::parent)
+        && bin
+            .parent()
+            .and_then(Path::parent)
+            .is_some_and(|root| root.ends_with("versions/node"))
+        && bin.is_absolute()
+        && std::env::join_paths([bin]).is_ok()
+        && !dirs.iter().any(|d| d == bin)
+    {
+        dirs.insert(0, bin.to_owned());
     }
     std::env::join_paths(dirs).expect("absolute PATH components")
+}
+
+// No shell startup, alias evaluation or arbitrary choice between Node versions.
+// Bound the scan and run it only when normal lookup missed a CLI.
+fn single_node_bin() -> Option<PathBuf> {
+    let nvm =
+        engines::absolute_dir("NVM_DIR").unwrap_or_else(|| PathBuf::from(home()).join(".nvm"));
+    if !nvm.is_absolute() || std::env::join_paths([&nvm]).is_err() {
+        return None;
+    }
+    let mut only = None;
+    for (i, entry) in fs::read_dir(nvm.join("versions/node")).ok()?.enumerate() {
+        if i >= 64 {
+            return None;
+        }
+        let entry = entry.ok()?;
+        let name = entry.file_name();
+        let Some(version) = name.to_str()?.strip_prefix('v') else {
+            continue;
+        };
+        if !version.split('.').all(|n| n.parse::<u32>().is_ok()) {
+            continue;
+        }
+        let bin = entry.path().join("bin");
+        if bin.join("node").is_file() {
+            if only.is_some() {
+                return None;
+            }
+            only = Some(bin);
+        }
+    }
+    only
 }
 
 // Directory order is fixed by the service environment. Recheck the actual
@@ -82,7 +170,7 @@ pub struct Installations(pub std::sync::Arc<[PathBuf]>);
 
 impl Default for Installations {
     fn default() -> Self {
-        Self(std::env::split_paths(&engine_path()).collect())
+        Self(search_dirs().into())
     }
 }
 
@@ -96,16 +184,14 @@ impl Installations {
         let agy = agy.to_owned();
         let required = required.map(str::to_owned);
         Ok(tokio::task::spawn_blocking(move || {
+            let node = std::cell::LazyCell::new(single_node_bin);
             let engines = engines::COMMANDS
                 .into_iter()
                 .filter(|(name, _)| required.as_deref().is_none_or(|id| id == *name))
                 .map(|(name, command)| {
-                    let path = if name == "antigravity" {
-                        agy.as_path()
-                    } else {
-                        Path::new(command)
-                    };
-                    (name, engines::Engine::unix(path, &paths))
+                    let engine =
+                        engines::Engine::unix(name, command, &agy, &paths, || node.as_deref());
+                    (name, engine)
                 })
                 .collect();
             std::sync::Arc::new(engines)

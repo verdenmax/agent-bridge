@@ -226,9 +226,9 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
     use std::{io::IsTerminal, os::unix::process::CommandExt, process::Stdio};
     use tokio::io::AsyncReadExt;
 
-    async fn probe(cfg: &Config, args: &[&str]) -> Result<Vec<u8>> {
+    async fn probe(cfg: &Config, exe: &Path, args: &[&str]) -> Result<Vec<u8>> {
         timeout(Duration::from_secs(8), async {
-            let mut child = engine_command("claude")
+            let mut child = engine_command(exe)
                 .args(args)
                 .current_dir(&cfg.project)
                 .stdin(Stdio::null())
@@ -252,7 +252,8 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
     );
     let s = target(cfg, session).await?;
     let job = s.job.context("NOT_BACKGROUND")?;
-    let help = probe(cfg, &["attach", "--help"]).await?;
+    let exe = cfg.program("claude").await?;
+    let help = probe(cfg, &exe, &["attach", "--help"]).await?;
     ensure!(
         std::str::from_utf8(&help)?.lines().any(|line| line
             .split_whitespace()
@@ -260,7 +261,7 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
             .eq(["Usage:", "claude", "attach"])),
         "UNSUPPORTED"
     );
-    let rows: Vec<Value> = serde_json::from_slice(&probe(cfg, &["agents", "--json"]).await?)?;
+    let rows: Vec<Value> = serde_json::from_slice(&probe(cfg, &exe, &["agents", "--json"]).await?)?;
     let mut matches = rows.iter().filter(|r| r["id"] == job);
     let row = matches.next().context("STALE_BINDING")?;
     ensure!(
@@ -273,7 +274,7 @@ pub async fn join(cfg: &Config, session: &str) -> Result<()> {
     );
     // Native attach can restart a stopped job. Recheck as late as possible.
     target(cfg, session).await?;
-    Err(engine_command("claude")
+    Err(engine_command(exe)
         .into_std()
         .current_dir(&cfg.project)
         .args(["attach", &job])
