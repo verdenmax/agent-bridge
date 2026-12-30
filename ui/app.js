@@ -934,7 +934,9 @@ function rememberRail(pane){
   if(top<=0){railFilter.position=null;return;}
   const rect=pane.getBoundingClientRect();
   const middle=rect.top+rect.height/2;
-  const row=document.elementFromPoint(rect.left+rect.width/2,middle)?.closest(".entry[data-thread]");
+  const x=rect.left+rect.width/2;
+  if(x<0)return; // The drawer is still sliding in. Keep the last visible anchor.
+  const row=document.elementFromPoint(x,middle)?.closest(".entry[data-thread]");
   const visible=pane.contains(row);
   railFilter.position={top,thread:visible?row.dataset.thread:null,
     offset:visible?row.getBoundingClientRect().top-middle:0};
@@ -5812,9 +5814,11 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
         drawer.restoring=null;
       }
       if(selector)return restoreTaskControl(body,$("dialogTitle"),selector,mobile&&!!visit);
-      if(!visit&&!body.scrollTop&&!body.contains(document.activeElement)){
-        if(position)restoreRail(body,position);
-        else body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
+      if(!visit&&!body.scrollTop){
+        const active=document.activeElement;
+        const sticky=active===search&&getComputedStyle(search.parentElement).position==="sticky";
+        if(position&&(!body.contains(active)||sticky))restoreRail(body,position);
+        else if(!body.contains(active))body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
       }
     });
     if(mobile&&!local)restoreDrawer(visit,search,true);
@@ -6009,8 +6013,12 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   const highlight=()=>{
     // A selected task beyond this page is temporary. Retire its row and
     // disambiguation labels together when the user selects another task.
-    if(supplemental&&supplemental!==(current?.session||pages.local?.row.session))return drawRows();
-    for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===(current?.session||pages.local?.row.session));
+    const id=current?.session||pages.local?.row.session;
+    if(supplemental&&supplemental!==id)return drawRows();
+    const previous=list.querySelector(".log.selected");
+    const next=id&&list.querySelector('.log[data-session="'+CSS.escape(id)+'"]');
+    if(previous&&previous!==next)highlightTask(previous,false);
+    if(next)highlightTask(next,true);
   };
   function group(row,binding){
     if(groupBy==="project")return binding.project;
@@ -6265,7 +6273,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // Clearing a search that never reached the host restores the full
     // visible range. A newer first-page poll cannot replace those pages.
     if(!offset&&filterSource&&!filter.query&&!filter.project&&filter.sort===groupBy)
-      depth=Math.max(depth,rows.length);
+      depth=Math.max(depth,filterSource.depth);
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length){
@@ -6341,11 +6349,14 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
     // Include the visible selection from beyond page one in the same
     // provisional results. Activity updates must not mutate the open task.
-    const extra=list.querySelector(".entry.selected:not(.log)")?.task;
+    const extra=list.querySelector(".entry.selected")?.task;
     // While a query is delayed or offline, filter the last confirmed page
     // each time. Filtering the previous subset would make backspace lossy.
-    filterSource??=extra&&extra===current&&extra.state==="history"?[{...extra},...rows]:rows;
-    rows=filterSource.filter(r=>matches(r,false));
+    if(!filterSource){
+      const include=extra&&extra===current&&extra.state==="history"&&!rows.some(r=>r.session===extra.session);
+      filterSource={depth:rows.length,rows:include?[{...extra},...rows]:rows};
+    }
+    rows=filterSource.rows.filter(r=>matches(r,false));
     next=null;total=null;loading=true;loadError="";firstRead=0;count.textContent="…";
     paint(false);
     if(opening&&previewAllowed)preview();

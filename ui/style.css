@@ -542,6 +542,11 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .historyPanel .log b{font-size:14px;font-weight:500}
 .historyPanel .log small{font-size:12px;margin-top:3px}
 .historyPanel .results{overflow:visible;max-height:none}
+/* Keep the scrollbar stable before a history row scrolls into view.
+   One title line plus the 12px secondary line and its top margin. */
+@supports (contain-intrinsic-block-size:auto 1lh){
+  #recent .results>.entry.log{content-visibility:auto;contain-intrinsic-block-size:auto calc(1lh + 12px * 1.6 + 3px)}
+}
 .historyPanel .more[aria-disabled=true]{opacity:.45;cursor:progress}
 #draftError{overflow-wrap:anywhere;color:#b33626;font-size:13px;padding:2px 4px 9px}
 #composer #draftError[role=status]{color:var(--muted)}

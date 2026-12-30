@@ -8840,12 +8840,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 event("session_meta",id=f"20000000-0000-4000-8000-{i:012d}",cwd=str(b.project))+
                 event("event_msg",type="user_message",message=title or f"分页任务 {i:02d}"))
         for i in range(1,63):task(i)
+        os.utime(folder/"page-1.jsonl",(1,1))  # Older than the initial page.
         first_page_task=folder/"page-20.jsonl"
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_started",turn_id="page-one"))
         await b.call("create","--resume","log-missing","--id","page-first")
-        await pc.locator("#sideOrder").select_option("title")
         search,more=pc.locator("#filter"),pc.locator("#recent .more")
+        # A selected result outside page one stays visible while retyping
+        # its name, including the local preview before the host answers.
+        await search.fill("分页任务 01")
+        await links.filter(has_text="分页任务 01").click()
+        await expect(pc.locator("#text")).to_be_enabled()
+        await search.fill("")
+        await expect(more).to_be_visible()
+        assert await search.evaluate("""q=>{
+          q.value="分页任务 01";q.dispatchEvent(new Event("input"));
+          return $("recent").querySelector(".log.selected")?.dataset.session===current.session;
+        }""")
+        await pc.locator("#sideOrder").select_option("title")
         await search.fill("分页任务")
         await expect(links).to_have_count(59)
         await expect(pc.locator("#roster .taskSpinner")).to_be_visible()

@@ -1813,7 +1813,9 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(thread===current&&first&&!previews.has(current.session)){
-    previews.set(current.session,first.text.trim().slice(0,44));renderList();
+    const title=taskTitle(current);
+    previews.set(current.session,first.text.trim().slice(0,44));
+    if(taskTitle(current)!==title)renderList();
   }
   for(let i=0;i<events.length;i++) {
     const e=events[i];
