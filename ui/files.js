@@ -1329,7 +1329,7 @@ const messageFiles=(()=>{
       titleObserver.observe(status);
     }
     const exports=[];
-    let source,invalidated=false;
+    let source,clearCopyError,invalidated=false;
     render().catch(e=>{
       if(!live())return;
       const offline=connectionInterrupted(e),interrupted=remote&&offline;
@@ -1393,6 +1393,11 @@ const messageFiles=(()=>{
       body.scrollTop=body.scrollHeight;
       return ()=>{if(live()&&line.parentNode===result)result.replaceChildren();};
     }
+    // Path and content copies share feedback. Only clear their own error.
+    function copyError(message){
+      clearCopyError?.();
+      clearCopyError=message?report(message):null;
+    }
     // A path remains useful even if the host cannot transfer the file.
     function pathActions(blob,mime,image){
       const reference=button("引用路径","border",()=>{
@@ -1422,14 +1427,13 @@ const messageFiles=(()=>{
         if(add)add.hidden=!canAdd();
       };
       syncActions();
-      let clearPathError;
       actions.append(button("复制路径","border",async()=>{
         if(!live()||document.hidden)return;
         // A new path copy supersedes even the last PNG part still being decoded.
         preview?.clearCopy();
-        clearPathError?.();
+        copyError();
         try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
-        catch(e){if(live()&&e!==staleCopy)clearPathError=report(e.message);}
+        catch(e){if(live()&&e!==staleCopy)copyError(e.message);}
       },{keepFocus:true}));
       if(canReveal(f)){
         const revealButton=button(revealLabel,"border",async()=>{
@@ -1552,7 +1556,7 @@ const messageFiles=(()=>{
       }
       const view=el("div",null,"documentView");
       body.append(view);
-      preview=filePreview.mount({view,blob,size:source.size,text,mime,archive,canExport,name:f.name,line,live,report,loadImage:relatedImage(f,parent,live),
+      preview=filePreview.mount({view,blob,size:source.size,text,mime,archive,canExport,name:f.name,line,live,report,copyError,loadImage:relatedImage(f,parent,live),
         source:()=>textPreview(text,line,detail),picture:(openHint,signal)=>picture(blob,mime,openHint,signal),
         sendImage:(image,signal)=>{
           if(!image.size||image.size>fileLimit)throw Error("IMAGE_SIZE");

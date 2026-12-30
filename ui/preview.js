@@ -711,12 +711,12 @@ const filePreview=(()=>{
     if(returning)showDirectory();else showSheet();
   }
 
-  function mount({view,blob,size=blob?.size,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report,loadImage}){
+  function mount({view,blob,size=blob?.size,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report,copyError,loadImage}){
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
     const original=archive&&!officeName.test(name)?"压缩包":"原件";
     const openHint=canExport?"点「"+saveLabel()+"」后用系统应用打开"+original+"。":"请在电脑上查看原件。";
-    let read,isImage,attempt,timer,clearError,transfer=false;
+    let read,isImage,attempt,timer,transfer=false;
     // Native image decoding can still be in flight after the last part.
     const cancel=()=>attempt?.abort();
     document.addEventListener("visibilitychange",()=>{if(document.hidden)cancel();},{signal});
@@ -727,7 +727,7 @@ const filePreview=(()=>{
       copyButton.removeAttribute("aria-busy");
       copyButton.replaceChildren(icon("copy"));
     }
-    function reset(){clearCopy();clearError?.();clearError=null;}
+    function reset(){clearCopy();copyError();}
     const copyButton=button("","quiet",async()=>{
       if(!read||!live()||document.hidden)return;
       reset();
@@ -779,7 +779,7 @@ const filePreview=(()=>{
         if(active()){
           copyButton.replaceChildren(icon("copy"));
           if(e===staleCopy&&valid())return;
-          clearError=report(!valid()||e.message==="CANCELLED"?"复制已取消。":
+          copyError(!valid()||e.message==="CANCELLED"?"复制已取消。":
             e.message==="BUSY"?"请等待上一次传输完成后再复制。":
             e.message==="IMAGE_SIZE"?"图片过大，无法复制。"+openHint:
             e.message==="IMAGE"?"无法生成可复制的图片。":

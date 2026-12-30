@@ -8559,6 +8559,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.keyboard.press("Enter")
             await expect(viewer.locator(".toast")).to_have_text("已复制相对路径")
             await expect(viewer.locator(".problem")).to_be_empty()
+            # A successful copy of the other kind also retires the denial.
+            content=viewer.get_by_role("button",name="复制正文",exact=True)
+            for denied,retry in [(content,path_copy),(path_copy,content)]:
+                await app.evaluate("document.execCommand=()=>false")
+                await denied.press("Enter")
+                await expect(viewer.locator(".problem")).to_contain_text("剪贴板")
+                await app.evaluate("document.execCommand=()=>true")
+                await retry.press("Enter")
+                await expect(viewer.locator(".toast")).to_contain_text("已复制")
+                await expect(viewer.locator(".problem")).to_be_empty()
         finally:
             await restore.evaluate("run=>run()")
             await restore.dispose()
