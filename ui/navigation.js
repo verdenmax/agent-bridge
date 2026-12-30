@@ -422,11 +422,18 @@ const conversationNav=(()=>{
     $("jumpIndex").title=boundary()==null?"对话目录":"已载入的消息 · 查看更多";
   }
   function remember(){
-    const top=root.scrollTop;
+    const top=root.scrollTop,{width,anchor}=pages;
+    const currentAnchor=pages.top===top&&!reflowing(root,pages)&&anchor;
     const restore=readingAnchor([...$("previous").children,...$("messages").children],root,false,node=>
       ()=>node.isConnected?node:node.readPosition!=null?
         [...$("previous").children,...$("messages").children].find(other=>other.readPosition===node.readPosition):null);
-    return ()=>{root.scrollTop=top;restore?.();trackTranscript();};
+    return ()=>{
+      // Pixel offsets inside a long reply become stale when the text rewraps.
+      if(currentAnchor&&width!==root.clientWidth&&root.contains(currentAnchor.row))
+        reflowReader(root,{width,anchor:currentAnchor,following:false});
+      else{root.scrollTop=top;restore?.();}
+      trackTranscript();
+    };
   }
   function clearWindow(){
     root.inert=false;

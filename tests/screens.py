@@ -673,6 +673,7 @@ async def check_spawn_return(page):
 def history_line(index):
     # Some rows must rewrap when the reader narrows.
     suffix=" 重新排版后仍能找到上一段文字。" * 8 if index<160 and index%4==1 else ""
+    if index==209:suffix=" 核对每个段落的换行和阅读位置。"*160
     return f"History line {index}"+suffix
 
 
@@ -1137,6 +1138,23 @@ async def check_live_pages(pc,append):
     await expect(pc.locator("#jumpWindow")).to_be_hidden()
     await expect(pc.locator("#text")).to_have_value(draft)
     await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+    # Returning to a rewrapped reply must show the part we were reading.
+    long_reply=pc.locator("#messages .bubble").filter(has_text="History line 209")
+    size=pc.viewport_size
+    await long_reply.evaluate("row=>row.scrollIntoView({block:'center'})")
+    await pc.wait_for_function("()=>pages.top===$('scroll').scrollTop")
+    await pc.locator("#outlineButton").click()
+    await search.fill("line 136")
+    await menu.locator(".outlineEntry").filter(has_text="line 136").click()
+    await expect(older_target).to_contain_text(history_line(136))
+    await pc.set_viewport_size({"width":540,"height":640})
+    await pc.locator("#jumpBack").click()
+    assert await long_reply.evaluate("""row=>{
+      const r=row.getBoundingClientRect(),v=$("scroll").getBoundingClientRect();
+      return Math.abs(r.top+r.height/2-v.top-v.height/2)<60;
+    }""")
+    await pc.set_viewport_size(size)
+    await pc.wait_for_function("()=>!reflowing($('scroll'),pages)")
     # Resize before the browser delivers the scroll event. The splitter
     # must retain the newly visible paragraph, not the previous tail.
     await reading.evaluate("""line=>{
