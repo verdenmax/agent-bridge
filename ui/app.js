@@ -8391,7 +8391,15 @@ function commandMenu(chosen,arg="",draft=""){
     syncPlainText(info,[snapshot?.name||taskTitle(row),labels.join(" · ")].filter(Boolean).join("\n"));
     syncPlainText(help,commandHelp(row));
     usage.toggleAttribute("hidden",!snapshot?.usage);
-    if(snapshot?.usage)syncPlainText(usage.lastChild,JSON.stringify(snapshot.usage,null,2));
+    if(snapshot?.usage){
+      const {turn_ref,turn_status,last_cost,last_tokens,last_turn,...rest}=snapshot.usage;
+      const value={...rest};
+      if(last_tokens)value["上次报告用量"]=last_tokens;
+      if(last_cost)value["上次报告费用"]=last_cost;
+      if(last_turn)value["本轮用量"]=last_turn;
+      else if(turn_status)value["本轮用量"]=turn_status==="pending"?"等待回执":"本轮未报告";
+      syncPlainText(usage.lastChild,JSON.stringify(value,null,2));
+    }
   };
   info.sync();
   sessionModal("会话详情",info,usage,

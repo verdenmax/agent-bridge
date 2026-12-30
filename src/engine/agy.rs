@@ -241,6 +241,19 @@ impl Pipe {
             if v["id"] == id {
                 let Some(result) = rpc_result(&v)? else {
                     ensure!(v["error"]["code"] != -32601, "UNSUPPORTED");
+                    if matches!(method, "session/resume" | "session/load")
+                        && (v["error"]["data"]["reason"] == "WRITER_BUSY"
+                            || v["error"]["message"].as_str().is_some_and(|s| {
+                                matches!(
+                                    s.trim_end_matches('.').to_ascii_lowercase().as_str(),
+                                    "session already in use"
+                                        | "conversation is already open"
+                                        | "session already open"
+                                )
+                            }))
+                    {
+                        bail!("WRITER_BUSY")
+                    }
                     if v["error"]["message"].as_str().is_some_and(login_required)
                         || v["error"]["code"] == -32000
                             && matches!(
@@ -506,6 +519,14 @@ impl Managed {
             Start::New => "session/new",
             Start::Resume(id) => {
                 ensure!(init.resume, "UNSUPPORTED");
+                // Explicit local resume can exist without a native list. A
+                // confirmed writer vetoes the RPC. Unknown stays up to ACP.
+                if let Ok(uuid) = Uuid::parse_str(id) {
+                    let exe = cfg.program("antigravity").await?;
+                    if let Ok(false) = shared::idle(&exe, &uuid.to_string()).await {
+                        bail!("WRITER_BUSY")
+                    }
+                }
                 params["sessionId"] = json!(id);
                 "session/resume"
             }
@@ -600,6 +621,7 @@ impl Managed {
             p.publish(&mut v);
             v.dead = true;
             if v.active.take().is_some() {
+                v.meta.account(&Value::Null, true);
                 v.stop = Some("unknown".to_owned())
             }
         });
@@ -789,7 +811,9 @@ async fn drive(
                         }else{(files::prompt(&op,false),files::outgoing(&op))};
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":blocks})).await?;
                         prompt=Some(n);
-                        let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
+                        let mut v=view.lock().await;
+                        v.meta.begin_turn(&marker);
+                        v.active=Some(marker);v.stop=None;
                         v.events.turn_started_at=now_millis();
                         v.events.append(received(event));
                         let _=reply.send(Ok(json!({"state":"submitted"})));
@@ -859,7 +883,10 @@ async fn drive(
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.settle();
-                    state.meta.account(&v["result"]["usage"],true);
+                    let usage = if state.cancelling || matches!(result,None|Some("cancelled")) {
+                        &Value::Null
+                    } else { &v["result"]["usage"] };
+                    state.meta.account(usage,true);
                     if result.is_none() {
                         state.append(received(text_event("system",prompt_failure(&v["error"]))));
                     }

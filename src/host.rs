@@ -1431,8 +1431,9 @@ impl Host {
                     );
                 }
             }
+            // A native resume may check ownership after the ACP handshake.
             let m = timeout(
-                Duration::from_secs(12),
+                Duration::from_secs(if resume.is_some() { 25 } else { 12 }),
                 agy::Managed::new(
                     &self.cfg,
                     resume

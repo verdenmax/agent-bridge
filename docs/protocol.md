@@ -68,7 +68,7 @@
 | `redirect` | session，turn，text，id | Claude 高优先级改方向。需与 interrupt 相同的授权。turn 为观察到的忙碌区间，操作会投递新消息 |
 | `interrupt` | session，turn，id | 仅本机或同时有写入和中断权限的同目标设备。turn 必须是观察到的 active_turn，过期拒绝，按 id 去重 |
 | `status` | id | 查询同设备提交。远端授权必须仍然有效且目标一致 |
-| `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。已受管的同一原生会话返回 BUSY。不能传桥接 session 引用 |
+| `new` | resume 可选 | 本机创建受管 Antigravity 会话，或指定原生 ID 恢复。已受管的同一原生会话返回 BUSY。原生列表能确认外部占用时返回 WRITER_BUSY，无法判定时仅此本机入口可交给 ACP 判断。不能传桥接 session 引用 |
 | `probe` | 无 | 本机启动短时 agy ACP 握手，不创建会话。version 是 ACP 自报版本，managed 表示当前连接通过协议握手，resume 和 fork 同时要求对应原生能力。history 表示当前连接支持列表及回放，steer 表示支持轮中追加。登录状态单独核对 |
 | `cancel` | session | 仅本机请求取消受管 ACP 当前轮，最终结果看 history |
 | `close` | session | 仅本机断开 Bridge 管理的空闲或失联绑定，成功返回 closed 为 true。唯一匹配到历史时附带 history 行。拒绝关闭原终端或活动任务 |
@@ -127,7 +127,7 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 Antigravity 冷启动时，如果只有已保存的默认模型，catalog 在对应条目中返回 `saved: true`。它只用于回显偏好。客户端不能当作实时能力证明，主机在新会话内再次验证。
 
-Antigravity 的 `usage.used`、`usage.size` 描述上下文，`usage.last_turn` 保存最近收到的单轮用量。可用时保留 `cost.amount` 和 `cost.currency`，不会据此计算账户额度。只读日志的模型步骤可含原生 `input_tokens`、`output_tokens`、缓存计数和 `context_window`。这些可选字段缺失不等于零。
+Antigravity 的 `usage.used`、`usage.size` 描述上下文，`usage.last_turn` 仅保存与当前主请求匹配的单轮用量及可选费用。派发后更新 `turn_ref` 并清除上一轮回执。`turn_status` 为 pending、reported 或 unreported，缺报不补零。无轮次通知的费用和用量分别为 `last_cost` 和 `last_tokens`，只表示最近的观测，不会据此计算账户额度。只读日志的模型步骤可含原生 `input_tokens`、`output_tokens`、缓存计数和 `context_window`。这些可选字段缺失不等于零。
 
 Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。Codex 的命令、文件变更、计划和思考摘要也可携带 turn，追加时沿用同一轮次。能核实轮次和原生条目时，计划的 stream.parts 与历史事件共用同一轮内的 id。旧客户端可忽略新增字段。缺少标识时不要按正文在整份历史中去重。
 
