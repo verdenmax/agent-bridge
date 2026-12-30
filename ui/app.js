@@ -8043,7 +8043,7 @@ async function openTask(row,{afterClose=false,trigger}={}){
     return;
   }
   cancelNotice();
-  const closedHistory=afterClose?row:null;
+  const closedHistory=afterClose?row:null,requested=row.session;
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
@@ -8074,9 +8074,11 @@ async function openTask(row,{afterClose=false,trigger}={}){
     if(firstRead?.controller)viewReader=firstRead.controller;
     return readHistory(firstRead?.page);
   }
-  // Never extend a pending write or the right to send on its source view.
+  // Leave a pending writer immediately. A different task waiting for its
+  // receipt need not blank this view. The clicked log may resolve to a CLI.
+  const writing=busy.has(current?.session)||busy.has(requested)||busy.has(next.session);
   if(trigger&&(!current||current.session!==next.session&&snapshot)&&online&&!document.hidden&&
-     !pages.local&&!firstDraft&&!busy.size&&!closing)
+     !pages.local&&!firstDraft&&!writing&&!closing)
     return stageTask(next,trigger,open);
   return open();
 }

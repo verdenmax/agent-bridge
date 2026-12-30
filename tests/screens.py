@@ -6505,7 +6505,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const last=$("messages").lastElementChild,editor=$("text");
           const main=editor.closest("main");
           editor.setSelectionRange(1,3);
-          other.click();
+          // A send awaiting its receipt in a third task must not blank this one.
+          busy.add("unrelated");
+          try{other.click();}finally{busy.delete("unrelated");}
           if(!main.inert||sessionReady()||!last?.isConnected||editor!==$("text")||$("sessionTitle").textContent!=="Start 0")
             throw Error("blank, mixed, or actionable frame during switch");
           source.click();
