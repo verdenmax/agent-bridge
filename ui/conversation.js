@@ -8,7 +8,9 @@ async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   let cursor=previous?.next??0,total=previous?.total,names=previous?.names_revision,page;
   let revision=previous?.items_revision,mixed=false;
   do{
-    page=await rpc("library",{...filter,offset:cursor});
+    // The root index survives task selection. Descendant pages belong
+    // to the selected conversation and can release its browser slot.
+    page=await rpc("library",{...filter,offset:cursor},filter.parent?viewSignal():undefined);
     if(!active())return;
     if(cursor&&(page.total!==total||names!=null&&page.names_revision!==names||page.items.some(r=>rows.has(r.session)))){
       if(!rebuild)throw Error("会话列表正在变化，请重新加载。");
@@ -94,7 +96,12 @@ function replaceTaskRows(list,nodes,priorAnchor){
     });
   }
 }
-let childPoll=0,childPage;
+let childPoll=0,childPage,childLookup;
+function retireChildReads(){
+  // Reissue an interrupted directory read on return, without reloading
+  // an already verified empty directory on every tab switch.
+  if(childLookup||childReading?.branchRequest)childPoll=0;
+}
 function openAgents(){
   if(!childPage?.total||!catalog?.workspace||$("agents").open)return;
   $("agentToggle").setAttribute("aria-expanded","true");
@@ -136,12 +143,13 @@ async function agentRange(parent,active,depth,previous,extend,selection){
 }
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
-  if(!ref||!catalog?.workspace||current.engine!=="codex")return;
+  if(document.hidden||!ref||!catalog?.workspace||current.engine!=="codex")return;
   if(extend?previous?.next==null:childPoll>Date.now())return;
   childPoll=Date.now()+16000;
   const scope=grantKey(catalog),observation=observationRevision;
   const active=()=>id===version&&current?.thread_ref===ref&&catalog?.workspace&&childPage===previous&&
     scope===grantKey(catalog)&&observation===observationRevision;
+  childLookup=active;
   try{
     const depth=panel.open||selectedChild()?previous?.items.length:0;
     const page=await agentRange(ref,active,depth,previous,extend,selectedChild);
@@ -168,7 +176,7 @@ async function subagents(extend=false){
     if(!active())return;
     if(err.message==="DENIED")clearChildren();
     else if(panel.open)$("agentsError").textContent=failure(err);
-  }
+  }finally{if(childLookup===active)childLookup=null;}
 }
 function agentSummary(trigger,page){
   trigger.hidden=!page?.total;
@@ -283,7 +291,7 @@ function rememberChild(parent,next){
 // already viewed, and expire a pending request with its list or grant.
 async function readBranch(reader,list,extend=false){
   const previous=reader.page,grant=grantKey(catalog),observation=observationRevision;
-  const request=reader.branchRequest={};
+  const request=reader.branchRequest={observation};
   if(!previous)$("agentDialog").classList.add("readingBranch");
   const active=()=>reader===childReading&&reader.branchRequest===request&&reader.page===previous&&
     catalog?.workspace&&grant===grantKey(catalog)&&observation===observationRevision&&(!list||inDialog(list));
@@ -478,7 +486,7 @@ function childView(row,listTop,source){
       }
       // A grant or connection change can retire the initial branch request
       // while the same readable transcript is still on screen.
-      const missing=()=>row.thread_ref&&!position.branchRequest&&
+      const missing=()=>row.thread_ref&&position.branchRequest?.observation!==observationRevision&&
         (!position.page&&!position.retryBranch||position.retryBranch==="refresh");
       if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status){
         // A recovered parent lookup can confirm the current row without

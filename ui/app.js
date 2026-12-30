@@ -3000,8 +3000,21 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
   refreshing=request;
   const stale=()=>c!==cycle||id!==version||client!==agentClient||refreshing!==request;
   try{
-    const list=await rpc("list");
+    const list=await rpc("list",{},viewSignal());
     if(stale())return;
+    // On the desktop the same managed binding timestamps the running
+    // row and final reply. A pre-reply roster cannot supersede that reply.
+    // Re-read it before changing controls. A newer turn, grant check or
+    // writer restriction always follows the normal reconciliation path.
+    if(!mobile&&!writerCheck&&!verifyScope&&online&&current?.managed&&!snapshot?.active_turn&&
+       snapshot?.reply_at>(initialView?.reply_at||0)){
+      const item=list.find(row=>row.session===current.session);
+      if(item?.managed&&item.state==="active"&&!item.readonly_reason&&
+         item.turn_started_at<=snapshot.reply_at&&(item.reply_at||0)<snapshot.reply_at){
+        refreshing=false;
+        return refresh();
+      }
+    }
     let grant;
     const retryDrawer=mobile&&$("modal").open&&$("dialogBody").querySelector(".navScopeRetry");
     if(mobile&&(verifyScope||retryDrawer||!online||computers.sealed()||needsScope(list))){
@@ -4921,6 +4934,7 @@ async function boot(){
 function restartObservations(foreground=false){
   retireReaders();
   ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
+  retireChildReads();
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
