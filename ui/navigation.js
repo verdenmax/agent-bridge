@@ -256,7 +256,8 @@ const conversationNav=(()=>{
         (list.clientHeight-target.offsetHeight)/2:list.scrollHeight;
     }else if(anchor?.isConnected)list.scrollTop+=anchor.getBoundingClientRect().top-offset;
     const more=boundary()!=null;
-    p.more.hidden=!more||!!p.error&&p.offline;
+    // Looking up a clipped prompt can fail after the last page is loaded.
+    p.more.hidden=p.error?!p.retry:!more;
     p.more.disabled=!!loading;
     syncPlainText(p.more,p.error?"重试":loading?"查找中…":"查看更早");
     const local=mobile&&(!online||pages.local);
@@ -301,13 +302,20 @@ const conversationNav=(()=>{
     if(!online||pages.local||connectionInterrupted(error))return "更早的消息需联网查看";
     return "读取失败，请重试";
   }
+  function readFailure(p,error,item){
+    // Enter can select a cached result before the search timer fires.
+    clearTimeout(p.timer);
+    p.offline=!online||!!pages.local;
+    p.error=!item&&items.length&&p.offline?"仅显示本机记录":failureHint(error);
+    p.retry=canRead()&&!["STALE_BINDING","BAD_CURSOR","DENIED"].includes(error.message)&&{key:item?.key};
+  }
   // Fetch only compact entries on demand. A search goes past tool-only
   // windows; a casual hover stops after the first useful page.
   async function load(search=false){
     if(!active()||loading)return;
     const p=panel,token=loading={},query=p.query;
     const alive=()=>loading===token&&active()&&panel===p&&query===p.query;
-    p.error="";render();
+    p.error="";p.retry=null;render();
     try{
       if(search)for(const chunk of chunks){
         await searchClipped(chunk,query,p);
@@ -327,10 +335,7 @@ const conversationNav=(()=>{
         await new Promise(resolve=>setTimeout(resolve,0));
       }
     }catch(e){
-      if(alive()){
-        p.offline=!online||!!pages.local;
-        p.error=items.length&&p.offline?"仅显示本机记录":failureHint(e);
-      }
+      if(alive()&&(p.retry?.key==null||e.message==="DENIED"))readFailure(p,e);
     }finally{
       if(loading===token){loading=null;updateMarks();render();updateBar();}
     }
@@ -387,7 +392,7 @@ const conversationNav=(()=>{
       cancelOpening();
       loading=null;clearTimeout(p.timer);
       for(const item of items)delete item.hit;
-      p.query=input.value.trim().toLowerCase();p.error="";
+      p.query=input.value.trim().toLowerCase();p.error="";p.retry=null;
       render(true);
       if(p.query)p.timer=setTimeout(()=>load(true),210);
     };
@@ -399,7 +404,14 @@ const conversationNav=(()=>{
         else list.firstElementChild?.focus();
       }
     };
-    more.onclick=()=>load(!!p.query);
+    more.onclick=()=>{
+      if(opening)return;
+      // A failed location belongs to the chosen prompt, not the next page.
+      if(p.retry?.key==null)return load(!!p.query);
+      const entry=p.nodes.get(p.retry.key)?.entry;
+      if(entry)return jump(entry);
+      p.error="记录已变化，请重新打开目录";p.retry=null;render();
+    };
     list.onscroll=()=>{
       const up=list.scrollTop<p.top;p.top=list.scrollTop;
       if(up&&p.top<80&&!p.error&&boundary()!=null)load();
@@ -543,6 +555,7 @@ const conversationNav=(()=>{
     // Ignore a double click, but let a different row supersede a slow read.
     if(!item||opening?.key===item.key)return;
     const token=opening={key:item.key},p=panel;
+    if(p){p.error="";p.retry=null;}
     const valid=()=>opening===token&&(!p||active()&&panel===p);
     const delay=setTimeout(()=>{if(valid()){render();updateBar();}},180);
     try{
@@ -562,9 +575,8 @@ const conversationNav=(()=>{
       updateMarks();
     }catch(e){
       if(!valid())return;
-      const hint=failureHint(e);
-      if(active()){p.error=hint;render();}
-      else flash(hint);
+      if(active()){readFailure(p,e,item);render();}
+      else flash(failureHint(e));
       if(["STALE_BINDING","BAD_CURSOR"].includes(e.message))chunks=[];
     }finally{
       clearTimeout(delay);

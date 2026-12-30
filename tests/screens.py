@@ -674,6 +674,7 @@ def history_line(index):
     # Some rows must rewrap when the reader narrows.
     suffix=" 重新排版后仍能找到上一段文字。" * 8 if index<160 and index%4==1 else ""
     if index==215:suffix=" 核对每个段落的换行和阅读位置。"*160
+    if index==38:suffix=" sample"*36+" invoice-912"
     return f"History line {index}"+suffix
 
 
@@ -1147,8 +1148,27 @@ async def check_live_pages(pc,append):
     await long_reply.evaluate("row=>row.scrollIntoView({block:'center'})")
     await pc.wait_for_function("()=>pages.top===$('scroll').scrollTop")
     await pc.locator("#outlineButton").click()
-    await search.fill("line 136")
-    await menu.locator(".outlineEntry").filter(has_text="line 136").click()
+    # Both a clipped-text search and a location can fail on the last page.
+    failed=set()
+    async def fail_once(route):
+        body=route.request.post_data_json
+        op=body["op"]
+        if op not in failed and (op=="around" or op=="outline" and body.get("query")=="invoice-912"):
+            failed.add(op)
+            return await route.fulfill(json={"ok":False,"error":"BUSY"})
+        await route.fallback()
+    await pc.route("**/rpc",fail_once)
+    try:
+        await search.fill("invoice-912")
+        retry=menu.get_by_role("button",name="重试")
+        await retry.click()
+        await menu.locator(".outlineEntry").filter(has_text="invoice-912").click()
+        await retry.click()
+        await expect(older_target).to_contain_text(history_line(38))
+        assert failed=={"outline","around"}
+    finally:
+        await pc.unroute("**/rpc",fail_once)
+    await pc.locator("#jumpNext").click()
     await expect(older_target).to_contain_text(history_line(136))
     await pc.set_viewport_size({"width":540,"height":640})
     await pc.locator("#jumpBack").click()
