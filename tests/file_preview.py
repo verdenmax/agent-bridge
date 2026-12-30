@@ -139,12 +139,14 @@ async def reply_references(page):
       const outside=messageRow({role:"assistant",text:cite},{project:"/other",engine:"codex"});
       const links='[修复前](sandbox:/work/图%201.png) · [修复后](sandbox:/work/after.png)';
       const source=':codex-file-citation[来源]{line_range_start=8 purpose="source" path="src/a%20b.rs"}';
-      const inert=[cite.slice(0,-1),cite.replace('purpose','path'),"`"+cite+"`","~~~\n"+links+"\n~~~",
+      const inert=["person@example.md","https://cdn.example.org/@pkg/icon@2x.png",
+        cite.slice(0,-1),cite.replace('purpose','path'),"`"+cite+"`","~~~\n"+links+"\n~~~",
         "\\"+cite,"["+cite+"](https://example.org)",":codex-file-citation{path='/other/file.docx'}",
         "[越界](sandbox:/work/%2e%2e/key.txt) [伪装](sandbox://work/a.png) [网络](file://host/work/a.png)",
         "[损坏](sandbox:/work/%ff.txt) [查询](sandbox:/work/file.pdf?q=x) [外部](sandbox:/work2/x.docx)",
         "https://example.org/path/sandbox:/work/a.png","`cat 报告.docx`","[坏路径](file:///work/%7f.txt)"];
       return [
+        cards("node_modules/@pkg/logo.png ./target/test/a@2x.png sandbox:/work/lib/@scope/b.svg"),
         cards(links+" "+cite+"\n"+cite),cards(source),
         cards("file://localhost/work/docs/a%2520b.pdf `sandbox:/work/src/lib.rs#L9`"),
         cards(":codex-file-citation{path=\"C:\\\\work\\\\文件.pptx\"} [报告](sandbox:/C:/work/a.pdf)","C:\\work"),
@@ -152,7 +154,8 @@ async def reply_references(page):
         cards("说明.md\n`打包.7z`"),outside.querySelector(".bubble").textContent,inert.filter(s=>cards(s).length)
       ];
     }""")
-    assert actual==[["图 1.png","after.png","验收 清单.docx"],["src/a%20b.rs · 第 8 行"],
+    assert actual==[["node_modules/@pkg/logo.png","target/test/a@2x.png","lib/@scope/b.svg"],
+        ["图 1.png","after.png","验收 清单.docx"],["src/a%20b.rs · 第 8 行"],
         ["docs/a%20b.pdf","src/lib.rs · 第 9 行"],["文件.pptx","a.pdf"],["报告.docx"],
         ["分析.ipynb","Dockerfile"],[],["说明.md","打包.7z"],"验收 清单.docx（不在当前任务目录）",[]],actual
 

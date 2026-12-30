@@ -184,9 +184,11 @@ const messageFiles=(()=>{
   }
   // Keep absolute and explicitly relative paths together across spaces:
   // the tail of "./初稿 A/file.txt" could name another file. Stop at the first filename.
-  const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)(?:[${word}./\\ -]|${segment})+?`;
-  const relative=String.raw`[${word}-]+[\\/](?:[${word}./\\-]|${segment})+`;
-  const local=localScheme.source.slice(1)+String.raw`/(?:[a-z]:/)?[${word}./-]+`;
+  // Scoped packages and image scale suffixes are common after a path
+  // separator. Keep bare addresses and URL authorities out of this grammar.
+  const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)(?:[${word}@./\\ -]|${segment})+?`;
+  const relative=String.raw`[${word}-]+[\\/](?:[${word}@./\\-]|${segment})+`;
+  const local=localScheme.source.slice(1)+String.raw`/(?:[a-z]:/)?[${word}@./-]+`;
   const standalone=String.raw`(?:${local}|${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|\b[a-z][\w+.-]*://\S+`,"giu");
   const documentName=/\.(?:md|mdown|markdown|mkd|txt|[ct]sv|jsonl?|docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|zstd|tzst|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
