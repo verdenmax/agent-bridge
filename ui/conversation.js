@@ -630,6 +630,19 @@ function projectLabels(paths){
 }
 const namesByThread=new Map();
 const unnamedTask="未命名任务";
+// A watch can beat the list preview, and older hosts don't supply one.
+// Match Timeline::append and files::title_preview, counting Unicode scalars.
+function promptPreview(events,task){
+  for(const {role,kind,text} of events){
+    if(role!=="user"&&(task.managed||role!=="peer"))continue;
+    if(kind&&kind!=="text"||typeof text!=="string")continue;
+    let label=text.replace(/^\p{White_Space}+/u,"");
+    if(label.startsWith("附件 "))label=label.split("\n",1)[0];
+    label=label.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,"").match(/^.{0,4096}/su)[0];
+    const words=label.match(/\P{White_Space}+/gu);
+    if(words)return Array.from(words.join(" ")).slice(0,44).join("");
+  }
+}
 function knownTaskTitle(r){
   const log=namesByThread.get(threadKey(r));
   return r.title||(!log?.untitled&&log?.title)||r.message_preview||previews.get(r.session);
@@ -1943,10 +1956,10 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   }
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
-  const first=events.find(e=>e.role==="user"||e.role==="peer");
-  if(thread===current&&first&&!previews.has(current.session)){
+  const first=current&&thread===current&&!previews.has(current.session)&&promptPreview(events,current);
+  if(first){
     const title=taskTitle(current);
-    previews.set(current.session,first.text.trim().slice(0,44));
+    previews.set(current.session,first);
     // A new preview can create or clear a collision with either list.
     if(taskTitle(current)!==title)redrawTaskLists();
   }

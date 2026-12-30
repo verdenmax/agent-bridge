@@ -745,7 +745,7 @@ const historyCache=(()=>{
        Number(page.event_version.split(":")[0])===page.events.length&&!page.events.some(e=>e.streaming)){
       const latest=book.rows.find(r=>r.session===row.session&&r.before===before);
       if(!latest||latest.seq<=seq){
-        const title=page.name||current.title||current.message_preview||page.events.find(e=>e.role==="user")?.text||unnamedTask;
+        const title=page.name||current.title||current.message_preview||promptPreview(page.events,current)||unnamedTask;
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
         const hints=before===null?{pinned:current.pinned,updated:page.updated||current.updated,
           thread_origin:threadOrigin(current)??old?.thread_origin}:{};

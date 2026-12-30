@@ -777,9 +777,16 @@ async def check_running_order(page):
           current=unnamed;redrawTaskLists();
           const neighbor=subtitle(right).closest("button");
           neighbor.focus({preventScroll:true});
-          messageNodes([{role:"user",text:"首条指令"}],{});
-          if(tags()||subtitle(unnamed).previousElementSibling.textContent!=="首条指令"||
+          // A watch may beat the first list preview. A file-only send has
+          // no caption and must not prevent the next prompt naming the task.
+          messageNodes([{role:"user",kind:"text",text:""}],{});
+          const prompt="  首条\\n\\t 指令"+"🌷".repeat(48);
+          messageNodes([{role:"user",text:prompt}],{});
+          if(tags()||subtitle(unnamed).previousElementSibling.textContent!=="首条 指令"+"🌷".repeat(39)||
              document.activeElement!==neighbor)throw Error("stale task markers after first message");
+          previews.delete(unnamed.session);
+          messageNodes([{role:"user",kind:"text",text:"  附件 记录.txt\\n正文"}],{});
+          if(taskTitle(unnamed)!=="附件 记录.txt")throw Error("attachment content in task preview");
         }finally{
           current=selected;roster=previous;previews.delete(unnamed.session);redrawTaskLists();
           focused.focus({preventScroll:true});
