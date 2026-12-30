@@ -2495,15 +2495,26 @@ async def check_composer(page):
           historyOptions(current,snapshot);
           if(mode.value!=="auto_review"||has("permission")||!writerBusy(current,snapshot))
             throw Error("history lock discarded or enabled the draft preset");
-          // Resolving the old fork from the footer changes the same button
-          // from a lookup to a write. Releasing Space cannot create another.
-          const fork=$("forkWriter"),prior={id:"fork",session:current.session,op:"create",fork:true,check:true};
-          unconfirmed.add(prior);controls();
-          if(fork.textContent!=="核对分支")throw Error("missing branch check");
-          fork.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
-          unconfirmed.delete(prior);controls();
-          if(fork.textContent!=="分支对话"||fork.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
-            throw Error("held branch check became a create");
+          // A partial binding and a later status without its ID both leave
+          // the original create unresolved. A held check must not create again.
+          const fork=$("forkWriter"),branchCalls=[],call=rpc;
+          try{
+            rpc=async(op,{id})=>{
+              branchCalls.push({op,id});
+              return op==="create"?{session:"partial"}:{state:"accepted",detail:branchCalls.length===3?"child":null};
+            };
+            await branchChat();
+            if(fork.textContent!=="核对分支")throw Error("missing branch check");
+            await $("receipt").querySelector("button").onclick();
+            if(fork.textContent!=="核对分支")throw Error("missing binding treated as success");
+            fork.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+            await $("receipt").querySelector("button").onclick();
+            if(fork.textContent!=="分支对话"||fork.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+              throw Error("held branch check became a create");
+            const [created,...checks]=branchCalls;
+            if(created?.op!=="create"||!created.id||checks.length!==2||checks.some(c=>c.op!=="status"||c.id!==created.id))
+              throw Error("branch check lost the original command");
+          }finally{rpc=call;attempts.delete(current.session);}
           roster=[{...task,actions:["history","send","reviewer","permission"]}];
           historyOptions(current,snapshot);
           if(mode.value!=="auto_review"||!has("permission")||withdrawnReview)
