@@ -881,13 +881,19 @@ const messageFiles=(()=>{
     const found=line&&number===line;
     const next=found?text.indexOf("\n",start):-1,end=next<0?text.length:next;
     // A minified file may be one giant glyph run. Adjacent text nodes
-    // keep native find and selection across boundaries. Never break tabs
-    // or complex scripts, and keep a marked line inside one element.
+    // keep native find and selection across boundaries. Split only at
+    // adjacent ASCII characters, even in a file with mixed languages.
     function write(node,from,to){
       if(from===to)return;
-      const value=text.slice(from,to),run=8192;
-      if(value.length<=run||/[^ -~\n]/.test(value))return node.append(value);
-      for(let i=0;i<value.length;i+=run)node.append(value.slice(i,i+run));
+      const value=text.slice(from,to),boundary=/[ -~\n][ -~\n]/g;
+      let start=0;
+      for(let i=4096;i<value.length;i+=4096){
+        boundary.lastIndex=i-1;
+        if(!boundary.test(value))break;
+        i=boundary.lastIndex-1;
+        node.append(value.slice(start,i));start=i;
+      }
+      node.append(value.slice(start));
     }
     const focus=found&&el("mark");
     if(focus)write(focus,start,end);

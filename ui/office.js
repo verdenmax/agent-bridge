@@ -203,7 +203,7 @@ const officePreview=(()=>{
   }
   async function excerpt(source,name,signal){
     const doc=await open(source,name,signal,true);
-    return doc.page?(await doc.page(0,signal,true)).text:doc.text;
+    return doc.page?(await doc.page(0,signal,true,true)).text:doc.text;
   }
   async function mount({view,source,name,archive,signal,copy,openHint,report,showPages}){
     const wait=el("p","正在读取文档…","previewWait");

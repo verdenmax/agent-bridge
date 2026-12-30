@@ -1698,6 +1698,12 @@ async def check_composer(page):
             draw({before:5,events:[next,partial]});
             draw({before:5,events:[{...next,text:"rewritten"},partial]});
             if(previous.childElementCount)throw Error("partial hid a rewritten history");
+            const short={...next,role:"assistant",text:"prefix",truncated:true,text_revision:"A"};
+            const full={...short,text:"prefix rest",truncated:false};
+            if(!continuesPage([short],0,[full])||!continuesPage([full],0,[short])||
+               continuesPage([short],0,[{...short,text_revision:"B"}])||
+               continuesPage([short],0,[{...full,text_revision:"B"}]))
+              throw Error("mixed revisions sharing a clipped prefix");
             resetPages();
           }
           // A confirmed resume leaves a non-interactive view of the last
@@ -1781,9 +1787,21 @@ async def check_composer(page):
         if(calls[3]?.op!=="status"||calls[3].id!==calls[1].id||
            !$("receipt").textContent.includes("停止请求")||!$("receipt").textContent.includes("原轮次"))
           throw Error("stale stop reported on a new turn");
-        const stopped={op:"interrupt"};
+        const stopped={op:"interrupt",session:current.session,turn:snapshot.active_turn};
+        const originalAttempt=attempts.get(current.session);
+        attempts.set(current.session,stopped);
         record(stopped,{state:"submitted"});
         if(/等待|已中断/.test(stopped.message))throw Error("stop receipt claims an engine state");
+        // A submitted stop must fence the old watch's actions without
+        // making the draft read-only or blocking the next turn.
+        const running=current;
+        current={...running,managed:true};
+        write("keep typing");controls();
+        if(!stop.disabled||!$("send").disabled||$("text").disabled)throw Error("stale stop actions");
+        snapshot.active_turn="next";controls();
+        if(stop.disabled||$("send").disabled||$("text").value!=="keep typing")throw Error("stop crossed turns");
+        attempts.set(current.session,originalAttempt);
+        current=running;snapshot.active_turn="later";controls();
         write("revised");tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
         if(calls.length!==5||calls[4].text!=="revised"||$("text").value!=="revised")
@@ -2993,6 +3011,15 @@ async def check_composer(page):
             throw Error("model retry did not refresh only the catalog");
           pickers.close();
         }
+        // A slash command and the next draft share the same focused
+        // editor. A late catalog may fill the picker but may not open it.
+        installModels([]);
+        rpc=()=>new Promise(resolve=>{release=resolve;});
+        const loading=models(id,version);
+        const opening=picker.onclick();
+        $("text").value="editing";$("text").dispatchEvent(new Event("input"));
+        release({models:["future"]});await loading;await opening;
+        if($("choicePanel").open||modelOptions[0]?.id!=="future")throw Error("menu stole typing");
       }finally{
         rejectedSelection=false;
         watching=false;attempts.delete(id);pages=reader;

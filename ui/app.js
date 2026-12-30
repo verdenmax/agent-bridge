@@ -793,8 +793,8 @@ window.bridgeBack=()=>{
   if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
   if(mobile&&phone.recording()){phone.cancel();return true;}
+  if(cancelModelPicker())return true;
   if(conversationNav.back())return true;
-  if(cancelHistoryModels())return true;
   if(pairingRequest){withdrawPairing();return true;}
   if(mobile&&computers.backFromScan()){retireScan();return true;}
   return false;
@@ -1626,10 +1626,18 @@ async function stream(session,active,signal){
 }
 // A project catalog may start a CLI. Reading a log alone never probes it.
 let historyModels;
-function cancelHistoryModels(){
-  if(!historyModels?.read)return false;
-  historyModels.read=null;controls();return true;
+let openingModels;
+function cancelModelPicker(){
+  if(!historyModels?.read&&!openingModels)return false;
+  if(historyModels)historyModels.read=null;
+  openingModels=null;controls();return true;
 }
+// Returning to the original field after visiting another control does
+// not restore the old request to open a menu.
+document.addEventListener("focusin",({target})=>{
+  const read=historyModels?.read||openingModels;
+  if(read&&read.focus!==target)cancelModelPicker();
+});
 $("modelPicker").onclick=async()=>{
   const scope=historyModels&&!historyModels.options?historyModels:null;
   if(scope||retryModelRead()||modelRead?.id===version){
@@ -1663,8 +1671,14 @@ $("modelPicker").onclick=async()=>{
         // A failed probe still permits explicitly removing a local override.
         // The picker has no project options and must not borrow another project's catalog.
         if(changed||!$("model").value||snapshot?.model_choice_required)return;
-      }finally{if(pending())cancelHistoryModels();}
-    }else await retryMissingModels();
+      }finally{if(pending())cancelModelPicker();}
+    }else{
+      const opening=openingModels={id,revision,page,focus};
+      controls();
+      await retryMissingModels();
+      if(openingModels!==opening)return;
+      cancelModelPicker();
+    }
     // A delayed read must not take focus from a new editor.
     if(!active())return;
     if(retryModelRead()&&(!$("model").value||snapshot?.model_choice_required))
@@ -1760,12 +1774,17 @@ function syncPickers(ready,lock){
   const review=sent?.reviewer&&(sent.sending||!mode.value)?sent.reviewer:"";
   policy.hidden=!review&&!withdrawnReview&&!$("hint").classList.contains("executionHint")&&!mode.dataset.detail&&!["reviewer","mode","observe","detach","receiving"].some(has);
   policy.disabled=!ready||lock;
-  const canSelect=retryModelRead()||!snapshot?.active_turn&&(!!historyModels||!!$("model").value||has("send_with_model")&&modelOptions.length>0);
+  const loading=modelRead?.id===version&&has("models")&&!modelOptions.length;
+  const canSelect=retryModelRead()||!snapshot?.active_turn&&(!!historyModels||!!$("model").value||
+    has("send_with_model")&&(modelOptions.length>0||loading));
   trigger.hidden=!model&&!observed.model&&!observed.effort&&(!canSelect||!snapshot);
   trigger.disabled=!ready||lock||!canSelect;
-  const read=historyModels?.read;
-  if(read&&(trigger.disabled||read.revision!==observationRevision||read.page!==sheetPage||read.focus!==document.activeElement))
-    historyModels.read=null;
+  const read=historyModels?.read||openingModels;
+  if(read&&(trigger.disabled||read.revision!==observationRevision||read.page!==sheetPage||
+     read.focus!==document.activeElement||read.id!=null&&read.id!==version)){
+    if(historyModels)historyModels.read=null;
+    openingModels=null;
+  }
   // An override is for our next message. Another device can start a different turn first.
   const pending=!mode.hidden&&mode.value;
   // A configured reviewer does not mean the engine will ask. Only a
@@ -1792,8 +1811,8 @@ function syncPickers(ready,lock){
   policy.classList.toggle("nextReview",!!pending&&!review);
   policy.classList.toggle("awaitingSettings",!!review);
   trigger.classList.toggle("awaitingSettings",!!model);
-  if(historyModels?.read||retryModelRead()&&!$("model").value){
-    trigger.title=historyModels?.read?"正在读取模型…":"重新读取模型";
+  if(historyModels?.read||openingModels||retryModelRead()&&!$("model").value){
+    trigger.title=historyModels?.read||openingModels?"正在读取模型…":"重新读取模型";
     syncPlainText(trigger,trigger.title);
   }else pickers.label(trigger,modelOptions,model?{value:model.model}:canSelect?$("model"):{value:""},
     model?{value:model.effort}:$("effort"),observed,!!model);
@@ -1840,8 +1859,14 @@ function confirmRecovery(source){
   recoveryCheck=null;
   return true;
 }
+// The managed engine has accepted Stop but the previous watch can
+// still offer Steer and approvals. Fence that exact turn, not the draft.
+function stopSubmitted(){
+  if(!current?.managed||!snapshot?.active_turn)return false;
+  return attempts.get(current.session)?.acceptedStop===snapshot.active_turn;
+}
 function sessionReady(){
-  return sessionReadable()&&!awaitingRoster()&&recoveryCheck?.version!==version;
+  return sessionReadable()&&!awaitingRoster()&&recoveryCheck?.version!==version&&!stopSubmitted();
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
@@ -2004,7 +2029,7 @@ function controls(){
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
     message=ready&&!lock&&issue===bindingPending?issue:blockedIssue||attempts.get(current.session)?.problem||"";
   }else{
-    $("text").placeholder=taskOffline()?"会话已离线":!readable?"等待连接…":syncingTurn?"发送消息…":
+    $("text").placeholder=taskOffline()?"会话已离线":!readable?"等待连接…":stopSubmitted()?"正在停止，可继续写草稿…":syncingTurn?"发送消息…":
       draftOnly?"写下草稿，本轮结束后可发送…":!sendable?blocked:
       active&&has("steer")?"追加到当前轮次…":has("send_peer")?(active?"协作消息将排队发送…":"发送协作消息…"):"发送消息…";
     if(ready&&!sendable&&current.readonly_reason==="ARCHIVED"&&($("text").value||count))message=errors.ARCHIVED;
@@ -2022,8 +2047,11 @@ function controls(){
   // In landscape the detailed notice can scroll out above the draft.
   $("policy").classList.toggle("reviewRequired",!!(ready&&sendable&&reviewPolicy));
   const verifyProject=ready&&sendable&&reviewModel&&historyModels&&!historyModels.options&&!snapshot?.model_choice_required;
+  const verifyingModel=ready&&sendable&&reviewModel&&!modelOptions.length&&
+    (openingModels||modelRead?.id===version&&!retryModelRead());
   if(ready&&sendable&&reviewModel)message=verifyProject?
     (historyModels.read?"正在核对此项目的模型选项…":"请点模型按钮，核对此项目的草稿选项。"):
+    verifyingModel?"正在核对草稿的模型选项…":
     retryModelRead()?"请点模型按钮，重新读取可用选项。":
     snapshot?.model_choice_required?"当前模型或推理强度已不可用，请重新选择。":"所选模型或推理强度暂不可用，请重新选择或使用默认设置。";
   if(ready&&sendable&&reviewPolicy)message="下轮「"+withdrawnReview+"」已失效，请点权限按钮重新选择或沿用当前权限。";
@@ -2031,7 +2059,7 @@ function controls(){
   if(snapshot?.readFailed&&message===readFailure)message="";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
   // Replacing an unchanged alert on each keystroke also clears a text selection.
-  const role=(verifyProject||message===bindingPending)&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
+  const role=(verifyProject||verifyingModel||message===bindingPending)&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
   if($("draftError").getAttribute("role")!==role)$("draftError").setAttribute("role",role);
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
@@ -2046,6 +2074,7 @@ function controls(){
 
   if(isConnecting())status("同步中","off");
   else if(!online||taskOffline())status("离线","off");
+  else if(stopSubmitted())status("正在停止","busy");
   else if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))
     status(active?"处理中 · 已订阅":"已订阅",active?"busy subscribed working":"busy subscribed","已订阅");
@@ -2259,7 +2288,7 @@ const projectError="请检查电脑上的项目绝对路径，确认目录存在
 // whether the first message was delivered. Keep only the original status
 // action until the host confirms rejection. Never offer a resend here.
 function closedReceipt(r){
-  return r.check&&r.outgoing?.closed&&r.outgoing.dispatched&&!r.followup&&
+  return r.check&&r.outgoing?.closed&&r.outgoing.dispatched&&
     (!mobile||catalog?.workspace&&catalog.write&&!computers.sealed())&&
     !roster.some(row=>row.session===r.session);
 }
@@ -2437,7 +2466,7 @@ async function checkReceipt(r,onSettled){
     r.message=missingReceipt(e)?"查询状态失败 · "+failure(e).replace(/。$/,"")+"。"+verifyBeforeRetry:failure(e);
   }finally{r.checking=null;}
   if(r.request)finishDecision(r);
-  if(r.fork)controls();
+  if(r.fork||r.op==="interrupt"&&current?.session===r.session)controls();
   if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
     controls();
@@ -2536,6 +2565,10 @@ function finishDecision(r){
     recheckGrant();
   }else if(!r.check)unconfirmed.delete(r);
   syncReply(r);
+  // Do not depend on the next watch: the reader can leave immediately
+  // after a decision. A newer snapshot may already have retired the card.
+  if(r.accepted&&(current?.session!==r.session||snapshot?.pending?.some(q=>q.request===r.request)))
+    refresh({afterMutation:true});
 }
 function rememberAction(row,label,r){
   Object.assign(r,{session:row.session,...receiptThread(row),label});
@@ -2563,6 +2596,12 @@ function record(r,res,queried=false){
   r.rejection=r.failed?res.detail:null;
   retireRejectedCatalog(r.rejection);
   r.check=check;r.accepted=accepted;
+  if(accepted&&r.op==="interrupt"&&r.turn){
+    // A manual status check may confirm Stop after a rejected Steer
+    // replaced its receipt in the footer. Only the same binding is affected.
+    const latest=attempts.get(r.session);
+    if(latest?.session===r.session&&latest.turn===r.turn)latest.acceptedStop=r.turn;
+  }
   if(r.accepted&&r.followup&&!r.resume){
     // The user may have left the form before its receipt arrived.
     for(const [key,{reply}] of questionDrafts)if(reply?.key===r.followup)questionDrafts.delete(key);
@@ -2745,23 +2784,20 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     if(fromForm||row.engine==="codex"&&initialText){
       if(initialModels?.length)installModels(initialModels);
       else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
-    }else if(row.engine!=="antigravity"){
-      // A managed Codex lookup may boot an entire CLI. Let the foreground
-      // watch and the user's next selection go first. A picker click or a
-      // draft with an explicit model always requests the list immediately.
+    }else if(row.engine!=="antigravity"&&!(row.managed&&row.engine==="codex")){
       models(row.session,id,!mobile&&row.engine==="codex"&&!$("model").value);
     }
-    // The first ACP snapshot supplies the negotiated revision. Reading
-    // before it would immediately invalidate that same session's options.
+    // Managed Codex and ACP both publish negotiated revisions on the
+    // first watch. Starting earlier can force a second serial probe.
     // A background/foreground round trip invalidates the initial send even
     // when the create acknowledgement arrives after the page is visible again.
     observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:""});
   }
-  if(row&&createdAtRevision===undefined&&(awaitingRoster()||refreshing?.afterCreate)&&!document.hidden){
+  if(row&&createdAtRevision===undefined&&(awaitingRoster()||refreshing?.afterMutation)&&!document.hidden){
     // Selecting a task cancels the previous list. Carry a pending grant
-    // check or newly created row into the replacement. The create caller
+    // check, decision or newly created row into the replacement. The create caller
     // itself always starts a fresh read immediately after select().
-    refresh({afterCreate:refreshing?.afterCreate});
+    refresh({afterMutation:refreshing?.afterMutation});
   }
 }
 let observationRevision=0,rosterInterruptions=0;
@@ -2860,7 +2896,7 @@ async function readModels(session,id,pending){
   finally{
     if(modelRead===pending){
       modelRead=undefined;
-      if(id===version&&requested!==snapshot?.model_revision)models(session,id);
+      if(id===version&&requested!==snapshot?.model_revision)return models(session,id);
     }
   }
 }
@@ -2908,6 +2944,7 @@ async function watch(session,active,initialText="",signal){
       // Only a poll started after acceptance can confirm unchanged settings.
       if(checking&&checking===awaitingSettings)awaitingSettings=null;
       if(data.snapshot){
+        const oldPending=snapshot?.pending?.length??current.pending_count??0;
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         const availability=!!snapshot?.offline!==!!data.snapshot.offline;
         if(snapshot?.active_turn&&snapshot.active_turn!==data.snapshot.active_turn)retireFlowTurn(snapshot.active_turn);
@@ -2922,6 +2959,8 @@ async function watch(session,active,initialText="",signal){
         if(current.managed&&current.engine==="codex"&&priorSettings===liveSettings&&observed?.model&&
           !sameReading(observed,liveSettings||snapshot?.engine_settings))
           liveSettings={...observed};
+        const firstCodex=!snapshot&&current.managed&&current.engine==="codex"&&
+          !modelOptions.length&&modelReadFailed!==version;
         const changedCatalog=data.snapshot.model_revision!==snapshot?.model_revision;
         const acpChange=current.engine==="antigravity"&&snapshot&&
           (changedCatalog||data.snapshot.mode_confirmation_required!==snapshot.mode_confirmation_required);
@@ -2932,7 +2971,7 @@ async function watch(session,active,initialText="",signal){
         // An outdated list cannot validate a draft. Keep the requested value
         // until the new catalog confirms it or the user explicitly clears it.
         if(changedCatalog){catalogModel="";installModels([]);}
-        if(changedOptions)models(session,version);
+        if(changedOptions||firstCodex)models(session,version,firstCodex&&!mobile&&!$("model").value);
         if(mobile&&catalog?.decide===false)delete snapshot.pending;
         else if(resolving?.length&&snapshot.pending?.length)
           snapshot.pending=snapshot.pending.filter(q=>!resolving.some(r=>r.accepted&&r.request===q.request));
@@ -2944,8 +2983,13 @@ async function watch(session,active,initialText="",signal){
         }
         if(availability)renderList();
         // A fast turn can start and finish between two idle snapshots.
-        if(changed||availability||acpChange||current.managed&&current.state==="active"&&!snapshot.active_turn)
-          refresh({afterWatch:true});
+        const count=snapshot.pending?.length||0;
+        // A second decision can arrive from another client during the
+        // first one's refresh. Re-read only if the result proves stale.
+        if(oldPending!==count&&refreshing?.afterMutation)refreshing.expectedPending=count;
+        const pendingChanged=oldPending!==count&&count!==(current.pending_count||0)&&!refreshing?.afterMutation;
+        if(pendingChanged||changed||availability||acpChange||current.managed&&current.state==="active"&&!snapshot.active_turn)
+          refresh({afterWatch:true,afterMutation:pendingChanged});
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
       watchRetry=undefined;backoff=900;
@@ -2992,12 +3036,12 @@ function reconcileReviewer(row,binding=row){
   if(paused&&!binding.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
   withdrawReviewer();
 }
-async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afterWatch=false,afterCreate=false}={}){
+async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afterWatch=false,afterMutation=false}={}){
   // Coalesce only reads that can still commit. Selecting a new task
   // retires the old list before its promise has reached finally.
   const pending=refreshing?.client===agentClient&&refreshing.version===version;
   if(document.hidden||mobile&&!target)return;
-  if(!writerCheck&&!afterCreate&&pending){
+  if(!writerCheck&&!afterMutation&&pending){
     if(afterWatch)refreshing.afterWatch=true;
     return;
   }
@@ -3005,7 +3049,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
   verifyScope=verifyScope||awaitingRoster();
   const initialWatch=watchSequence,initialScope=watchScopeRevision,initialView=snapshot;
   const noticedPending=noticeSession&&noticeSession===current?.session&&snapshot?.pending?.length;
-  const c=cycle,id=version,client=agentClient,request={client,version,afterCreate,read:++activityRead};
+  const c=cycle,id=version,client=agentClient,request={client,version,afterMutation,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
   refreshing=request;
@@ -3040,7 +3084,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
         // just the roster once before reporting an interrupted connection.
         if(!retryGrant)throw Error("STALE_GRANT");
         refreshing=false;
-        return refresh({writerCheck,verifyScope,afterCreate,retryGrant:false});
+        return refresh({writerCheck,verifyScope,afterMutation,retryGrant:false});
       }
       if(list.length&&!!list[0].workspace!==catalog.workspace)return;
     }
@@ -3054,11 +3098,13 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
     // A watch retired the last request while the notification's list was
     // in flight. Check once more before closing the reader. A new request
     // can legitimately appear on the roster ahead of its watch.
-    if(noticedPending&&noticeSession&&!snapshot?.pending?.length&&list.some(r=>r.session===noticeSession&&r.pending_count)){
+    const retiredDecision=request.expectedPending!=null&&list.some(row=>
+      row.session===current?.session&&(row.pending_count||0)!==request.expectedPending);
+    if(retiredDecision||noticedPending&&noticeSession&&!snapshot?.pending?.length&&list.some(r=>r.session===noticeSession&&r.pending_count)){
       refreshing=false;
-      return refresh({writerCheck,verifyScope,afterCreate,retryGrant});
+      return refresh({writerCheck,verifyScope,afterMutation,retryGrant});
     }
-    request.afterCreate=false;
+    request.afterMutation=false;
     if(mobile)computers.verified(list);
     if(unconfirmed.size||dispatching.size)observeReceiptThreads(list);
     // Another client can close a resumed binding after a rejected send.
@@ -3216,7 +3262,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       await recheckGrant();
       if(!stale()&&retryGrant){
         refreshing=false;
-        return refresh({writerCheck,verifyScope,afterCreate,retryGrant:false});
+        return refresh({writerCheck,verifyScope,afterMutation,retryGrant:false});
       }
     }
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
@@ -3287,6 +3333,9 @@ function clearEmptyDraftWarnings(){
 }
 let editedBindingVersion;
 $("text").oninput=event=>{
+  // /model leaves focus in the editor. Subsequent typing revokes only
+  // the delayed menu, not the catalog shared with the current draft.
+  cancelModelPicker();
   if(current?.state==="history"&&current.engine==="antigravity")writerInterest=performance.now()+activityInterval;
   // An automatically selected live task may be edited before its first
   // explicit visit. Clearing that new edit must not revive an older log draft.
@@ -3350,7 +3399,7 @@ function navigateTasks(e){
 }
 document.onkeydown=e=>{
   if(consumedKey(e)||!(e.target instanceof HTMLElement))return;
-  if(e.key==="Escape"&&!e.target.closest("dialog[open]")&&cancelHistoryModels())return e.preventDefault();
+  if(e.key==="Escape"&&!e.target.closest("dialog[open]")&&cancelModelPicker())return e.preventDefault();
   // A held key can follow focus into a new menu, or back to an approval
   // button when a dialog closes. Only a fresh press can activate it.
   if(e.repeat&&(e.key==="Enter"&&e.target instanceof HTMLButtonElement||
@@ -3732,8 +3781,13 @@ function finishOutgoing(r,late=false){
     const missing=r.missingAttachments?{count:r.missingAttachments,reason:r.failed&&r.message||"消息未发送"}:null;
     if(draft.closed&&(draft.text||missing)&&(!mobile||catalog?.workspace&&catalog.write&&!computers.sealed())&&
        !roster.some(row=>row.session===r.session)){
-      draft.closed.items.set(missing||draft.text,{text:draft.text,missing});
-      closedDrafts.set(r.session,draft.closed);
+      if(r.followup){
+        const label="未发送的回答 · "+draft.closed.label;
+        closedDrafts.set(r.followup,{session:r.session,items:new Map([[r.followup,{text:draft.text}]]),label});
+      }else{
+        draft.closed.items.set(missing||draft.text,{text:draft.text,missing});
+        closedDrafts.set(r.session,draft.closed);
+      }
       updateTaskChecks();
     }else if(r.followup){
       // The next watch may retire this form after rejection. Keep its answer
@@ -3896,8 +3950,7 @@ async function submit(op,reply){
     label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
   if(reply)r.followup=reply.key;
-  if(op==="interrupt")r.turn=turn;
-  if(op!=="send")args.turn=turn;
+  if(op!=="send")args.turn=r.turn=turn;
   if(op!=="interrupt")args.text=text;
   if(!reply&&op==="send"&&has("send_with_model")&&!snapshot?.active_turn&&$("model").value)args.model=$("model").value;
   if(!reply&&op==="send"&&!snapshot?.active_turn&&$("reviewer").value){
@@ -5842,7 +5895,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         focusNewDraft(focusDraft,$("new"),$("create"));
       }
       // A list already in flight may predate the creation receipt.
-      await refresh({afterCreate:true});
+      await refresh({afterMutation:true});
     }
     const go=button(pending.textContent,"primary wide",async()=>{
       // A known outage must not turn a local draft into an uncertain write.
