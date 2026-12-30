@@ -1223,7 +1223,7 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 .mobile .settingsRows :is(b,small){display:block;font-weight:500;line-height:1.45}
 .mobile .settingsRows small{color:var(--muted);font-weight:400;font-size:13px;margin-top:3px}
 .mobile .settingsRows small:empty{display:none}
-.mobile .settingsRows .settingsItem>svg:last-child{transform:rotate(-90deg)}
+.mobile .settingsRows .settingsItem>span+svg:last-child{transform:rotate(-90deg)}
 .mobile .settingsRows :is(button,.systemPermission){position:relative}
 .mobile .settingsRows :is(button+button,.noticeSettings:not(:first-child)>button,.systemPermission+.systemPermission)::before{
   content:"";position:absolute;top:0;left:53px;right:12px;border-top:1px solid var(--stroke)
@@ -1247,7 +1247,10 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 .mobile #modal .dialogTop{gap:6px}
 .mobile #dialogBack{margin-left:-12px}
 .mobile #modal .settingsItem{font-size:16px;min-height:56px;gap:16px;padding:12px 16px;text-align:left;white-space:normal}
-.mobile #modal .connectionOptions .settingsItem{padding-block:6px}
+/* A connection control can become a two-line status or retry at larger text sizes. */
+.mobile #modal .connectionOptions :is(.settingsItem,.settingsAccess){
+  font-size:16px;line-height:1.45;min-height:max(56px,2.9em + 12px);padding-block:6px
+}
 .mobile #modal .settingsItem svg{color:var(--secondary);width:21px;height:21px}
 .mobile #modal .settingsItem:active{background:var(--hot)}
 .mobile #modal .connectionInfo{padding:12px 16px;overflow-wrap:anywhere}
@@ -2260,7 +2263,7 @@ body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect){
 body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect)>span{flex:1;min-width:0}
 body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect) b{font-weight:500}
 body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect)>svg{color:var(--secondary);width:18px;height:18px}
-body:not(.mobile) .settingsRows .settingsItem>svg:last-child{transform:rotate(-90deg);width:16px;height:16px}
+body:not(.mobile) .settingsRows .settingsItem>span+svg:last-child{transform:rotate(-90deg);width:16px;height:16px}
 body:not(.mobile) .settingsRows>*+*{position:relative}
 body:not(.mobile) .settingsRows>*+*::before{content:"";position:absolute;inset:0 14px auto 44px;height:1px;background:var(--line)}
 body:not(.mobile) .settingsPage a.settingsItem{margin-top:10px;font-weight:500}
