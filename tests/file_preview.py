@@ -832,18 +832,27 @@ async def preview_contract(pc,app,device,capture):
         media=popup.locator(".archiveList")
         await media.evaluate("l=>l.scrollTop=l.scrollHeight/2")
         await expect(media.locator(".archiveRow").filter(has_text="图062")).to_be_attached()
-        await media.evaluate("l=>l.scrollTop=l.scrollHeight-l.clientHeight-300")
         image_row=popup.locator(".archiveRow").filter(has_text="图120.png")
-        await expect(image_row).to_be_in_viewport()
         inset="r=>r.getBoundingClientRect().top-r.closest('.archiveList').getBoundingClientRect().top"
-        before=await image_row.evaluate(inset)
         switch=popup.get_by_role("button",name="工作表",exact=True)
-        await switch.press("Enter")
-        await expect(table).to_be_visible()
-        await page.keyboard.press("Enter")
-        await expect(image_row).to_be_in_viewport()
-        assert abs(await image_row.evaluate(inset)-before)<2
-        await expect(switch).to_be_focused()
+        async def switch_sheet(distance):
+            await media.evaluate("(l,n)=>l.scrollTop=l.scrollHeight-l.clientHeight-n",distance)
+            await expect(image_row).to_be_in_viewport()
+            before=await image_row.evaluate(inset)
+            await switch.press("Enter")
+            await expect(table).to_be_visible()
+            await page.keyboard.press("Enter")
+            await expect(image_row).to_be_in_viewport()
+            assert abs(await image_row.evaluate(inset)-before)<2
+            await expect(switch).to_be_focused()
+        await switch_sheet(300)
+        viewport=page.viewport_size
+        try:
+            await page.set_viewport_size({"width":775,"height":286})
+            # Leave only half of the bottom row visible.
+            await switch_sheet(360)
+        finally:
+            await page.set_viewport_size(viewport)
         await close.click()
         csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"\n""'
         await show("数据.csv",csv.encode())

@@ -365,7 +365,8 @@ const archivePreview=(()=>{
       archive.up=null;
       // Switching to the sheet discards measured heights for wrapped names.
       if(archive.worksheet){
-        archive.folder=current;archive.visit=viewport.location();archive.focus=null;
+        archive.folder=current;archive.focus=null;
+        archive.visit={...viewport.location(),width:list.clientWidth,height:list.clientHeight};
       }
     },{once:true});
     // Keep a visible selection reachable on rotation. A deliberate scroll
@@ -453,6 +454,9 @@ const archivePreview=(()=>{
       const mount=()=>{
         if(signal.aborted||!rows.isConnected)return;
         viewport.set(entries,visit?.top??0,focus?.name??visit?.name,visit?.inset??48,!!focus);
+        // A sheet toggle need not reveal the whole row on a short screen.
+        if(!focus&&visit?.name&&visit.width===list.clientWidth&&visit.height===list.clientHeight)
+          list.scrollTop+=viewport.insetOf(visit.name)-visit.inset;
         if(!focus&&!visit&&folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
       };
       if(focus)queueMicrotask(mount);else mount();
