@@ -1398,6 +1398,12 @@ async def busy_history(b,root,key,prior):
     log.write_text(data+step(5,"PLANNER_RESPONSE",content="updated"))
     later=await b.call("watch",key,"--since",first["cursor"])
     assert later["snapshot"]["events"][-1]["text"]=="updated"
+    # Cut a page between a planner call and its result.
+    log.write_text(data+"".join(step(i,"PLANNER_RESPONSE",content=str(i)) for i in range(5,67)))
+    tail=await b.call("transcript",key)
+    head=await b.call("transcript",key,"--before",str(tail["before"]))
+    tool,=[e for e in head["events"]+tail["events"] if e["kind"]=="tool"]
+    assert tool["status"]=="done" and tool["name"]=="run_command" and tool["output"]=="ok"
     # The local mirror can outgrow the managed in-memory timeline.
     log.write_text("".join(step(i,"USER_INPUT",source="USER_EXPLICIT",content=str(i)) for i in range(1140)))
     found=[]
@@ -1414,6 +1420,18 @@ async def busy_history(b,root,key,prior):
     assert not (await b.call("transcript",key))["events"]
     assert not (await b.call("list"))
     assert not (root/"calls").exists()
+
+
+def check_content(view):
+    first,second,pdf,link,tool=view["events"][-5:]
+    assert first["text"]=="first answer" and first["timestamp"]=="2026-10-01T13:00:00Z"
+    assert second["text"]=="second answer" and first["message_ref"]!=second["message_ref"]
+    assert [row["attachments"][0]["mime"] for row in [first,second,pdf,tool]]==[
+        "image/png","audio/wav","application/pdf","image/png"]
+    assert link["attachments"]==[dict(unavailable=True)] and "file:///private" not in str(view)
+    assert view["usage"]["cost"]==dict(amount=0.25,currency="USD")
+    assert "iVBORw0KGgo=" not in str(view)
+    return second["attachments"][0]["id"]
 
 
 async def acp_history(root):
@@ -1451,6 +1469,12 @@ async def acp_history(root):
         assert page["can_upload"] and page["model_options"][0]["id"]=="a"
         assert [e.get("role",e["kind"]) for e in page["events"]]==["user","tool","assistant"],page
         assert page["events"][-1]["text"]=="replayed" and not await b.call("list")
+        (root/"rich-replay").touch()
+        rich=await b.call("transcript",key)
+        assert rich["events"][-6]["text"]=="more text"
+        sound=check_content(rich)
+        assert (await b.call("attachment",key,sound))["data"].startswith("UklGR")
+        (root/"rich-replay").unlink()
         # Native ownership may change without an ACP updatedAt change.
         (root/"held").touch()
         taken=await b.call("watch",key,"--since",page["observation"])
@@ -1495,6 +1519,10 @@ async def acp_history(root):
         assert live!=fork["session"] and (await b.call("history",live))["events"][-1]["text"]=="replayed"
         assert (await b.call("models",live))["models"]==["a","b"]
         assert (await b.call("create","--resume",key,"--id","reuse"))["session"]==live
+        await b.call("send",live,"rich-reply","--id","rich")
+        reply=await b.until(live,lambda s:not s["active_turn"])
+        check_content(reply)
+        assert reply["usage"]["last_turn"]["totalTokens"]==12
         await b.call("configure","antigravity","--model","b")
         closed=await b.call("close",live)
         assert closed["history"]["session"]==key and closed["history"]["pinned"]

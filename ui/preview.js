@@ -860,6 +860,20 @@ const filePreview=(()=>{
         }});
     }else if(archive||blob&&mime==="application/zip"&&/\.xlsx$/i.test(name)){
       archiveView({view,signal,copy,report,archive,openHint},blob,name,tools);
+    }else if(blob&&/^(audio|video)\//.test(mime)){
+      const player=el(mime.startsWith("audio/")?"audio":"video",null,"mediaPreview");
+      const url=URL.createObjectURL(blob.slice(0,blob.size,mime));
+      player.controls=true;player.preload="metadata";player.setAttribute("playsinline","");
+      player.setAttribute("aria-label",name);
+      if(!canExport)player.setAttribute("controlslist","nodownload");
+      player.addEventListener("error",()=>{
+        player.replaceWith(el("p","此设备无法播放该媒体。"+openHint,"unavailable"));
+      },{once:true,signal});
+      signal.addEventListener("abort",()=>{
+        player.pause();player.removeAttribute("src");player.load();URL.revokeObjectURL(url);
+      },{once:true});
+      player.src=url;
+      view.append(player);
     }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
       pdf(view,blob,signal,copy,openHint,preview);

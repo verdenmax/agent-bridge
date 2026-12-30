@@ -149,8 +149,14 @@ impl Mirror {
         self.file.seek(SeekFrom::Start(start))?;
         let mut data = vec![0u8; (end - start) as usize];
         self.file.read_exact(&mut data)?;
+        let after = platform::path_stamp(&self.path)?;
+        // An append leaves the captured prefix valid. The next watch will
+        // observe its new length. Do not follow a replacement or truncation.
         ensure!(
-            platform::path_stamp(&self.path)? == self.stamp,
+            after == self.stamp
+                || (after.dev == self.stamp.dev
+                    && after.ino == self.stamp.ino
+                    && after.len > self.stamp.len),
             "STALE_BINDING"
         );
         if before.is_some() {
@@ -201,6 +207,20 @@ impl Mirror {
             steps.push((offset, step));
             cost += weight;
             position = offset;
+        }
+        // Don't separate a result run from its planner at the page boundary.
+        // Move the run into the older page only when this one still advances.
+        if next.is_some()
+            && let Some(last) = steps.iter().rposition(|(_, s)| {
+                !matches!(
+                    s["type"].as_str(),
+                    Some("GENERIC" | "CORTEX_STEP_TYPE_GENERIC")
+                )
+            })
+            && last + 1 < steps.len()
+        {
+            steps.truncate(last + 1);
+            next = Some(steps[last].0);
         }
         if next.is_none() && newer.is_some_and(|v| v > 0) {
             missing = true;
@@ -300,7 +320,9 @@ impl History {
                     None | Some("USER_EXPLICIT" | "USER")
                 ) =>
             {
-                self.rows.push(text_event("user", user_body(text)));
+                let mut message = text_event("user", user_body(text));
+                content::media(&mut message, &step["media"]);
+                self.rows.push(message);
             }
             "PLANNER_RESPONSE" | "MODEL_RESPONSE" => {
                 let mut usage = json!({});
@@ -318,9 +340,14 @@ impl History {
                 if !usage.as_object().unwrap().is_empty() {
                     self.usage = Some(usage.clone());
                 }
-                if !text.is_empty() {
-                    let mut message = text_event("assistant", text);
-                    message["message_ref"] = json!(binding("msg", key, &index.to_string()));
+                let mut message = text_event("assistant", text);
+                content::media(&mut message, &step["media"]);
+                if !text.is_empty() || message["attachments"].is_array() {
+                    let id = step["response_id"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| index.to_string());
+                    message["message_ref"] = json!(binding("msg", key, &id));
                     self.rows.push(message);
                 }
                 for (i, call) in step["tool_calls"]
@@ -383,6 +410,7 @@ impl History {
                 if let Some(code) = step["exit_code"].as_i64() {
                     event["exit_code"] = json!(code);
                 }
+                content::media(&mut event, &step["media"]);
                 let event = native(event, step);
                 if let Some(i) = paired {
                     let old = &mut self.rows[i];
@@ -419,4 +447,41 @@ impl History {
             e["position"] = json!(base + i as u64);
         }
     }
+}
+
+#[test]
+fn read_only_index_follows_committed_workspace_in_wal() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = platform::canonical_project(tmp.path())?.join("对话 #1");
+    std::fs::create_dir(&root)?;
+    let index = root.join("conversation_summaries.db");
+    let row = saved::Saved {
+        key: "sample".into(),
+        id: Uuid::new_v4().to_string(),
+        project: root.clone(),
+        title: String::new(),
+        stamp: 0,
+        fork: false,
+    };
+    let uri = reqwest::Url::from_file_path(&root).unwrap();
+    let mut owner = Connection::open(&index)?;
+    owner.execute_batch("PRAGMA journal_mode=WAL;
+        CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, step_count INTEGER);")?;
+    owner.execute(
+        "INSERT INTO conversation_summaries VALUES(?1, ?2, 4)",
+        [&row.id, &json!([uri.as_str()]).to_string()],
+    )?;
+    let change = owner.transaction()?;
+    change.execute("UPDATE conversation_summaries SET workspace_uris='[]'", [])?;
+    assert_eq!(summary(&root, &row)?, 4);
+    assert!(
+        database(&index)?
+            .execute("DELETE FROM conversation_summaries", [])
+            .is_err()
+    );
+    change.commit()?;
+    assert!(summary(&root, &row).is_err());
+    drop(owner);
+    assert!(summary(&root, &row).is_err());
+    Ok(())
 }

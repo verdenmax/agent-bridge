@@ -983,20 +983,31 @@ fn scrub(v: &Value, depth: u8) -> Value {
             map.iter()
                 .map(|(k, v)| {
                     let name = k.to_ascii_lowercase().replace(['_', '-'], "");
-                    let hidden = [
-                        "token",
-                        "password",
-                        "apikey",
-                        "auth",
-                        "cookie",
-                        "secret",
-                        "privatekey",
-                        "credential",
-                        "headers",
-                        "environment",
-                    ]
-                    .iter()
-                    .any(|s| name.contains(s))
+                    // Inline tool output has a dedicated attachment reader.
+                    // Keep its payload out of both previews and normal detail.
+                    let media = v.is_string()
+                        && matches!(name.as_str(), "data" | "blob")
+                        && (map.contains_key("mimeType")
+                            || map.contains_key("mime_type")
+                            || matches!(
+                                map.get("type").and_then(Value::as_str),
+                                Some("image" | "audio" | "video")
+                            ));
+                    let hidden = media
+                        || [
+                            "token",
+                            "password",
+                            "apikey",
+                            "auth",
+                            "cookie",
+                            "secret",
+                            "privatekey",
+                            "credential",
+                            "headers",
+                            "environment",
+                        ]
+                        .iter()
+                        .any(|s| name.contains(s))
                         || name == "env";
                     (
                         clean(k),

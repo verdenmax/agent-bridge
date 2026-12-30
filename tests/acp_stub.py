@@ -7,6 +7,28 @@ import uuid
 from pathlib import Path
 
 
+def rich_reply():
+    import base64,io,wave
+    with io.BytesIO() as data:
+        with wave.open(data,"wb") as audio:
+            audio.setparams((1,1,8000,800,"NONE",""))
+            audio.writeframes(bytes([128])*800)
+        sound=base64.b64encode(data.getvalue()).decode()
+    def chunk(mid,**content):
+        event("agent_message_chunk",messageId=mid,content=content)
+    event("agent_message_chunk",messageId="first",timestamp="2026-10-01T13:00:00Z",content=dict(type="text",text="first"))
+    chunk("first",type="image",data="iVBORw0KGgo=",mimeType="image/png")
+    chunk("first",type="text",text=" answer")
+    chunk("second",type="text",text="")
+    chunk("second",type="audio",data=sound,mimeType="audio/wav")
+    chunk("second",type="text",text="second answer")
+    chunk("third",type="resource",resource=dict(uri="local:pdf",blob="JVBERi0xLjQ=",mimeType="application/pdf"))
+    chunk("fourth",type="resource_link",uri="file:///private",name="private")
+    event("tool_call",toolCallId="chart",status="completed",title="Chart",content=[
+        dict(type="content",content=dict(type="image",data="iVBORw0KGgo=",mimeType="image/png"))])
+    event("usage_update",used=12,size=500,cost=dict(amount=0.25,currency="USD"))
+
+
 def output(**fields):
     print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
 
@@ -109,6 +131,10 @@ for line in sys.stdin:
         event("user_message_chunk",content=dict(type="text",text="earlier"))
         event("tool_call",toolCallId="call",title="Inspect",status="completed")
         event("agent_message_chunk",content=dict(type="text",text="replayed"))
+        if (home/"rich-replay").exists():
+            for part in ["more"," text"]:
+                event("user_message_chunk",messageId="question",content=dict(type="text",text=part))
+            rich_reply()
         if (home/"load-updates").exists():
             event("config_option_update",configOptions=config())
             output(id=key,result={})
@@ -289,6 +315,10 @@ for line in sys.stdin:
             event("session_info_update",title=text[8:] if text.startswith("/rename ") else "Options task")
             event("agent_message_chunk",content=dict(text=f"{text} {model} {strength} {access}"))
             output(id=prompt,result=dict(stopReason="end_turn"))
+            continue
+        if text == "rich-reply":
+            rich_reply()
+            output(id=prompt,result=dict(stopReason="end_turn",usage=dict(inputTokens=7,outputTokens=5,totalTokens=12)))
             continue
         if text == "failed-turn":
             output(id=prompt,error=dict(code=-32603,message="fixture failure"))

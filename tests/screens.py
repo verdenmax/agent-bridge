@@ -4047,8 +4047,17 @@ async def check_acp_history(b, link, browser):
           }finally{rpc=call;unconfirmed.delete(prior);dismiss();controls();}
         }""")
         (root/"held").unlink()
+        (root/"rich-replay").touch()
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("replayed")
+        await page.locator("#messages .fileOpen").filter(has_text="音频.wav").first.click()
+        player=page.locator("#fileViewer audio")
+        await expect(player).to_be_visible()
+        await page.wait_for_function("()=>document.querySelector('#fileViewer audio')?.duration>0")
+        ref=await player.element_handle()
+        await page.locator("#fileClose").click()
+        assert await ref.evaluate("node=>node.paused&&!node.hasAttribute('src')")
+        (root/"rich-replay").unlink()
         assert not await b.call("list")
         # A newly occupied writer may no longer permit replay. Preserve only
         # what this reader has already seen, and do not send the draft.

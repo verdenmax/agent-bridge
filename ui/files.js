@@ -851,7 +851,7 @@ const messageFiles=(()=>{
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
   // executable context inside the privileged console or its WebView.
-  function signature(head){
+  function signature(head,upload=false){
     const starts=(...sig)=>sig.every((b,i)=>head[i]===b);
     if(starts(137,80,78,71,13,10,26,10))return {mime:"image/png"};
     if(starts(255,216,255))return {mime:"image/jpeg"};
@@ -859,9 +859,16 @@ const messageFiles=(()=>{
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
     if(starts(37,80,68,70,45))return {mime:"application/pdf"};
     if(zipHeader(head))return {mime:"application/zip"};
+    // Media detection is for playback only. A text upload may begin with ID3.
+    if(upload)return;
+    if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8,12))==="WAVE")return {mime:"audio/wav"};
+    if(starts(79,103,103,83))return {mime:"audio/ogg"};
+    if(starts(73,68,51))return {mime:"audio/mpeg"};
+    if(String.fromCharCode(...head.slice(4,8))==="ftyp")return {mime:"video/mp4"};
+    if(starts(26,69,223,163))return {mime:"video/webm"};
   }
   async function inspect(blob,upload=false){
-    const kind=signature(new Uint8Array(await blob.slice(0,12).arrayBuffer()));
+    const kind=signature(new Uint8Array(await blob.slice(0,12).arrayBuffer()),upload);
     if(kind)return kind;
     if(blob.size<=(upload?uploadLimits.file:filePreview.textLimit)){
       const bytes=await blob.arrayBuffer();

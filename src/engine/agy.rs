@@ -1,5 +1,6 @@
 //! Guide: docs/components/antigravity.md
 //! One managed ACP subprocess per conversation. No attempt to hijack a terminal's stdin.
+mod content;
 pub(crate) mod mirror;
 mod options;
 pub(crate) mod saved;
@@ -310,11 +311,7 @@ impl Metadata {
                     self.title = Some(clean(title.trim()));
                 }
             }
-            "usage_update" => {
-                if let (Some(used), Some(size)) = (v["used"].as_u64(), v["size"].as_u64()) {
-                    self.usage = Some(json!({"used":used,"size":size}));
-                }
-            }
+            "usage_update" => self.account(v, false),
             "available_commands_update" => {
                 self.commands = ["compact", "review", "rename"]
                     .into_iter()
@@ -336,6 +333,7 @@ struct View {
     replaying: bool,
     feed: live::Feed,
     streaming: Option<String>,
+    message: Option<String>,
     cancelling: bool,
     meta: Metadata,
     partial: bool,
@@ -343,9 +341,9 @@ struct View {
     dead: bool,
 }
 impl View {
-    // ACP does not send message IDs. A run of adjacent assistant chunks
-    // forms one item. The completed row and the feed share its opaque ID.
+    // A completed live row and its feed share the same opaque ID.
     fn settle(&mut self) {
+        self.message = None;
         if let Some(key) = self.streaming.take() {
             if let Some(last) = self.events.tail.last_mut() {
                 last["message_ref"] = json!(key);
@@ -394,63 +392,8 @@ impl View {
     fn update(&mut self, v: &Value) {
         let kind = v["sessionUpdate"].as_str().unwrap_or_default();
         match kind {
-            "agent_message_chunk" | "user_message_chunk" => {
-                let role = if kind == "agent_message_chunk" {
-                    "assistant"
-                } else {
-                    "user"
-                };
-                if let Some(t) = v["content"]["text"].as_str().filter(|s| !s.is_empty()) {
-                    let continuing = self.replaying || self.streaming.is_some();
-                    if role == "assistant"
-                        && !self.replaying
-                        && let Some(turn) = self.active.as_deref()
-                    {
-                        let key = self
-                            .streaming
-                            .get_or_insert_with(|| Uuid::new_v4().to_string());
-                        self.feed.assistant(turn, key, t);
-                    } else {
-                        self.settle();
-                    }
-                    if let Some(last) = self.events.tail.last_mut()
-                        && continuing
-                        && role == "assistant"
-                        && last["role"] == role
-                    {
-                        // Once clean text exceeds the preview, its prefix is fixed.
-                        // A chunk with many control characters can still leave room.
-                        let shown = last["text"].as_str().map_or(0, str::len);
-                        if let Some(Value::String(full)) = last.get_mut("_text")
-                            && full.len() > shown
-                        {
-                            full.extend(
-                                t.chars()
-                                    .filter(|c| !c.is_control() || matches!(c, '\n' | '\t')),
-                            );
-                            return;
-                        }
-                        let old = last
-                            .get("_text")
-                            .unwrap_or(&last["text"])
-                            .as_str()
-                            .unwrap_or_default();
-                        let mut next = text_event(role, &format!("{old}{t}"));
-                        if !self.replaying {
-                            next["timestamp"] = last["timestamp"].take();
-                            next["time_source"] = last["time_source"].take();
-                        }
-                        *last = next;
-                    } else {
-                        let event = text_event(role, t);
-                        self.events.append(if self.replaying {
-                            event
-                        } else {
-                            received(event)
-                        })
-                    }
-                }
-            }
+            "agent_message_chunk" => self.chunk("assistant", v),
+            "user_message_chunk" => self.chunk("user", v),
             "plan" if v["entries"].is_array() => {
                 let turn = self.active.as_deref().unwrap_or_default();
                 let key = binding("plan", "antigravity", turn);
@@ -495,7 +438,8 @@ impl View {
                     tool_locations(&mut e, locations);
                 }
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
-                self.append(native(detail(e, "output", out), v))
+                content::media(&mut e, &v["content"]);
+                self.append(content::timed(native(detail(e, "output", out), v), v))
             }
             // Session setup, replay and explicit setters each reconcile their
             // own acknowledgements. A later notification cannot authorize a
@@ -784,7 +728,6 @@ async fn drive(
     mut replies: mpsc::Receiver<decision::Reply>,
 ) -> Result<()> {
     let mut prompt = None;
-    let mut media = false;
     loop {
         if !p.notices.is_empty() {
             p.publish(&mut *view.lock().await);
@@ -846,7 +789,6 @@ async fn drive(
                         }else{(files::prompt(&op,false),files::outgoing(&op))};
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":blocks})).await?;
                         prompt=Some(n);
-                        media = !op.parts().is_empty();
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
                         v.events.turn_started_at=now_millis();
                         v.events.append(received(event));
@@ -865,7 +807,6 @@ async fn drive(
                         }
                         drop(state);
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
-                        media |= !op.parts().is_empty();
                         let event=received(files::outgoing(&op));
                         let mut state=view.lock().await;
                         let position=state.events.next_position();
@@ -900,7 +841,8 @@ async fn drive(
                     _=>{let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));}
                 }
             }
-            v=p.read(prompt.is_some() && media)=>{
+            // Even a text-only prompt can produce a tool image or an audio reply.
+            v=p.read(prompt.is_some())=>{
                 let Some(v)=v? else {continue};
                 if v.get("method").is_some(){
                     if v["method"]=="session/update" && v["params"]["sessionId"]==id {
@@ -917,6 +859,7 @@ async fn drive(
                     requests.clear(None).await;prompt=None;
                     let mut state=view.lock().await;
                     state.settle();
+                    state.meta.account(&v["result"]["usage"],true);
                     if result.is_none() {
                         state.append(received(text_event("system",prompt_failure(&v["error"]))));
                     }

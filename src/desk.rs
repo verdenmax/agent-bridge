@@ -628,7 +628,7 @@ impl Console {
             .header("cache-control","no-store")
             .header("referrer-policy","no-referrer")
             .header("x-content-type-options","nosniff")
-            .header("content-security-policy","default-src 'none'; script-src 'self'; worker-src blob:; font-src 'self' blob: data:; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+            .header("content-security-policy","default-src 'none'; script-src 'self'; worker-src blob:; font-src 'self' blob: data:; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
             .body(Full::new(data))?)
     }
 }

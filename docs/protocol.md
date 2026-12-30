@@ -127,6 +127,8 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 
 Antigravity 冷启动时，如果只有已保存的默认模型，catalog 在对应条目中返回 `saved: true`。它只用于回显偏好。客户端不能当作实时能力证明，主机在新会话内再次验证。
 
+Antigravity 的 `usage.used`、`usage.size` 描述上下文，`usage.last_turn` 保存最近收到的单轮用量。可用时保留 `cost.amount` 和 `cost.currency`，不会据此计算账户额度。只读日志的模型步骤可含原生 `input_tokens`、`output_tokens`、缓存计数和 `context_window`。这些可选字段缺失不等于零。
+
 Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn 和 message_ref。history 与 watch.snapshot 的对应事件携带相同的 message_ref。它只在同一会话内关联一轮中的一条助手消息，不能用于发送、审批、翻页或授权。Codex 的命令、文件变更、计划和思考摘要也可携带 turn，追加时沿用同一轮次。能核实轮次和原生条目时，计划的 stream.parts 与历史事件共用同一轮内的 id。旧客户端可忽略新增字段。缺少标识时不要按正文在整份历史中去重。
 
 手机在 catalog（含 scope_only）收到 `event_cache.version=1` 和 `grant_revision` 后，可为 transcript 或 watch 附加 `event_base`。授权期限 `event_cache.expires` 为 Unix 秒，持续授权为 null。省略 event_base 时响应格式不变。首次传字符串 `"0"`，以后传该页的 `event_version`。服务端先按原路径鉴权、投影并登记附件，再核对授权版本、会话、请求的 before 和有序事件前缀。

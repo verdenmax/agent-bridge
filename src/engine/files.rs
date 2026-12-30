@@ -826,7 +826,7 @@ impl Issued {
     }
 }
 
-pub(super) fn photo(encoded: &str) -> Option<Value> {
+fn decoded(encoded: &str) -> Option<Vec<u8>> {
     let encoded = if encoded.starts_with("data:") {
         encoded.split_once(";base64,")?.1
     } else {
@@ -840,9 +840,33 @@ pub(super) fn photo(encoded: &str) -> Option<Value> {
     if bytes.len() > HISTORY_IMAGE {
         return None;
     }
+    Some(bytes)
+}
+
+fn picture(bytes: Vec<u8>) -> Option<Value> {
     let mime = image(&bytes)?;
     let ext = mime.strip_prefix("image/")?;
     Some(intern(&format!("图片.{ext}"), mime, Arc::new(bytes)))
+}
+
+pub(super) fn photo(encoded: &str) -> Option<Value> {
+    picture(decoded(encoded)?)
+}
+
+// Replay uses the same private byte cache. Sniff types from the contents,
+// without expanding the types permitted for upload.
+pub(super) fn inline_media(encoded: &str) -> Option<Value> {
+    let bytes = decoded(encoded)?;
+    let (name, mime) = match bytes.as_slice() {
+        b if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WAVE") => ("音频.wav", "audio/wav"),
+        b if b.starts_with(b"OggS") => ("音频.ogg", "audio/ogg"),
+        b if b.starts_with(b"ID3") => ("音频.mp3", "audio/mpeg"),
+        b if b.starts_with(b"%PDF-") => ("文档.pdf", "application/pdf"),
+        b if b.get(4..8) == Some(b"ftyp") => ("视频.mp4", "video/mp4"),
+        b if b.starts_with(b"\x1a\x45\xdf\xa3") => ("视频.webm", "video/webm"),
+        _ => return picture(bytes),
+    };
+    Some(intern(name, mime, Arc::new(bytes)))
 }
 
 // Indexing the sidebar must not decode images or put an attached document's

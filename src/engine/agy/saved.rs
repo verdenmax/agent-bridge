@@ -213,7 +213,7 @@ pub(super) async fn replay(pipe: &mut Pipe, cfg: &Config, id: &str) -> Result<Vi
                     return;
                 }
                 let u = &p["update"];
-                if u["sessionUpdate"] == "user_message_chunk" {
+                if u["sessionUpdate"] == "user_message_chunk" && !view.continuing("user", u) {
                     step += 1;
                     view.active = Some(format!("replay-{step}"));
                 }
