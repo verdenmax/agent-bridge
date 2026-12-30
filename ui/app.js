@@ -2563,12 +2563,14 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   drawer?.syncAccess?.();
   banner("");header();renderList();resize();subagents();quota.sync();
   if(row&&row.state!=="history"){
-    // The new-task form just read the available models. Starting a second
-    // app-server for this menu can race the first turn on a cold Windows host.
-    if(initialText&&row.engine==="codex"){
+    // Reuse the form’s confirmed project models, even for an empty task.
+    // A second app-server can race the first turn on a cold Windows host.
+    if(row.engine==="codex"&&(initialText||initialModels?.length&&createdAtRevision===firstSendKey())){
       if(initialModels?.length)installModels(initialModels);
       else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
-    }else models(row.session,id);
+    }else if(row.engine!=="antigravity")models(row.session,id);
+    // The first ACP snapshot supplies the negotiated revision. Reading
+    // before it would immediately invalidate that same session's options.
     // A background/foreground round trip invalidates the initial send even
     // when the create acknowledgement arrives after the page is visible again.
     observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:""});
@@ -2719,9 +2721,9 @@ async function watch(session,active,initialText="",signal){
         const changedCatalog=data.snapshot.model_revision!==snapshot?.model_revision;
         const acpChange=current.engine==="antigravity"&&snapshot&&
           (changedCatalog||data.snapshot.mode_confirmation_required!==snapshot.mode_confirmation_required);
-        const changedOptions=changedCatalog||
-          current.engine==="antigravity"&&observed?.model&&
-            (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
+        const changedOptions=changedCatalog||current.engine==="antigravity"&&
+          (!snapshot||observed?.model&&
+            (observed.model!==snapshot.engine_settings?.model||observed.effort!==snapshot.engine_settings?.effort));
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
         // An outdated list cannot validate a draft. Keep the requested value
         // until the new catalog confirms it or the user explicitly clears it.
@@ -3501,9 +3503,9 @@ function finishOutgoing(r,late=false){
   }
 }
 function consumeNewCommand({origin,spec}){
-  // A first ACP connection can supply negotiated options that were
-  // unavailable to the editor. Refresh only the next form.
-  if(spec?.harness==="antigravity")invalidateTaskCatalog();
+  // The next form checks the ACP revision via scope. Older hosts lack
+  // that signal, so they still need full discovery after a new connection.
+  if(spec?.harness==="antigravity"&&!catalog?.acp_revision)invalidateTaskCatalog();
   if(origin)consumeCommandDraft(origin.session,origin.draft);
 }
 // Local commands never enter a turn, including steering and redirection.
@@ -5010,9 +5012,9 @@ function projectField(data,preferred,manual=false){
     // A listed destination or the original failed draft can be reopened.
     changed:saved=>!control.value&&other.value.trim()&&other.value!==saved&&!paths.includes(other.value),
     watch(update){
-      control.addEventListener("change",()=>update());
+      control.addEventListener("change",()=>update({settle:true}));
       let editing=false;
-      other.oninput=()=>{editing=true;update(true);};
+      other.oninput=()=>{editing=true;update({editing:true});};
       // Editing back to the original path suppresses the change event,
       // even though the in-flight model read was invalidated by input.
       other.onchange=()=>{editing=false;update();};
@@ -5212,7 +5214,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Discovery can succeed with an empty Codex list. An empty ACP
       // catalog before the first connection is normal.
       const empty=h.value==="codex"&&m.disabled;
-      const retry=issue||empty||unavailable||rejected||info&&!info.selected;
+      const retry=issue||empty||unavailable||rejected||probeError===projectError||info&&!info.selected;
       installHint.replaceChildren();
       if(issue||info&&!info.selected)section.open=true;
       const explain=info&&(!info.selected||info.platform!=="unix");
@@ -5240,7 +5242,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(!invalid)$("dialogError").textContent="";
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
-            if(byProject)return await syncModels(false,true);
+            if(byProject)return await syncModels({force:true});
             form.disabled=true;
             invalidateTaskCatalog();
             const latest=await loadCatalog();
@@ -5286,7 +5288,16 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     // Project probes belong to this form. Never install a target project's
     // options as the computer's defaults or reuse the previous path's models.
-    async function syncModels(editing=false,force=false){
+    const probes=new Map();
+    function probeProject(path,force){
+      const key=json([path,connection,grantKey(catalog)]);
+      if(!force&&probes.has(key))return probes.get(key);
+      const pending=projectCatalog(path).finally(()=>{
+        if(probes.get(key)===pending)probes.delete(key);
+      });
+      probes.set(key,pending);return pending;
+    }
+    async function syncModels({editing=false,force=false,settle=false}={}){
       const request=++read,saved=preferred();
       resumeRead=null;
       options=data.harnesses;probe=probeError="";
@@ -5306,15 +5317,23 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           probeError="电脑端暂不支持按项目读取模型，可使用引擎默认值。";
           return setModels(saved);
         }
-        const retry=()=>syncModels(false,force);
+        const retry=()=>syncModels({force});
         if(!online){resumeRead=retry;probe="offline";return setModels({});}
         probe="loading";setModels({});
         const started=connection;
         const generation=cycle;
         const active=()=>request===read&&generation===cycle&&open();
         try{
-          const result=await projectCatalog(path);
+          // Native selects commit every arrow key. Clear the prior choices
+          // immediately but launch only for the destination that settles.
+          if(settle){
+            await delay(120);
+            if(!active()||form.disabled)return;
+            if(!online||started!==connection)return retry();
+          }
+          const result=await probeProject(path,force);
           if(!active())return;
+          if(started!==connection)return retry();
           scoped=result;
           if(invalid===projectInput()&&$("dialogError").textContent===projectError){
             markInvalid(null);$("dialogError").textContent="";
@@ -5351,10 +5370,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       setModels(saved);
     }
     h.onchange=()=>syncModels();
-    project?.watch?.(editing=>{
+    project?.watch?.(change=>{
       // Clear transient errors. Refused options still belong to the old project.
       modelErrors.delete("codex");
-      syncModels(editing);
+      syncModels(change);
     });
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     const choice=el("span",null,"harnessChoice");
@@ -5387,6 +5406,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(code==="PROJECT_UNAVAILABLE"&&projectInput()){
         markInvalid(projectInput());
         $("dialogError").textContent=projectError;
+        if(differentProject()){
+          scoped=null;probeError=projectError;
+          showAvailability();
+        }
         return true;
       }
       if(code?.startsWith("HARNESS_")&&errors[code]){
@@ -5490,6 +5513,12 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const text=taskText(prompt.value),path=project?.value();
       if(!settings&&validate(text,path)){invalid?.focus();return;}
       const restore=holdFocus();
+      // Submitting with the engine default retires any pending project
+      // probe. A late catalog must not hide the actual creation error.
+      if(probe){
+        ++read;probes.clear();resumeRead=null;probe="";
+        installHint.hidden=true;
+      }
       let retry;
       form.disabled=true;
       report.replaceChildren();

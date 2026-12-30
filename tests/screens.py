@@ -923,7 +923,24 @@ async def check_project_models(b,link,browser):
         await expect(page.locator(".installHint")).to_contain_text("连接恢复")
         assert not requests
         await page.unroute("**/rpc",offline)
-        await page.evaluate("refresh({writerCheck:true})")
+        # Reopening the same project while its options are pending shares
+        # that read. A different harness must never install the Codex list.
+        started,release=asyncio.Event(),asyncio.Event()
+        async def hold_models(route):
+            body=route.request.post_data_json
+            if body["op"]=="catalog" and body.get("project")==str(other):
+                started.set()
+                await release.wait()
+            await route.continue_()
+        await page.route("**/rpc",hold_models)
+        try:
+            await page.evaluate("refresh({writerCheck:true})")
+            await asyncio.wait_for(started.wait(),6)
+            for harness in ("claude","codex"):
+                await page.locator("#harness").select_option(harness)
+        finally:
+            release.set()
+            await page.unroute_all(behavior="wait")
         await page.locator("#taskPicker").click()
         await page.locator('[data-model="gpt-5.7"]').click()
         await page.locator("#effortRange").press("End")
@@ -935,6 +952,21 @@ async def check_project_models(b,link,browser):
         await expect(model).to_have_value("gpt-5.7")
         await expect(page.locator("#taskEffort")).to_have_value("xhigh")
         assert requests==[{"op":"catalog","project":str(other)}]
+        # Losing the directory after model selection must allow an in-place
+        # recheck. No second create or implicit fallback to defaults.
+        hidden=other.rename(b.project/"temporarily-moved")
+        try:
+            await go.click()
+            await expect(project).to_have_attribute("aria-invalid","true")
+            await expect(go).to_be_disabled()
+        finally:
+            hidden.rename(other)
+        assert [r["op"] for r in requests]==["catalog","create"]
+        requests.clear()
+        await page.get_by_role("button",name="重新检测").click()
+        await expect(go).to_be_enabled()
+        await expect(model).to_have_value("gpt-5.7")
+        await expect(page.locator("#taskEffort")).to_have_value("xhigh")
         # A rejection must refresh the selected directory and preserve the
         # explicit choice until that model is advertised again.
         marker.unlink()
