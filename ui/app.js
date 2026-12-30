@@ -5810,13 +5810,17 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!open()||form.disabled||fields.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
       checkConflict(latest);
       if(latest===data)return;
-      if(json([data.harnesses,installed])===json([latest.harnesses,latest.installations])){
+      const completed=data.deferred_models?.includes("codex")&&!latest.deferred_models?.includes("codex");
+      if(!completed&&json([data.harnesses,installed])===json([latest.harnesses,latest.installations])){
         data=latest;return;
       }
       // Keep the base catalog fresh without touching another project's
       // current choices or cancelling its own in-flight discovery.
       data=latest;installed=data.installations;
-      if(!differentProject()&&!probe)syncModels();
+      if(!differentProject()&&(!probe||completed)){
+        if(completed)cancelLookup();
+        syncModels();
+      }
     };
   }
 }
