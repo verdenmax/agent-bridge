@@ -369,7 +369,7 @@ function recovered(source){
 }
 // A press belongs to the original surface, enabled button and turn.
 // Avoid retaining detached approval forms while the contact is pending.
-let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand,composerRevision=0;
+let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand,composerRevision=0,draftRevision=0;
 const pressedButtons=new WeakMap();
 // A file can disappear or be replaced by a namesake during a press.
 // Keep only its identity here so the press cannot retain revoked copies.
@@ -403,7 +403,7 @@ function pressCommand(button){
       [mode.dataset.intent,mode.value,mode.dataset.detail,selectedModel,$("effort").value,
         inherited?.model,inherited?.effort]:null;
     return json([version,composerRevision,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null,
-      button.id==="stop"?null:selected.map(attachmentId),options]);
+      button.id==="stop"?null:[draftRevision,...selected.map(attachmentId)],options]);
   }
 }
 document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
@@ -2020,8 +2020,9 @@ function controls(){
   // A subscription changes the action list even when the terminal is
   // waiting on exactly the same question and watch has no new snapshot.
   if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
-  // Retire a held action when its connection or writer notice disappears.
-  if(!ready||!occupied&&!$("writerNotice").hidden)++composerRevision;
+  // A keyboard submission can finish and restore the same text under a
+  // held pointer. Retire that press as soon as this session locks.
+  if(lock||!ready||!occupied&&!$("writerNotice").hidden)++composerRevision;
   // A connection lock is independent of each request's submission lock.
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);
@@ -3451,6 +3452,7 @@ function clearEmptyDraftWarnings(){
 }
 let editedBindingVersion;
 $("text").oninput=event=>{
+  ++draftRevision;
   // /model leaves focus in the editor. Subsequent typing revokes only
   // the delayed menu, not the catalog shared with the current draft.
   cancelModelPicker();

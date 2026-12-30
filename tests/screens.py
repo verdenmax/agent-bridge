@@ -6868,6 +6868,30 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
         await pc.route("**/rpc",reject)
         try:
+            # A held click cannot send a changed draft or retry the same
+            # text restored by a fast refusal of a keyboard submission.
+            editor,submit=pc.locator("#text"),pc.locator("#send")
+            for rejected in (True,False):
+                await editor.fill(draft)
+                rect=await submit.bounding_box()
+                point=(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+                await pc.mouse.move(*point)
+                await pc.mouse.down()
+                try:
+                    if rejected:
+                        await pc.keyboard.press("Enter")
+                        await expect(pc.locator("#outgoing")).to_be_visible()
+                        release.set()
+                        await expect(editor).to_have_value(draft)
+                        release.clear()
+                    else:
+                        await pc.keyboard.insert_text("。")
+                    await expect(submit).to_be_enabled()
+                    assert await submit.evaluate("(b,xy)=>b.contains(document.elementFromPoint(...xy))",point)
+                finally:
+                    await pc.mouse.up()
+                # A second request would be held by the same route with its input cleared.
+                assert await editor.input_value()==(draft if rejected else draft+"。")
             await pc.locator("#text").fill(prompt)
             await pc.locator("#text").press("Enter")
             await pc.evaluate("draw(snapshot)")
