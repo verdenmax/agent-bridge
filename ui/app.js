@@ -5574,6 +5574,7 @@ function pickTaskFolder(trigger,select){
     const focus=computerFiles()&&online&&!trigger.hidden&&!trigger.disabled?trigger:
       body.querySelector("#taskProjectButton:enabled")||heading;
     focus.focus({preventScroll:true});
+    focus.scrollIntoView({block:"nearest"});
   }
   fileBrowser({
     back:restore,
@@ -5622,7 +5623,8 @@ function projectField(data,preferred,manual=false,visible=[]){
   if(mobile){
     destination=el("div",null,"taskDestination");
     browse=button("","quiet",()=>pickTaskFolder(browse,value=>{
-      if(control.value===value)return;
+      // Re-selecting a previously unavailable directory is also a retry.
+      if(control.value===value&&!picker.trigger.matches('[aria-invalid="true"]'))return;
       // A browsed directory belongs to this draft only. Keep the regular
       // project change path, including validation and model discovery.
       if(!paths.includes(value))projects([value,...paths]);

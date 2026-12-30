@@ -41,6 +41,11 @@ async def reply_cards(page,client,capture):
               const s=getComputedStyle(n);return [s.color,s.backgroundColor];
             })""")
         assert await colors("light")==await colors("dark")
+    if client=="phone":
+        # At any scroll position, Save must stay clear of the full outline hit area.
+        await expect(page.locator("#outlineButton")).to_be_visible()
+        assert await cards.locator(".fileSave").evaluate_all("""buttons=>buttons.length===2&&buttons.every(b=>
+          b.getBoundingClientRect().right<=$("outlineButton").getBoundingClientRect().left)""")
     await capture(page,client+"-large-files")
     for before,after in [("large","compact"),("compact","inline"),("inline","large")]:
         if client=="phone":

@@ -1140,7 +1140,13 @@ async def check_project_browser(page,home,change_scope,store):
     confirm=page.get_by_role("button",name="选择此文件夹")
     await expect(confirm).to_be_enabled()
     await expect(page.locator(".fileEntry")).to_have_count(0)
-    await confirm.click()
+    portrait=page.viewport_size
+    try:
+        await page.set_viewport_size({"width":680,"height":172})
+        await confirm.click()
+        await expect(browse).to_be_in_viewport(ratio=.95)
+    finally:
+        await page.set_viewport_size(portrait)
     await expect(project).to_have_value(str(folder))
     await expect(page.locator("#selectedProject")).to_have_text(str(folder))
     await browse.click()
