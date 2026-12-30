@@ -2352,6 +2352,21 @@ async def check_composer(page):
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
           if(!approval)resetPages();
         }
+        // A local math font can change a reply's height after the first layout.
+        {
+          const view=$("scroll"),paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          draw({events:[{role:"assistant",text:"line\\n".repeat(80)+"$$x$$"}]});end();
+          const math=$("messages").querySelector(".katex-display");
+          await paint();
+          math.style.height="240px";await paint();
+          if(view.scrollHeight-view.scrollTop>view.clientHeight+1)throw Error("math pushed the latest reply off screen");
+          view.scrollTop-=300;
+          const top=view.scrollTop;
+          await paint();
+          math.style.height="420px";await paint();
+          if(Math.abs(view.scrollTop-top)>1)throw Error("math pulled the reader back to the end");
+          end();
+        }
         // The tool can fold and move offscreen behind its record.
         const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
         // The live window can shed a batch, then single calls while the user
@@ -3079,6 +3094,7 @@ def nearly_full_cache(files,seed):
         for slot in order[start:start+64]:
             item=dict(sample,session=f"log-{slot:032x}",thread=f"sample-{slot}",slot=slot,next=None,
                       title=f"离线任务 {slot:04d} "+"历史"*64)
+            if slot==0:item["engine"]="claude"
             item.pop("seq",None)
             files[slot]=body
             rows.append(item)
@@ -3118,7 +3134,7 @@ async def offline_history(b,link):
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
     writes=[]
-    watch_gate=None
+    list_gate=scope_gate=watch_gate=None
     arrived=asyncio.Event()
     await b.call("grant",peer,"--machine","--persistent","--write","--files")
     copies,transfers=FileStore(),[]
@@ -3133,7 +3149,7 @@ async def offline_history(b,link):
     index_gate=denied_offset=startup_clear=None
     first_read=asyncio.Event()
     async def native(raw):
-        nonlocal saved,offline_quota_reads
+        nonlocal saved,offline_quota_reads,list_gate
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
@@ -3177,6 +3193,12 @@ async def offline_history(b,link):
             if offline and v["body"]["op"]=="quota":offline_quota_reads+=1
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
+            if v["body"].get("scope_only") and scope_gate:await scope_gate.wait()
+            if op=="list" and list_gate:
+                start,finish=list_gate
+                list_gate=None
+                start.set()
+                await finish.wait()
             if op=="library" and denied_offset is not None and v["body"].get("offset")==denied_offset:
                 return dict(ok=False,error="DENIED")
             if op=="library" and index_gate:
@@ -3566,6 +3588,29 @@ async def offline_history(b,link):
                         break
                     await asyncio.sleep(.05)
             await cold_reader(count)
+            # Tap a cached row while the drawer is still checking its grant.
+            # The composer must not push the same visible reply up on arrival.
+            await app.wait_for_function("()=>!refreshing")
+            await app.evaluate("select(null)")
+            # Stall one background poll. Its outdated reply cannot verify the new choice.
+            started,release=list_gate=asyncio.Event(),asyncio.Event()
+            await app.evaluate("()=>{refresh()}")
+            await asyncio.wait_for(started.wait(),5)
+            scope_gate=asyncio.Event()
+            try:
+                await app.locator("#switcher").click()
+                await saved_task.click()
+                await app.wait_for_function("()=>!current&&pages.local?.events?.length")
+                await expect(app.locator("#footer")).to_be_hidden()
+                tail=app.locator("#messages .bubble").last
+                top=await tail.evaluate("n=>n.getBoundingClientRect().top")
+                scope_gate.set()
+                await app.wait_for_function("()=>!!snapshot&&!pages.local")
+                assert abs(await tail.evaluate("n=>n.getBoundingClientRect().top")-top)<=1
+            finally:
+                release.set()
+                scope_gate.set()
+                scope_gate=None
             # Drop the network while the ordinary task list is already open.
             # Unvisited titles may survive this visit, but never a cold start.
             await text.fill("切换会话前的草稿")
@@ -3702,6 +3747,8 @@ async def offline_history(b,link):
             await search.fill("离线任务 0000")
             await app.locator("#dialogBody .entry").first.click()
             await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            await app.locator("#switcher").click()
+            await expect(app.locator("#modal .quotaRing")).to_have_accessible_name(re.compile("^Claude Code"))
             assert body_reads==[0]
             offline=False
             await app.reload()
@@ -3861,10 +3908,24 @@ async def offline_history(b,link):
             # A live stream may still be waiting on the host. A reload
             # would strand its native callback in the old document.
             await app.wait_for_function("()=>!pending.size&&!refreshing",timeout=15000)
+            # An older client could save the same managed task twice, before
+            # and after its first native thread ID. Keep the separate log.
+            book=json.loads(files[-1])
+            logged=next(r for r in book["rows"] if r["session"]==session and r["before"] is None)
+            task=dict(logged,session="task-first",slot=1022,origin="managed",next=None)
+            blank=dict(task,slot=1023,version="0:"+"0"*64)
+            del blank["thread"]
+            files[1022]=files[logged["slot"]]
+            files[1023]=json.dumps(dict(version=blank["version"],events=[]))
+            book["rows"].extend([blank,task])
+            files[-1]=json.dumps(book)
             # Read the original log from local storage during revocation.
             # No stale transcript or controls survive the first verified denial.
             await app.reload()
             await app.locator("#switcher").click()
+            managed=app.locator('#dialogBody .entry[data-session="task-first"]')
+            await expect(managed).to_have_count(1)
+            assert await managed.evaluate("b=>b.task.thread_ref")==task["thread"]
             await saved_task.click()
             await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
             await message_menu.press("Enter")

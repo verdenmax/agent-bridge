@@ -1081,7 +1081,7 @@ compactWindow.addEventListener("change",()=>{
     workspaceMenu(!!range,range,null,selector);
   }else if(toMenu)$("switcher").focus({preventScroll:true});
 });
-function nearEnd(){
+function nearEnd(newContent=false){
   const s=$("scroll"),plan=pages.readingPlan;
   // A long plan may now fit the transcript while the reader is still
   // halfway through the final, independently scrolling note.
@@ -1095,6 +1095,9 @@ function nearEnd(){
   const reader=range?selection.focusNode?.parentElement:
     document.activeElement?.matches(":focus-visible")?document.activeElement:null;
   if(reader?.closest(".msg,.activityLog,.record,.steps,.note,.delta")&&s.contains(reader)&&visibleWithin(range||reader,s))return false;
+  // The last text can still be in view above newly verified file cards.
+  // A settings-only refresh must not pull that text out of view.
+  if(s.scrollTop===pages.previewTop)return newContent;
   // A scroll event for the old layout may arrive before ResizeObserver.
   // Keep the previous follow intent until the new viewport is measured.
   return reflowing(s,pages)?$("latest").hidden:atTail(s);
@@ -1102,6 +1105,7 @@ function nearEnd(){
 function end(){
   const s=$("scroll");
   pages.readingPlan=null;
+  pages.previewTop=undefined;
   s.scrollTop=s.scrollHeight;
   rememberReading(s,pages,true);
   $("latest").hidden=true;
@@ -1205,6 +1209,7 @@ function trackTranscript(event){
   if(view.hidden||event&&reflowing(view,pages))return;
   const up=view.scrollTop<pages.top;
   rememberReading(view,pages,atTail(view));
+  if(view.scrollTop!==pages.previewTop||pages.following)pages.previewTop=undefined;
   $("latest").hidden=pages.following;
   if(pages.following)taskReplies.visible();
   if(event&&up&&pages.top<240&&!pages.failed)loadEarlier();
@@ -1348,8 +1353,7 @@ function renderFlow(parts,trackReplies=false){
   flowPaused=false;
   if(trackReplies)parts=replyParts(parts);
   else{streamedReplies.clear();endedFlowTurns.clear();++flowRevision;}
-  const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
-  const held=messageFiles.pressedAnchor(bottom&&end);
+  const pane=$("flow"),was=liveAssistant;
   // Polling may skip the empty frame between turns. A reply can retire
   // only its own turn's tools. Legacy frames without a turn share null.
   const reply=parts.findLast(p=>p.role==="assistant"&&p.text?.trim());
@@ -1359,6 +1363,7 @@ function renderFlow(parts,trackReplies=false){
   // Keep the stream's complete append baseline, but don't reinsert a command
   // already shown in history on every new chunk of the assistant's reply.
   const visible=parts.filter(p=>!retiredOutput(p,snapshot?.events));
+  const bottom=nearEnd(visible.length>0),held=messageFiles.pressedAnchor(bottom&&end);
   const preview=!was&&liveAssistant&&watchHandoff(visible,bottom,true);
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
@@ -2626,6 +2631,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   if(row&&!initialText&&!resuming)restoreDraftModel(row,$("text").value);
   if(forkFiles){selected=forkFiles;renderFiles();}
   syncOutgoing();
+  $("footer").removeAttribute("inert");
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
   drawer?.syncAccess?.();
@@ -2876,12 +2882,15 @@ function reconcileReviewer(row,binding=row){
   withdrawReviewer();
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
-  if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
+  // A previous selection's list is already stale. It cannot complete a
+  // newly opened preview, so let that verification go ahead immediately.
+  const pending=refreshing?.client===agentClient&&(!verifyScope||refreshing.version===version);
+  if(document.hidden||(!writerCheck&&pending)||(mobile&&!target))return;
   const today=refreshCalendar(),seenName=snapshot?.name||current?.title;
   verifyScope=verifyScope||awaitingRoster();
   const initialWatch=watchSequence,initialScope=watchScopeRevision;
   const noticedPending=noticeSession&&noticeSession===current?.session&&snapshot?.pending?.length;
-  const c=cycle,id=version,client=agentClient,request={client,read:++activityRead};
+  const c=cycle,id=version,client=agentClient,request={client,version,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
   refreshing=request;

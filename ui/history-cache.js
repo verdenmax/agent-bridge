@@ -230,6 +230,7 @@ const historyCache=(()=>{
     if(!state||$("shell").hidden)return false;
     if(!online)syncLocalDrawer();
     const local=pages.local;
+    if(local&&!current&&(!online||local.missing))$("footer").hidden=true;
     if(local?.prompt)syncPlainText(local.prompt,!online?"联网后可查看消息":local.missing?
       "暂时找不到此会话，正在重试…":"正在读取会话…");
     if(current||local)return !!local;
@@ -258,7 +259,7 @@ const historyCache=(()=>{
     resetPages();
     $("messages").replaceChildren();$("latest").hidden=true;
     if(!current){
-      $("scroll").hidden=true;
+      $("footer").hidden=$("scroll").hidden=true;
       $("empty").hidden=false;
       header();
     }
@@ -331,12 +332,17 @@ const historyCache=(()=>{
   function prune(s,stale=[]){
     const book=s.book;
     const expired=new Set(stale),rows=book.rows.filter(r=>!expired.has(r)),keep=new Set();
-    const byCursor=new Map(),retained=new Set(rows);
+    const byCursor=new Map(),retained=new Set(rows),bound=new Map();
     for(const row of rows)if(row.before!=null){
       if(!byCursor.has(row.session))byCursor.set(row.session,new Map());
       byCursor.get(row.session).set(row.before,row);
-    }
+    }else if(row.before===null&&row.origin==="managed"&&row.thread)bound.set(row.session,row);
     for(const head of rows)if(head.before===null){
+      // A new managed session can save its first page before the engine
+      // publishes a thread. Retire that provisional chain only once this
+      // exact binding has a saved replacement. Never use it as a read base.
+      const next=!head.thread&&head.origin==="managed"&&bound.get(head.session);
+      if(next&&next.engine===head.engine&&next.project===head.project)continue;
       let row=head;
       while(row&&!keep.has(row)){
         keep.add(row);
@@ -893,6 +899,15 @@ const historyCache=(()=>{
     if(!valid||online&&!item.preview)return flash("会话已更新，请重新选择。");
     cancelNotice();dismiss();
     select(null,{browsing:true});
+    // Reserve an empty composer before positioning the cached tail. The
+    // previous task's controls stay invisible and inert until select().
+    if(online&&item.preview&&events?.length){
+      const footer=$("footer"),text=$("text");
+      footer.setAttribute("inert","");footer.hidden=false;
+      $("composer").classList.remove("blocked");
+      text.style.height=text.placeholder="";
+      text.disabled=$("send").disabled=true;
+    }
     present(row||hint,events);
     if(events)visit(s,row);
     return pages.local;
@@ -926,7 +941,7 @@ const historyCache=(()=>{
       if(log)readHistory();
     }catch(e){
       if(pages.local!==local||revision!==observationRevision)return;
-      if(e.message==="DENIED")return recheckGrant();
+      if(e.message==="DENIED"){$("footer").hidden=true;return recheckGrant();}
       local.missing=true;local.retryAt=Date.now()+3500;
       controls();
     }finally{local.checking=false;}

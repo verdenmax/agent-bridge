@@ -1216,8 +1216,8 @@ function focusedFile(view){
   return ()=>{
     restore();
     // Showing a scrollbar may resize the reader before its scroll event.
-    const state=view===$("scroll")?pages:childReading;
-    if(state)rememberReading(view,state,atTail(view));
+    if(view===$("scroll"))trackTranscript();
+    else if(childReading)rememberReading(view,childReading,atTail(view));
   };
 }
 function reflowReader(view,state){
@@ -1702,7 +1702,10 @@ function watchHandoff(items,following,stream=false){
 function draw(view,settled){
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
-  const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
+  const tail=events.at(-1),prior=pages.tail?.at(-1);
+  const changed=pages.previewTop!==undefined&&tail&&
+    (tail.position!==prior?.position||tail.text!==prior?.text||events.length!==pages.tail?.length);
+  const bottom=nearEnd(changed),container=$("messages"),restoreInteraction=readingInteraction(container);
   const held=messageFiles.pressedAnchor(bottom&&end);
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   // Grouping can temporarily detach the live stack and clamp scrollTop.
@@ -1750,7 +1753,11 @@ function draw(view,settled){
   const out=messageNodes(events,{...view,prompt,question:q},{container,replies,afterRows,liveWindow:true});
   if(view.readFailed){
     const row=current;
-    out.push(button("读取会话失败，点击重试","border earlier",()=>openTask(row)));
+    const retry=button("读取会话失败，点击重试","border earlier",()=>{
+      if(pagingFocus(retry,$("scroll")))$("scroll").focus({preventScroll:true});
+      return openTask(row);
+    });
+    out.push(retry);
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   pageControl();
   if(displaced)appendRows(displaced);
@@ -1924,7 +1931,7 @@ function assistantRow(previous,shape,text,thread){
   const refs=new Map(),wrap=bubble.parentNode;
   renderResponse(next,text,thread,shape.cwd,refs);
   extendResponse(bubble,next);
-  const files=messageFiles.cards(shape,thread,refs,wrap.querySelector(":scope > .replyFiles"));
+  const files=messageFiles.cards(shape,thread,refs,bubble,wrap.querySelector(":scope > .replyFiles"));
   if(files&&!files.parentNode)bubble.after(files);
   message.text=text;
   return previous;
@@ -2048,7 +2055,7 @@ function messageRow(e,thread,status,replies){
   if((thread?.session||thread?.offline)&&e.text&&!e.followup)
     messageActions.bind(bubble,footer,()=>e.text,e.truncated,thread.savedUntil);
   if(status)footer.prepend(el("span",status));
-  const files=messageFiles.cards(e,thread,refs);
+  const files=messageFiles.cards(e,thread,refs,bubble);
   if(files&&!agent)wrap.append(files);
   if(agent||bubble.hasChildNodes()||!files)wrap.append(bubble);
   if(files&&agent)wrap.append(files);
@@ -2678,6 +2685,18 @@ const readingAreas=new ResizeObserver(entries=>{
     // Removing tabindex from a focused block drops focus on resize.
     else if(document.activeElement===target)target.tabIndex=-1;
     else target.removeAttribute("tabindex");
+  }
+  // Local math fonts can rewrap earlier lines without resizing the viewport.
+  // Follow once per reader, and never overtake a scroll event still in flight.
+  for(const [view,state] of [[$("scroll"),pages],[$("agentMessages"),childReading]]){
+    if(!state?.following||!entries.some(({target})=>
+      target.parentElement?.localName==="bridge-formula"&&(state.frame||view).contains(target)))continue;
+    if(view.scrollTop!==state.top||view.scrollHeight<=state.top+view.clientHeight+1)continue;
+    const selection=getSelection(),focus=document.activeElement;
+    if(view!==focus&&view.contains(focus)||selection&&!selection.isCollapsed&&view.contains(selection.anchorNode)){
+      if(state===pages)trackTranscript();
+      else state.onscroll();
+    }else reflowReader(view,state);
   }
 });
 // Both shells render the same redacted fields. Keep links, selections and

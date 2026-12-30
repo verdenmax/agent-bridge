@@ -329,6 +329,8 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .mobile #stop,.mobile #redirect{padding:6px 9px;font-size:13px}
 .mobile #text{min-height:52px;max-height:clamp(52px,26dvh,140px);font-size:16px}
 .mobile #footer{flex:none;padding-inline:var(--gutter)}
+.mobile #footer[inert]{visibility:hidden}
+.mobile #footer[inert] :is(#receipt,#modelPicker){display:none}
 @media(max-height:360px){
   .mobile #text{min-height:32px;max-height:52px}
   .mobile #composer{padding-block:5px}
@@ -1196,6 +1198,8 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 }
 @container phoneScreen (max-height:280px){
   .mobile header{padding-block:0}
+  /* A reserved composer could leave only the message actions visible. */
+  .mobile #footer[inert]{display:none}
   /* Fit two 48px targets below the 48px header, even with a panned keyboard. */
   .mobile #scroll{min-height:clamp(0px,100cqh - 144px,26px)}
   .mobile #composer{padding-block:9px 1px}

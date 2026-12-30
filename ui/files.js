@@ -661,7 +661,7 @@ const messageFiles=(()=>{
       last={x:event.clientX,y:event.clientY,time:event.timeStamp};
     },true);
   }
-  function card(f,draft=false,preview=false,shortFolder,similar){
+  function card(f,draft=false,preview=false,shortFolder,similar,hint){
     const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
     if(!preview){mark.append(icon("document"));thumbnail(mark,f);}
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
@@ -693,11 +693,11 @@ const messageFiles=(()=>{
         save.hidden=displays.limited(f);
       }
       save.append(icon("download"));box.append(save);
-      if(preview)displays.attach(box,f,shortFolder||folder);
+      if(preview)displays.attach(box,f,shortFolder||folder,hint);
     }
     return box;
   }
-  function cards(e,thread,refs,prior){
+  function cards(e,thread,refs,bubble,prior){
     if(thread?.offline){
       if(!e.attachments?.length)return null;
       const list=el("div",null,"fileCards");
@@ -733,15 +733,21 @@ const messageFiles=(()=>{
     // Full paths remain on the open and save targets.
     const folderFor=preview&&files.length>1?folderHints(files.filter(f=>f.path).map(f=>f.path)):null;
     const names=files.length>1?similarNames(files):null;
+    // An append can reuse the original inline controls. Observe the actual
+    // link in this bubble, never a discarded node or a same-named file.
+    const hints=bubble&&files.some(f=>f.implicit)?
+      new Map(Array.from(bubble.querySelectorAll(".fileLink"),link=>[link.fileReference?.path,link])):null;
     // Streaming Markdown is reparsed, but stable cards keep their preview,
     // menu target and pending reads. A changed destination owns a new card.
     let i=0;
     for(const f of files){
       const folder=folderFor?.(f.path),similar=!!folder||!!names?.has(f.name);
+      const hint=f.implicit&&hints?.get(f.path);
       const key=json(f),old=list.children[i++];
       const reuse=old?.cardKey===key&&!f.local;
-      const node=reuse?old:typeof f==="string"?el("small",f):card(f,false,preview,folder,similar);
+      const node=reuse?old:typeof f==="string"?el("small",f):card(f,false,preview,folder,similar,hint);
       if(reuse){
+        node.updateHint?.(hint);
         // A second similar filename can arrive while this one's menu is
         // open. Only its label changes, never the action or loaded preview.
         if(node.similar!==similar)node.querySelector(".fileLabel b").replaceWith(fileName(f,similar));
