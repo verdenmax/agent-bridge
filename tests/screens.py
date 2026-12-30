@@ -980,8 +980,13 @@ async def check_project_models(b,link,browser):
             await page.locator("#roster .entry,#recent .entry").filter(has_not_text="跨项目续聊").first.click()
             if action=="fork":await expect(page.locator("#shell>.toast")).to_have_text("返回时请重选附件")
             await page.evaluate("()=>{refuseCreate();return pendingCreate;}")
+            await expect(page.locator("#banner")).not_to_contain_text("未创建分支")
             await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
-            if action=="resume":await expect(page.locator("#receipt")).to_contain_text("消息未发送")
+            if action=="resume":
+                await expect(page.locator("#receipt")).to_contain_text("消息未发送")
+                await expect(page.locator("#banner")).not_to_contain_text("未创建分支")
+            else:
+                await expect(page.locator("#banner")).to_contain_text("未创建分支")
             await expect(page.locator("#attachments")).to_be_hidden()
             await expect(page.locator("#draftError")).to_have_attribute("role","status")
             await expect(page.locator("#send")).to_be_disabled()

@@ -922,7 +922,13 @@ body:not(.mobile) #agents[open]{
   #decisions :where(.replyCard,.decision:has(.answerField):not(:has(.answerError,.replyStatus:not(:empty)))) .row{position:sticky;bottom:0;background:var(--bg);padding-top:6px;margin-top:6px}
   #decisions .decision :is(textarea,.choice,.answerError){scroll-margin-bottom:60px}
 }
-@container phoneScreen (height<460px){.mobile #decisions .decision .row{position:static}}
+@container phoneScreen (height<460px){
+  .mobile #decisions .decision .row{position:static}
+  .mobile #decisions .decision :is(textarea,.choice,.answerError){scroll-margin-bottom:0}
+  /* Leave one full tap target above a single validation message. */
+  .mobile #decisions:has(.answerField:focus-within .answerError){min-height:76px}
+  .mobile #decisions .answerError:not(:empty){margin-top:4px}
+}
 .questionRecord summary{cursor:pointer;color:var(--muted);overflow-wrap:anywhere}
 .questionRecord[open] summary{margin-bottom:6px}
 .questionRecord p{padding-left:12px;color:var(--muted)}

@@ -1243,7 +1243,15 @@ class Device:
               field===document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
             // Do not leave this synthetic answer in the real task's outbox.
             field.value="";
-            return visible;
+            draw({...snapshot,pending:[{kind:"question",request:"amount",title:"数量",
+              questions:[{question:"份数",answerType:"integer",minimum:1}]}]});
+            const panel=$("decisions"),amount=panel.querySelector("textarea");
+            amount.value="0";panel.querySelector(".primary").click();
+            Object.defineProperty(view,"height",{configurable:true,value:210});
+            await resize();
+            const box=panel.getBoundingClientRect(),error=panel.querySelector(".answerError");
+            return visible&&amount===document.activeElement&&amount.getBoundingClientRect().top>=box.top-1&&
+              error.getBoundingClientRect().bottom<=box.bottom+1;
           }finally{
             delete view.height;delete view.offsetTop;await resize();
             draw(snapshot);controls();refreshing=false;observeSession(current);

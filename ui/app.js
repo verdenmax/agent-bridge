@@ -2635,7 +2635,8 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
   drawer?.syncAccess?.();
-  banner("");header();renderList();resize();subagents();quota.sync();
+  banner(branchErrors.get(row?.session)||"");branchErrors.delete(row?.session);
+  header();renderList();resize();subagents();quota.sync();
   if(row&&row.state!=="history"){
     // Reuse the form’s confirmed project models, even for an empty task.
     // A second app-server can race the first turn on a cold Windows host.
@@ -4425,7 +4426,7 @@ if(!mobile)$("disconnect").onclick=desktopSettings;
 // previous binding's drafts, prompts or unconfirmed command identities.
 function clearWorkspaceMemory(){
   messageActions.stop();
-  dispatching.clear();branching.clear();
+  dispatching.clear();branching.clear();branchErrors.clear();
   singleSession=null;
   railFilter.depth=0;
   closedDrafts.clear();unlistedCreations.clear();$("taskCheck").hidden=true;
@@ -4963,7 +4964,7 @@ function applyScope(data,full=false,request=++scopeRead){
       for(const [key,draft] of questionDrafts)if(draft.blocking)questionDrafts.delete(key);
     }
     refusedAnswers.clear();
-    draftModels.clear();
+    draftModels.clear();branchErrors.clear();
   }
   // A later grant cannot revive an earlier first send, resume or upload.
   if(lostWrite){
@@ -6618,7 +6619,8 @@ async function readTranscript(row,stale){
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
 let rechecked=null,checkingWriter=null;
-const branching=new Set();
+// Keep late refusals separate from the source draft's own send receipt.
+const branching=new Set(),branchErrors=new Map();
 function writerBusy(row,page){
   if(!["codex","antigravity"].includes(row?.engine)||!page||mobile&&!catalog?.write)return false;
   if(row.state!=="history")return row.readonly_reason==="WRITER_BUSY";
@@ -6689,7 +6691,7 @@ async function branchChat(confirmed){
     showReceipt(report,prior,()=>{warning.remove();again.remove();});
     return;
   }
-  const session=row.session;
+  const session=row.session,grant=catalog?.grant_revision,revision=writeRevision;
   busy.add(session);branching.add(session);controls();
   try{
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
@@ -6697,14 +6699,22 @@ async function branchChat(confirmed){
         if(generation!==cycle)return;
         r.fork=true;setAttempt(session,r);rememberAction(row,"新建分支",r);
       });
-    if(!child||id!==version)return;
-    if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
+    if(!child)return;
+    if(child.state==="rejected")throw Error(child.detail||"STALE_BINDING");
+    if(id!==version)return;
     // A fork carries only an editable local draft.
     saveEditorDraft(child.session,$("text").value);
     select(child,{forked:true});
     resize();
-  }catch(err){if(id===version)banner(failure(err));}
-  finally{
+  }catch(err){
+    if(generation!==cycle||grant!==catalog?.grant_revision||revision!==writeRevision)return;
+    const message="未创建分支，"+(err.message==="WRITER_BUSY"?"其他应用仍占用此对话。":failure(err));
+    if(current?.session===session)banner(message);
+    else{
+      branchErrors.set(session,message);
+      if(branchErrors.size>16)branchErrors.delete(branchErrors.keys().next().value);
+    }
+  }finally{
     if(generation===cycle){busy.delete(session);branching.delete(session);controls();refresh();}
   }
 }
