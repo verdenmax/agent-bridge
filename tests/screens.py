@@ -1369,6 +1369,15 @@ async def check_composer(page):
         if(!sent.hidden||$("messages").children.length!==3||
            Math.abs(latest.querySelector(".bubble").getBoundingClientRect().left-left)>1||
            document.activeElement!==latest.querySelector(".copyAnswer"))throw Error("message echo displaced text or focus");
+        // Clicking Send clears the draft and moves focus. A refusal can
+        // restore it after the reader has already lost its connection.
+        write("保留在本机");response={state:"rejected",detail:"BUSY"};
+        const refused=submit("steer");
+        failedWatch(Error("OFFLINE"));controls();
+        await refused;
+        if($("text").value!=="保留在本机"||$("text").disabled||!$("send").disabled||!stop.disabled)
+          throw Error("late refusal lost offline editing or restored writes");
+        watchError="";recovered("watch");controls();
         // The file menu and the preview can start a new draft directly
         // from a reply. Reject the preceding message before any file bytes arrive.
         const grant=catalog;

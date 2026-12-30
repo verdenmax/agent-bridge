@@ -1700,7 +1700,10 @@ function interruptedDraft(error){
   const checking=mobile&&["DENIED","STALE_GRANT"].includes(error.message);
   // A second failed poll can arrive while Settings or a file reader has
   // focus. The draft stays editable only for the same view and prior access.
-  const editing=mobile||box===document.activeElement||typingOffline===version||!!box.value;
+  // Clicking Send clears the field before a refusal can restore the text.
+  const sent=attempts.get(current?.session);
+  const editing=mobile||box===document.activeElement||typingOffline===version||!!box.value||
+    sent?.outgoing&&!sent.accepted&&!sent.followup;
   typingOffline=!box.disabled&&editing&&(checking||connectionInterrupted(error))?version:null;
 }
 function controls(){
