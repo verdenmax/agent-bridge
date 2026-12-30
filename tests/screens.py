@@ -698,6 +698,15 @@ async def check_running_order(page):
       };
       try{
         panel.matches=()=>true;
+        if(mobile){
+          // Read layout before a screenshot or a resize can flush a stale empty state.
+          panel.pins=panel.observed=()=>[];
+          draw();
+          if(drawer.count.offsetHeight)throw Error("empty activity summary took a row");
+          draw({...old,actions:["interrupt"]},cli,{...legacy,state:"idle",actions:["send"]});
+          if(!drawer.count.offsetHeight||drawer.count.textContent!=="正在执行 2 · 可操作 2 · 仅查看 1")
+            throw Error("missing activity summary after first live tasks");
+        }
         panel.pins=()=>[{...row("pin",null,1),pinned:true,state:"history"}];
         panel.observed=()=>[{...row("log",20,100),state:"history",desktop_running:true,thread_ref:"cli"}];
         const first=draw(old,cli,legacy);
