@@ -831,18 +831,20 @@ function taskEntries(list,markers,panel){
     const label=json([marker,place,cut,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
-      // Give a collision marker its own line if the title needs the width.
+      // Collision hints share the metadata line. Live updates can add or
+      // remove them without moving the title or the next task.
+      const meta=b.querySelector("small");
       if(marker){
         if(!b.taskCode){
           b.taskCode=el("span",null,"taskCode");
-          b.querySelector("div").append(b.taskCode);
+          meta.prepend(b.taskCode);
         }
         if(b.taskCode.textContent!==marker)b.taskCode.textContent=marker;
       }else if(b.taskCode){b.taskCode.remove();b.taskCode=null;}
       if(place){
         if(!b.taskPlace){
           b.taskPlace=el("span",null,"taskPlace");
-          b.querySelector("small").before(b.taskPlace);
+          meta.insertBefore(b.taskPlace,meta.querySelector(".taskInfo"));
         }
         syncPlainText(b.taskPlace,place);
       }else if(b.taskPlace){b.taskPlace.remove();b.taskPlace=null;}

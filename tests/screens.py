@@ -589,6 +589,15 @@ async def check_running_order(page):
           throw Error("ambiguous task labels");
         if([...list.querySelectorAll(".taskPlace")].map(n=>n.textContent).sort().join(" ")!=="other sample sample")
           throw Error("ambiguous project labels");
+        const long="调研任务列表中的重复标题和长项目名".repeat(3);
+        const ordinary={...old,session:"ordinary",title:"独立任务"};
+        draw({...left,title:long},{...right,title:long},{...other,title:long,project:"/"+long},ordinary);
+        const height=id=>list.querySelector('[data-session="'+id+'"]').getBoundingClientRect().height;
+        const expected=height(ordinary.session);
+        if(!expected||[left,right,other].some(r=>Math.abs(height(r.session)-expected)>1))
+          throw Error("duplicate rows changed task height");
+        draw({...left,title:long},ordinary);
+        if(tags()||height(left.session)!==expected)throw Error("list jumped when collision cleared");
         draw(left,{...right,title:"已改名"},other);
         if(tags())throw Error("obsolete task label");
         for(const common of ["同一个项目中多个相似任务的长标题","客户订单导"]){
