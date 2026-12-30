@@ -1323,9 +1323,53 @@ async fn windows_engine_discovery() {
     create(&codex);
     assert_eq!(layout.inspect()["claude"].program().unwrap(), claude);
     assert_eq!(layout.inspect()["codex"].program().unwrap(), codex);
+    let installed = prefix.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+    create(&installed);
+    std::fs::remove_file(&claude).unwrap();
+    assert_eq!(
+        layout.inspect()["claude"].report(false)["status"],
+        "incomplete"
+    );
+    std::fs::write(&installed, b"MZ fixture").unwrap();
+    assert_eq!(layout.inspect()["claude"].program().unwrap(), installed);
     let agy = bin.join("agy.exe");
     create(&agy);
     assert_eq!(dirs.inspect()["antigravity"].program().unwrap(), agy);
+
+    // A GUI launched before installation has none of the new PATH entries.
+    // Exercise the same profile layout as Windows on all three CI systems.
+    let profile = tmp.path().join("user");
+    let local = tmp.path().join("redirected local");
+    let standalone = local.join("Programs/OpenAI/Codex/bin/codex.exe");
+    let google = local.join("agy/bin/agy.exe");
+    let anthropic = profile.join(".local/bin/claude.exe");
+    let mut user = Layout::default();
+    user.add_user_paths(&profile, |key| {
+        (key == "LOCALAPPDATA").then(|| local.clone())
+    });
+    for file in [&standalone, &google, &anthropic] {
+        create(file);
+    }
+    for (key, expected) in [
+        ("codex", &standalone),
+        ("claude", &anthropic),
+        ("antigravity", &google),
+    ] {
+        let inventory = user.inspect();
+        assert_eq!(inventory[key].program().unwrap(), *expected);
+        assert!(inventory[key].report(false).get("path").is_none());
+    }
+    user.search.insert(0, bin.clone());
+    assert_eq!(user.inspect()["antigravity"].program().unwrap(), agy);
+    std::fs::remove_file(&anthropic).unwrap();
+    create(&local.join("agy/bin/claude.exe"));
+    assert_eq!(
+        user.inspect()["claude"].report(false)["status"],
+        "not_found"
+    );
+    let link = local.join("Microsoft/WinGet/Links/claude.exe");
+    create(&link);
+    assert_eq!(user.inspect()["claude"].program().unwrap(), link);
 }
 
 #[test]

@@ -1,14 +1,72 @@
 //! Guide: docs/components/tasks.md
 //! Evidence of installation is separate from a launchable program and login.
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 pub(super) const COMMANDS: [(&str, &str); 3] = [
     ("codex", "codex"),
     ("claude", "claude"),
     ("antigravity", "agy"),
 ];
+// Shared by the Unix launcher and the read-only WSL inventory on Windows.
+pub(super) const USER_BINS: &[&str] = &[
+    ".local/bin",
+    ".codex/bin",
+    ".antigravity/bin",
+    ".npm-global/bin",
+    ".volta/bin",
+    ".local/share/pnpm",
+    ".local/share/pnpm/bin",
+    ".bun/bin",
+    ".yarn/bin",
+    ".cargo/bin",
+    ".nvm/current/bin",
+];
+
+// Claude Code's npm tarball ships a text placeholder at this exact location.
+// The postinstall step replaces it with a platform binary, including on Unix.
+fn claude_npm_launcher(path: &Path) -> bool {
+    path.ends_with("@anthropic-ai/claude-code/bin/claude.exe")
+}
+
+fn binary_header(path: &Path, windows: bool) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut magic = [0; 4];
+    std::fs::File::open(path)?.read_exact(&mut magic)?;
+    Ok(if windows {
+        magic.starts_with(b"MZ")
+    } else {
+        // ELF, 64-bit Mach-O or a universal macOS binary.
+        matches!(
+            &magic,
+            b"\x7fELF" | b"\xcf\xfa\xed\xfe" | b"\xca\xfe\xba\xbe" | b"\xca\xfe\xba\xbf"
+        )
+    })
+}
+
 pub type Inventory = BTreeMap<&'static str, Engine>;
+
+// Explicit configuration belongs to the owner process, never a task or a
+// remote request. Keep a broken override visible instead of choosing another CLI.
+pub(super) fn configured(name: &str, agy: &Path) -> Option<PathBuf> {
+    let var = match name {
+        "codex" => "BRIDGE_CODEX_EXE",
+        "claude" => "BRIDGE_CLAUDE_EXE",
+        "antigravity" if agy != Path::new("agy") => return Some(agy.into()),
+        "antigravity" => "BRIDGE_AGY_EXE",
+        _ => return None,
+    };
+    std::env::var_os(var).map(PathBuf::from)
+}
+
+pub(super) fn absolute_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+}
 
 #[cfg(any(windows, test))]
 mod windows;
@@ -71,18 +129,58 @@ impl Engine {
 
 #[cfg(unix)]
 impl Engine {
-    // Resolve exactly the absolute search path inherited by the child.
-    // Only an explicit --agy path may contain a directory component.
-    pub(super) fn unix(program: &std::path::Path, search: &[PathBuf]) -> Self {
+    pub(super) fn unix<'a>(
+        name: &str,
+        command: &str,
+        agy: &Path,
+        search: &[PathBuf],
+        node_bin: impl FnOnce() -> Option<&'a Path>,
+    ) -> Self {
         let mut engine = Self::default();
-        if program.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+        // --agy also accepts a command name. Files from environment overrides
+        // must be absolute, and a broken override never falls back to PATH.
+        let custom_name = name == "antigravity"
+            && agy != Path::new("agy")
+            && agy.file_name() == Some(agy.as_os_str());
+        let program = if custom_name { agy } else { Path::new(command) };
+        if !custom_name && let Some(path) = configured(name, agy) {
             engine.note("configured");
-            engine.unix_candidate("configured", program.into());
-        } else {
-            for dir in search {
-                engine.unix_candidate("path", dir.join(program));
-                if engine.executable.is_some() {
-                    break;
+            if path.is_absolute() {
+                engine.unix_candidate("configured", path);
+            }
+            return engine;
+        }
+        for dir in search {
+            engine.unix_candidate("path", dir.join(program));
+            if engine.executable.is_some() {
+                return engine;
+            }
+        }
+        if name == "codex"
+            && let Some(dir) = absolute_dir("CODEX_INSTALL_DIR")
+        {
+            engine.unix_candidate("path", dir.join(program));
+        }
+        if engine.executable.is_none()
+            && let Some(dir) = node_bin()
+        {
+            engine.unix_candidate("path", dir.join(program));
+        }
+        #[cfg(target_os = "macos")]
+        if name == "codex" && engine.executable.is_none() {
+            let user_apps = PathBuf::from(super::home()).join("Applications");
+            let shared_apps = super::system_search(search).then(|| PathBuf::from("/Applications"));
+            for root in std::iter::once(user_apps).chain(shared_apps) {
+                for app in ["Codex.app", "ChatGPT.app"] {
+                    if root.is_absolute() {
+                        engine.unix_candidate(
+                            "desktop",
+                            root.join(app).join("Contents/Resources/codex"),
+                        );
+                        if engine.executable.is_some() {
+                            return engine;
+                        }
+                    }
                 }
             }
         }
@@ -92,6 +190,14 @@ impl Engine {
     fn unix_candidate(&mut self, source: &'static str, path: PathBuf) {
         match path.metadata() {
             Ok(meta) if meta.is_file() => {
+                if (claude_npm_launcher(&path)
+                    || (path.ends_with("claude")
+                        && path.read_link().is_ok_and(|p| claude_npm_launcher(&p))))
+                    && !binary_header(&path, false).unwrap_or(false)
+                {
+                    self.note("wrapper");
+                    return;
+                }
                 if rustix::fs::access(&path, rustix::fs::Access::EXEC_OK).is_ok() {
                     self.note(source);
                     self.selected = Some(source);

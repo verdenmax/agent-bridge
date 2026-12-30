@@ -72,6 +72,9 @@ else:
     assert data=={"scope":"local_account","shared_server":"running","active_ids":[ACTIVE]}
     assert "BAD_SESSION" in run(BIN,"agy-join","short",terminal=True,success=False)
     assert "NOT_ACTIVE" in run(BIN,"agy-join",IDLE,terminal=True,success=False)
+    # A local join must use the same override for discovery and the final exec.
+    (root/".local/bin/agy").unlink()
+    env["BRIDGE_AGY_EXE"]=str(stub)
     run(BIN,"agy-join",ACTIVE,terminal=True)
     run(BIN,"agy-join",terminal=True)
     env["NO_SERVER"]="1"

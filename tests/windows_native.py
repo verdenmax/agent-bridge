@@ -119,6 +119,20 @@ trust_level = "trusted"
         assert "engine_check" in await b.call("actions")
         initial=await inspect(b)
         assert initial["status"]=="incomplete" and initial["selected"] is None,initial
+        # Install after the host starts, without editing PATH. Discovery must
+        # identify each CLI without executing these deliberately inert files.
+        paths={"codex":profile/"local/Programs/OpenAI/Codex/bin/codex.exe",
+               "antigravity":profile/"local/agy/bin/agy.exe",
+               "claude":profile/".local/bin/claude.exe"}
+        for exe in paths.values():
+            exe.parent.mkdir(parents=True,exist_ok=True)
+            exe.write_bytes(b"inventory only")
+        installed=await b.call("action",stdin=b'{"op":"engine_check"}')
+        for key,exe in paths.items():
+            assert installed[key]["selected"]=="native" and Path(installed[key]["path"])==exe,installed
+            exe.unlink()
+            exe.parent.rmdir()  # The restart below installs a junction at .local/bin.
+        assert await inspect(b)==initial
         blocked=await b.call("create","--harness","codex","--id","before-install")
         assert blocked["detail"]=="HARNESS_WRAPPER_ONLY" and not await b.call("list"),blocked
         # A launchable exe can still exit before the handshake. The packaged

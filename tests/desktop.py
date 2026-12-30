@@ -1372,6 +1372,67 @@ async def quota_sources(root):
     assert not (root/"opened").exists() and not (root/"unexpected-turn").exists()
 
 
+async def installation_paths(root):
+    # No login shell. A custom Codex installer directory is engine-specific,
+    # while npm and pnpm publish commands for multiple engines.
+    root.mkdir()
+    tools=Path(fixture_path(root))
+    custom,prefix,pnpm=root/"OpenAI tools",root/"npm",root/"pnpm"
+    expected={"codex":custom/"codex","claude":prefix/"bin/claude","antigravity":pnpm/"bin/agy"}
+    for path in expected.values():
+        path.parent.mkdir(parents=True)
+    (tools/"codex").rename(expected["codex"])
+    (tools/"agy").rename(expected["antigravity"])
+    for file in [custom/"claude",expected["claude"],root/"agy"]:
+        file.write_text("#!/bin/sh\nexit 75\n")
+        file.chmod(0o700)
+    env=dict(HOME=str(root),PATH=".::"+str(tools),TMPDIR=str(root),
+             CODEX_INSTALL_DIR=str(custom),npm_config_prefix=str(prefix),PNPM_HOME=str(pnpm))
+    async def scan(b):
+        return await b.call("action",stdin=b'{"op":"engine_check"}')
+    async with Bridge(env,root,root/"state") as b:
+        rows=await scan(b)
+        assert {k:v.get("path") for k,v in rows.items()}=={k:str(v) for k,v in expected.items()},rows
+        assert (await b.call("quota","antigravity"))["status"]=="ok"
+        assert (await b.call("probe"))["managed"]
+        # npm publishes a text placeholder here until Claude's postinstall succeeds.
+        launcher=prefix/"lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text('echo "not installed"')
+        launcher.chmod(0o755)
+        expected["claude"].unlink()
+        expected["claude"].symlink_to(launcher)
+        assert (await scan(b))["claude"]["status"]=="incomplete"
+        launcher.write_bytes(b"\x7fELF fixture")
+        assert (await scan(b))["claude"]["path"]==str(expected["claude"])
+        # An nvm launcher needs its own interpreter even before a login shell.
+        node=root/".nvm/versions/node/v22.0.0/bin"
+        node.mkdir(parents=True)
+        (node/"node").symlink_to(sys.executable)
+        agy=node/"agy"
+        agy.write_text("#!/usr/bin/env node\n"+expected["antigravity"].read_text())
+        agy.chmod(0o755)
+        expected["antigravity"].unlink()
+        assert (await scan(b))["antigravity"]["path"]==str(agy)
+        assert (await b.call("probe"))["managed"]
+        other=node.parents[1]/"v24.0.0/bin"
+        other.mkdir(parents=True)
+        (other/"node").symlink_to(sys.executable)
+        assert (await scan(b))["antigravity"]["status"]=="not_found"
+        if sys.platform=="darwin":
+            bundled=root/"Applications/Codex.app/Contents/Resources/codex"
+            bundled.parent.mkdir(parents=True)
+            expected["codex"].rename(bundled)
+            assert (await scan(b))["codex"]["path"]==str(bundled)
+    env.update(BRIDGE_CODEX_EXE=str(custom/"claude"),
+               BRIDGE_CLAUDE_EXE="relative/claude",BRIDGE_AGY_EXE=str(root/"missing"))
+    async with Bridge(env,root,root/"state") as b:
+        rows=await scan(b)
+        assert rows["codex"]["selected"]=="configured" and rows["codex"]["path"]==env["BRIDGE_CODEX_EXE"]
+        for key in ["claude","antigravity"]:
+            assert rows[key]["status"]=="incomplete" and rows[key]["sources"]==["configured"],rows
+
+
 async def main(root):
     env={"HOME":str(root),"PATH":os.environ["PATH"],"TMPDIR":str(root),
          "XDG_CONFIG_HOME":str(root/".config"),"XDG_DATA_HOME":str(root/".local"),
@@ -1389,6 +1450,7 @@ async def main(root):
             assert await b.call("list")==[]
             print("PASS AG01 AG08")
             return
+    await installation_paths(root/"installs")
     await quota_sources(root/"quota")
     await acp_history(root/'archive')
     tools = Path(fixture_path(root))

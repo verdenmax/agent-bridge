@@ -87,11 +87,11 @@ RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模
 
 eng_instance_identity 区分独立分支和写回原终端。Windows 用隔离的安装记录通过创建预检，再验证项目移动后不会启动引擎。
 
-服务启动环境属于现有引擎准入。Codex 基线和 Claude 受管测试把真实 CLI 安装到隔离用户的 `.local/bin`，从服务 PATH 移除该程序，再覆盖新建和恢复。Codex 更新组合保留原 PATH。主机测试验证 Antigravity 的用户目录回退、已有 CLI 的优先级及项目内同名文件不会被选中。AG11 验证共享加入。Linux 两种架构与 WSL2 内部启动脚本都要拿到实际测试模型目录。Windows x64 在重启后保持 PATH 缺失，核对用户目录中的程序、原线程标识和下一轮响应。
+服务启动环境属于现有引擎准入。Codex 基线和 Claude 受管测试把真实 CLI 安装到隔离用户的 `.local/bin`，从服务 PATH 移除该程序，再覆盖新建和恢复。Codex 更新组合保留原 PATH。主机测试验证 Antigravity 的用户目录回退、已有 CLI 的优先级及项目内同名文件不会被选中。同一主机内移动安装位置，复查 Codex 自定义目录、npm 占位文件替换、pnpm、单个和多个 nvm 版本、显式指定与错误覆盖路径。AG11 验证本机共享加入遵循机主指定的程序。Linux 两种架构与 WSL2 内部启动脚本都要拿到实际测试模型目录。Windows x64 在重启后保持 PATH 缺失，核对用户目录中的程序、原线程标识和下一轮响应。
 
 Linux 有 MinGW 工具链时可用 `cargo build --locked --release --target x86_64-pc-windows-gnu` 检查 Windows 链接。若仅调试构建在 Iroh 依赖上遇到 `export ordinal too large`，可单次运行 `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,--exclude-all-symbols" cargo build --locked --target x86_64-pc-windows-gnu`。交叉编译不能代替原生终端测试。
 
-Windows 安装识别的通用准入在临时目录检查多来源选择、失效覆盖、缺失程序、路径隐藏与发行版列表解析。把桌面应用的 resources 和 npm 的 vendor 程序目录排在 PATH 最前，仍应优先选中独立 CLI，显式指定有效程序时则沿用机主选择。浏览器检查缺失提示、切换引擎保留草稿和机主检查入口。
+Windows 安装识别的通用准入在临时目录检查多来源选择、失效覆盖、缺失程序、路径隐藏与发行版列表解析。覆盖重定向的 LocalAppData、WinGet、Claude npm 占位文件及引擎专用目录隔离。Windows 原生套件在服务运行期间新增和移除三个默认位置的程序，检查重新检测结果。把桌面应用的 resources 和 npm 的 vendor 程序目录排在 PATH 最前，仍应优先选中独立 CLI，显式指定有效程序时则沿用机主选择。浏览器检查缺失提示、切换引擎保留草稿和机主检查入口。
 
 Windows 包测试先隔离 PATH，只留无效脚本，确认创建失败且无空任务。再用会提前退出的程序确认 CODEX_EXITED、查询回执一致且没有模型请求。在创建和首条发言之间将旧程序替换为目录，安装固定版本的 npm 程序，不手动刷新。用回环设备提交两次同 ID 的消息，只允许一次模型请求。保留可用的 npm 程序并重新放入会提前退出的独立程序，分别检查完整和按项目查询的 catalog，首次刷新都应选择独立程序并返回空模型列表。撤权后拒绝查回执。关闭绑定、重启服务并恢复原生 PATH 后，在原会话发送第二条，模型输入必须保留第一条。只有在 Windows 上运行解压后的程序才算通过原生准入。真实商店包和 WSL 发行版仍需对应机器验证。
 

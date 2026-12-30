@@ -20,6 +20,12 @@ impl Engine {
         match path.metadata() {
             Ok(meta) if meta.is_file() => {
                 self.note(source);
+                if super::claude_npm_launcher(&path)
+                    && !super::binary_header(&path, true).unwrap_or(false)
+                {
+                    self.note("wrapper");
+                    return;
+                }
                 if self.executable.is_none() {
                     self.selected = Some(source);
                     self.executable = Some(path);
@@ -47,6 +53,7 @@ impl InventoryCache {
             && let Some((time, data)) = &*slot
             && time.elapsed() < Duration::from_secs(30)
             && let Some(path) = data.get(name).and_then(|entry| entry.executable.as_ref())
+            && !super::claude_npm_launcher(path)
             && tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file())
         {
             return Ok(data.clone());
@@ -60,11 +67,55 @@ impl InventoryCache {
 #[derive(Clone, Default)]
 pub struct Layout {
     pub search: Vec<PathBuf>,
+    pub native: Vec<(&'static str, PathBuf)>,
     pub npm: Vec<PathBuf>,
     pub desktop: Vec<PathBuf>,
     pub overrides: BTreeMap<&'static str, PathBuf>,
 }
 impl Layout {
+    // Some installers only update the next login's PATH. Search the visible
+    // commands, not private update caches or other executables beside them.
+    pub fn add_user_paths(&mut self, home: &Path, dir: impl Fn(&str) -> Option<PathBuf>) {
+        let local = dir("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData/Local"));
+        let roaming = dir("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming"));
+        let programs = local.join("Programs");
+        if let Some(bin) = dir("CODEX_INSTALL_DIR") {
+            self.native.push(("codex", bin.join("codex.exe")));
+        }
+        self.native.extend([
+            ("codex", programs.join("OpenAI/Codex/bin/codex.exe")),
+            ("antigravity", local.join("agy/bin/agy.exe")),
+        ]);
+        let pnpm = dir("PNPM_HOME").unwrap_or_else(|| local.join("pnpm"));
+        self.search.extend([
+            home.join(".local/bin"),
+            home.join(".codex/bin"),
+            home.join(".antigravity/bin"),
+            local.join("Microsoft/WinGet/Links"),
+            home.join(".bun/bin"),
+            pnpm.join("bin"),
+            pnpm,
+        ]);
+        for root in ["ProgramFiles", "ProgramFiles(x86)"]
+            .into_iter()
+            .filter_map(&dir)
+        {
+            self.search.push(root.join("WinGet/Links"));
+        }
+        self.npm.extend(dir("npm_config_prefix"));
+        self.npm.push(roaming.join("npm"));
+        self.npm.extend(dir("NVM_SYMLINK"));
+        for name in ["Codex", "ChatGPT"] {
+            let app = programs.join(name);
+            if app.is_absolute()
+                && (app.join(format!("{name}.exe")).is_file()
+                    || app.join("resources/codex.exe").is_file())
+            {
+                self.desktop.push(app);
+            }
+        }
+    }
+
     // PATH can contain either the GUI directory or its bundled CLI directory.
     // Registered installs are known even while app.asar is being replaced.
     fn codex_desktop<'a>(&self, dir: &'a Path) -> Option<&'a Path> {
@@ -123,6 +174,11 @@ impl Layout {
                         }
                     }
                 }
+                for (engine, exe) in &self.native {
+                    if *engine == key {
+                        found.candidate("native", exe.clone());
+                    }
+                }
                 for exe in npm_bins {
                     found.candidate("npm", exe);
                 }
@@ -147,6 +203,9 @@ impl Layout {
                                 )),
                             );
                         }
+                        // The current npm installer also publishes this bin
+                        // after installing the architecture-specific payload.
+                        found.candidate("npm", pkg.join("bin/claude.exe"));
                     }
                 }
                 if name == "codex" {

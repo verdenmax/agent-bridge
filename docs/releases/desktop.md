@@ -45,7 +45,17 @@
 
 ### Windows 原生版
 
-使用普通用户，在 Windows 上安装并登录需要的引擎。打开「设置 → 引擎检测」查看选用的程序及其他安装来源。Bridge 不会自动安装 CLI。支持识别原生程序、npm 包中的 Codex 及部分桌面安装附带的 CLI。仅有脚本或仅有桌面应用时，请安装[独立 CLI](https://learn.chatgpt.com/docs/codex/cli) 并登录。同时发现多个可用程序时，优先选择独立 CLI，其次是 npm 包和桌面附带的 CLI。安装或更新后可点「重新检测」，不需要重填任务。若更改了 PATH，请重新启动 Bridge。自定义安装可在启动前用 BRIDGE_CODEX_EXE 指定完整的 exe 路径。点「检查 WSL」可能启动发行版，WSL 中的 CLI 请搭配同一发行版内的 Bridge。Claude Code 与 Antigravity 分别需要 claude.exe 和 agy.exe。已打开的 Claude 终端在 Windows 上仅供查看，继续对话请使用受管任务。Codex 正在由别的程序写入时，请等待释放或新建分支。
+使用普通用户，在 Windows 上安装并登录需要的引擎。打开「设置 → 引擎检测」查看选用的程序及其他安装来源。Bridge 不会自动安装 CLI。支持识别独立程序、npm 包中的 Codex 和 Claude Code，以及部分桌面应用自带的 Codex CLI。仅有脚本或仅有桌面应用时，请安装[独立 CLI](https://learn.chatgpt.com/docs/codex/cli) 并登录。同时发现多个可用程序时，优先选择独立 CLI，其次是 npm 包和桌面附带的 CLI。安装或更新后可点「重新检测」，不需要重填任务。若更改了 PATH，请重新启动 Bridge。
+
+即使安装目录尚未加入 PATH，Bridge 也会检查以下 Windows 位置。
+
+- [Codex 独立安装](https://releases.openai.com/codex/install.ps1)默认使用 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`。自定义安装时也检查 `%CODEX_INSTALL_DIR%`。
+- [Claude Code](https://code.claude.com/docs/en/setup) 默认使用 `%USERPROFILE%\.local\bin\claude.exe`。npm 安装还会检查包内的原生程序。
+- [Antigravity CLI](https://antigravity.google/docs/cli/troubleshooting/) 默认使用 `%LOCALAPPDATA%\agy\bin\agy.exe`。
+
+所有电脑平台都可以在启动 Bridge 前用 `BRIDGE_CODEX_EXE`、`BRIDGE_CLAUDE_EXE` 或 `BRIDGE_AGY_EXE` 指定对应程序的绝对路径。指定错误时请更正或移除变量后重启。引擎检测只确认安装情况，额度还取决于该 CLI 的登录状态和账户权限。
+
+点「检查 WSL」可能启动发行版，WSL 中的 CLI 请搭配同一发行版内的 Bridge。已打开的 Claude 终端在 Windows 上仅供查看，继续对话请使用受管任务。Codex 正在由别的程序写入时，请等待释放或新建分支。
 
 如果退出「完全访问」后看到「只读沙箱」，仍可发消息。要让 Codex 在工作区内写文件，请先在电脑端按[官方说明](https://learn.chatgpt.com/docs/windows/windows-sandbox)配置或更新 Windows 沙箱，再选择审批方式并发送一条新消息。Bridge 不会自动更改系统配置。
 
