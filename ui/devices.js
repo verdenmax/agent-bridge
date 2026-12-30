@@ -67,12 +67,12 @@ const computers=(()=>{
     return true;
   }
   function confirmExit(trigger,label,leave){
-    if(!hasAnswerDraft()&&!questionDrafts.size)return leave();
+    if(!hasAnswerDraft()&&!editableSavedAnswers().length)return leave();
     function resume(){
       revealConversation();
       if(hasAnswerDraft())return;
       // Only return to a live binding in the same grant and project.
-      for(const {scope,ref,history} of [...questionDrafts.values()].reverse()){
+      for(const {scope,ref,history} of editableSavedAnswers().reverse()){
         const row=roster.find(r=>answerScope(r)===scope&&sameDraftThread(ref,r));
         if(row){
           if(row.session!==current?.session)select(row);
@@ -404,7 +404,7 @@ const computers=(()=>{
       });
       // A long name (including its distinguishing ID) must scroll with the body.
       const detail=el("p","从本机移除「"+label(entry)+"」和它的离线记录及文件。未发送的草稿和待核对的回执也会清除。若要撤销授权，请在电脑上打开「已配对设备」。");
-      if(id===target?.to.id&&(hasAnswerDraft()||questionDrafts.size))detail.append("当前未提交的回答也会丢失。");
+      if(id===target?.to.id&&(hasAnswerDraft()||editableSavedAnswers().length))detail.append("当前未提交的回答也会丢失。");
       detail.id="forgetDetails";confirm.setAttribute("aria-describedby",detail.id);
       editorModal(()=>true,"忘记这台电脑？",detail,guardRepeat(confirm),back);
       parentPage(cancel);

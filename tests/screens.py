@@ -1646,14 +1646,18 @@ async def check_composer(page):
         response={state:"unknown"};card.querySelector(".primary").click();await Promise.resolve();
         current={...current,thread_ref:"initial-thread"};
         draw(snapshot);controls();card.querySelector(".primary").click();
-        if(hasAnswerDraft())throw Error("a locked answer blocked notification navigation");
+        const lockedReply=attempts.get("card").followup;
+        keepAnswers();
+        if(hasAnswerDraft()||editableSavedAnswers().some(d=>d.reply?.key===lockedReply))
+          throw Error("a locked answer blocked notification navigation or switching computers");
         if(calls.length!==2||calls[1].op!=="send"||calls[1].text!=="「Choose」"+code||
            calls[1].turn||calls[1].attachments||selected[0]!==file||$("text").value!=="original")
           throw Error("unknown was retried or draft modified");
         response={state:"submitted"};
         await checkReceipt(attempts.get("card"));
-        if(calls[2].op!=="status"||calls[2].id!==calls[1].id||document.querySelector(".replyCard"))
-          throw Error("reply receipt lost");
+        if(calls[2].op!=="status"||calls[2].id!==calls[1].id||document.querySelector(".replyCard")||
+           [...questionDrafts.values()].some(d=>d.reply?.key===lockedReply))
+          throw Error("reply receipt lost or saved answer retained");
         draw(snapshot);
         if(!box.hidden||!$("messages").querySelector(".questionRecord")||$("text").value!=="original")
           throw Error("confirmed reply reopened");
@@ -1686,6 +1690,8 @@ async def check_composer(page):
         box.querySelector("textarea").value="second";
         box.querySelector(".primary").click();await Promise.resolve();
         keepAnswers();
+        if(!editableSavedAnswers().some(d=>d.reply?.key===attempts.get("card").followup))
+          throw Error("a rejected answer did not get a switch warning");
         box.querySelector("textarea").value="revised";
         snapshot.events.push({role:"user",text:"answered elsewhere"});draw(snapshot);controls();
         const savedAnswers=()=>attempts.get("card").unsent?.map(item=>item.text).join("|");

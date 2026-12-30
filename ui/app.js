@@ -2327,6 +2327,8 @@ function record(r,res,queried=false){
   retireRejectedCatalog(r.rejection);
   r.check=check;r.accepted=accepted;
   if(r.accepted&&r.followup&&!r.resume){
+    // The user may have left the form before its receipt arrived.
+    for(const [key,{reply}] of questionDrafts)if(reply?.key===r.followup)questionDrafts.delete(key);
     answeredFollowups.add(r.followup);
     if(answeredFollowups.size>64)answeredFollowups.delete(answeredFollowups.values().next().value);
   }
@@ -4275,6 +4277,12 @@ function hasAnswerDraft(){
   const fields=$("shell").querySelectorAll('.answerField textarea,.answerField .choice[aria-pressed="true"]');
   return [...fields].some(field=>(field.value||field.matches(".choice"))&&
     (!field.disabled||sending&&activeReply?.contains(field)));
+}
+// Preserve offscreen fields for correction after rejection. A pending
+// receipt already owns those answers, so switching computers needs no warning.
+function editableSavedAnswers(){
+  const pending=[...unconfirmed,...dispatching.keys()];
+  return [...questionDrafts.values()].filter(({reply})=>!reply||!pending.some(r=>r.followup===reply.key));
 }
 function cancelNotice(){
   noticeIntent=null;noticeSession=null;
