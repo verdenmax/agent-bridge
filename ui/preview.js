@@ -806,7 +806,13 @@ const filePreview=(()=>{
       observer.observe(reader);
       signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
     }
-    const preview={clearCopy,transferring(value){
+    // A decoded snapshot has already fired its load event.
+    function onImage(img,ready,failed){
+      if(img.complete&&img.naturalWidth)return ready();
+      img.addEventListener("load",ready,{once:true,signal});
+      img.addEventListener("error",failed,{once:true,signal});
+    }
+    const preview={clearCopy,onImage,transferring(value){
       transfer=value;
       if(isImage)copyButton.disabled=!read||transfer;
     },dispose(){controller.abort();reset();tools.replaceChildren();}};
@@ -937,10 +943,7 @@ const filePreview=(()=>{
     }else if(mime.startsWith("image/")){
       const frame=picture(openHint,signal),img=frame.querySelector("img");
       copy("复制图片");
-      img.addEventListener("error",()=>{if(live())copy();},{once:true});
-      img.addEventListener("load",()=>{
-        if(live())copy("复制图片",()=>raster(img),true);
-      },{once:true});
+      onImage(img,()=>copy("复制图片",()=>raster(img),true),()=>copy());
       view.append(frame);
     }else{
       // Unsupported binary data can also exceed the text limit. Don't

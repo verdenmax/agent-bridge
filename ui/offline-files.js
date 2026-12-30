@@ -46,6 +46,7 @@ const offlineFiles=(()=>{
     return rows;
   }
   function detach(){
+    currentStore?.rows.forEach(fileSnapshots.discard);
     currentStore=null;
     refresh();
   }
@@ -74,7 +75,11 @@ const offlineFiles=(()=>{
   }
   async function erase(peer,retire=false){
     const s=currentStore?.peer===peer?currentStore:null;
-    if(s){s.epoch++;s.clearing=true;refresh();}
+    if(s){
+      s.epoch++;s.clearing=true;
+      s.rows.forEach(fileSnapshots.discard);
+      refresh();
+    }
     try{
       await serial(async()=>{
         // Forget and opt-out also invalidate the index if the OS can only
@@ -94,6 +99,7 @@ const offlineFiles=(()=>{
   }
   function enabled(value){
     if(currentStore){
+      if(!value)currentStore.rows.forEach(fileSnapshots.discard);
       currentStore.enabled=value;
       changed();
     }
@@ -118,7 +124,11 @@ const offlineFiles=(()=>{
   async function commit(s,rows){
     const epoch=s.epoch;
     await disk(s.peer,"write",{data:json(rows)});
-    if(epoch===s.epoch)s.rows=rows;
+    if(epoch===s.epoch){
+      const keep=new Set(rows);
+      for(const previous of s.rows)if(!keep.has(previous))fileSnapshots.discard(previous);
+      s.rows=rows;
+    }
   }
   async function touch(s,row){
     if(!s.enabled||s.clearing||!s.rows.includes(row)||Date.now()-row.used<60000)return;
@@ -188,16 +198,24 @@ const offlineFiles=(()=>{
       }
     });
   }
-  async function read(peer,row,live,start=0,end=row.size,progress){
+  async function read(peer,row,live,progress,range){
+    const {start=0,end=row.size}=range||{};
     const handle={peer,token:row.token};
     readers.add(handle);
     try{
-      const blob=await partsOf(peer,row,live,start,end,progress);
+      if(!live())throw Error("CANCELLED");
+      const load=()=>partsOf(peer,row,live,start,end,progress);
+      const s=currentStore,epoch=s?.epoch;
+      const valid=()=>live()&&row.stamp&&s?.peer===peer&&s===currentStore&&
+        s.epoch===epoch&&lookup(row.key)===row;
+      const blob=!range&&valid()?await fileSnapshots.localCopy(row,valid,load):await load();
       serial(()=>accessed(peer,row)).catch(()=>{});
       return blob;
     }catch(e){
       // A warm memory hit on the next online read must repair this copy.
-      if(live()&&e.message!=="CANCELLED")row.stamp=null;
+      if(live()&&e.message!=="CANCELLED"){
+        fileSnapshots.discard(row);row.stamp=null;
+      }
       throw e;
     }finally{
       readers.delete(handle);
@@ -228,7 +246,7 @@ const offlineFiles=(()=>{
     // can retain those exact chunks without touching additional slots.
     const at=align?start-start%chunk:start;
     const until=align?Math.min(row.size,Math.ceil(end/chunk)*chunk):end;
-    try{return {at,blob:await read(s.peer,row,()=>live()&&lookup(row.key)===row,at,until)};}
+    try{return {at,blob:await read(s.peer,row,()=>live()&&lookup(row.key)===row,null,{start:at,end:until})};}
     catch{return undefined;}
   }
   function show(peer,row,f={}){
