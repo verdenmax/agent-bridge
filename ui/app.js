@@ -7391,10 +7391,11 @@ function historyReadGuard(){
   return ()=>id!==version||revision!==observationRevision||connection!==historyRevision||
     generation!==cycle||client!==agentClient;
 }
-// The desktop ships with its host. Don't change mobile cache windows,
-// live bindings or the larger automatic gap repair and file lookups.
+// The desktop ships with its host. On a compatible phone, short rows
+// retain the full offline page while dense pages get an extra byte budget.
 function logWindow(row){
-  return !mobile&&["codex","claude"].includes(row.engine)?{tail_messages:16}:{};
+  if(!["codex","claude"].includes(row.engine)||mobile&&!catalog?.history_window)return {};
+  return {tail_messages:mobile?96:16};
 }
 function readingPage(row,before){
   const size=row.state==="history"?logWindow(row):{};

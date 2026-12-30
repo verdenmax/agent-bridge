@@ -4730,6 +4730,7 @@ async def offline_history(b,link):
             session=await app.evaluate("current.session")
             saved_task=app.locator(f'#dialogBody .entry[data-session="{session}"]')
             assert requests[-1][0]["event_base"]=="0"
+            assert requests[-1][0].get("tail_messages")==96
             async def open_file(expected):
                 await app.evaluate("""()=>messageFiles.open({name:'offline.txt',path:'offline.txt',
                     fileSession:current.session,project:current.project})""")

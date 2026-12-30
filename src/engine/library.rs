@@ -888,7 +888,7 @@ impl Origin {
             let mut observed = None;
             if end > next.end {
                 for _ in 0..12 {
-                    let mut page = read_since(&mut files, &entry, before, from, 96)?;
+                    let mut page = read_since(&mut files, &entry, before, from, None)?;
                     ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
                     if observed.is_none() && page["engine_settings"]["model"].is_string() {
                         observed = Some(page["engine_settings"].take());
@@ -1765,7 +1765,7 @@ impl Library {
                     } => (None, Some(since.clone()), *tail_messages),
                     _ => unreachable!(),
                 };
-                let messages = usize::from(messages.unwrap_or(96));
+                let messages = messages.map(usize::from);
                 let cfg = cfg.clone();
                 tokio::task::spawn_blocking(move || {
                     let stamp = file_stamp(&checked(&entry.path).context("UNAVAILABLE")?)?;
@@ -1783,7 +1783,7 @@ impl Library {
                     // may appear or disappear without touching this log.
                     let readiness = check_source(&entry, &data).err().map(|err| err.to_string());
                     let cursor = digest(format!(
-                        "{}:{}:{}:{}:{}:{writer_busy}:{}:{}:{}:{readiness:?}:{messages}",
+                        "{}:{}:{}:{}:{}:{writer_busy}:{}:{}:{}:{readiness:?}:{messages:?}",
                         entry.key,
                         stamp.len,
                         stamp.changed.0,
@@ -2165,14 +2165,14 @@ impl ArchiveCalls {
 }
 
 fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) -> Result<Value> {
-    read_since(files, entry, before, 0, 96)
+    read_since(files, entry, before, 0, None)
 }
 fn read_since(
     files: &mut [HistoryFile],
     entry: &Entry,
     before: Option<u64>,
     after: u64,
-    max_messages: usize,
+    max_messages: Option<usize>,
 ) -> Result<Value> {
     let engine = entry.engine;
     let native = entry.native.as_str();
@@ -2234,6 +2234,7 @@ fn read_since(
     let mut blocks: Vec<(u64, Vec<Value>)> = vec![];
     let mut count = 0;
     let mut messages = 0;
+    let mut prose_bytes = 0;
     let mut calls = BTreeSet::new();
     let mut tools = ArchiveCalls::default();
     let mut tool_edge = None;
@@ -2304,6 +2305,7 @@ fn read_since(
         // Measure visible rows, not wire fragments. The matching call and result
         // share one slot even when they land exactly at the page boundary.
         let mut added = 0;
+        let mut prose = 0;
         for row in &rows {
             if row["kind"] == "tool"
                 && let Some(id) = row["id"].as_str()
@@ -2311,18 +2313,18 @@ fn read_since(
             {
                 continue;
             }
+            if matches!(row["role"].as_str(), Some("assistant" | "user")) && row["kind"] != "tool" {
+                prose += 1;
+                prose_bytes += row["text"].as_str().map_or(0, str::len);
+            }
             added += 1;
         }
-        // A compact opening page bounds expensive prose layout without
-        // slicing tool runs into small pages or changing the 96-row ceiling.
-        let prose = rows
-            .iter()
-            .filter(|e| {
-                matches!(e["role"].as_str(), Some("assistant" | "user")) && e["kind"] != "tool"
-            })
-            .count();
-        if count > 0 && (count + added > 96 + tools.pairs.len() || messages + prose > max_messages)
-        {
+        // Compact views opt into a soft byte budget. Leave enough prose
+        // for a cached window to overlap after a burst of new messages.
+        // Tool groups, raw detail lookups and internal replay keep their span.
+        let dense = max_messages.is_some() && messages >= 32 && prose > 0 && prose_bytes > 8 * 1024;
+        let full = messages + prose > max_messages.unwrap_or(96) || dense;
+        if count > 0 && (count + added > 96 + tools.pairs.len() || full) {
             older_tool = rows.last().is_some_and(|row| row["kind"] == "tool");
             if before.is_some() || context_seen {
                 break;

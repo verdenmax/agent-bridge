@@ -467,6 +467,16 @@ async def workspace(b,root,session,other,peer,remote):
     assert full_page["snapshot"]["events"]==normal["events"]
     raw=(await remote("tool-detail",key,tool_id,"--raw"))["text"]
     assert '"arguments"' in raw and '"output"' in raw
+    # A phone can retain short exchanges offline without laying out
+    # a whole page of dense replies up front. The cursor keeps every row.
+    short=await remote("transcript",key,"--tail-messages","96")
+    assert short["events"]==normal["events"]
+    path.write_text(data+tail.replace("tail","编号 | 内容 "*80)*48)
+    dense=await remote("transcript",key)
+    head=await remote("transcript",key,"--tail-messages","96")
+    assert 30<len(head["events"])<len(dense["events"])
+    earlier=await remote("transcript",key,"--before",str(head["before"]),"--tail-messages","96")
+    assert earlier["events"]+head["events"]==dense["events"]
     # A page cut must not strand the interruption away from the call.
     stop=log("event_msg",type="turn_aborted",turn_id="first")
     path.write_text(data+stop+tail*95)
