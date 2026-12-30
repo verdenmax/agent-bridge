@@ -1901,11 +1901,14 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
   }
   // Do not announce or resize a cached list during a fast recheck.
   // Child replacement also retires any pending hint from an earlier read.
+  function ifStillReading(node,show){
+    setTimeout(()=>{if(node.isConnected)show();},180);
+  }
   function reading(status,text,debouncing=false){
     const hint=el("p",text);
     hint.hidden=true;
     status.replaceChildren(hint);
-    if(!debouncing)setTimeout(()=>{if(hint.isConnected)hint.hidden=false;},180);
+    if(!debouncing)ifStillReading(hint,()=>{hint.hidden=false;});
   }
   function start(){
     // A second tap on a folder or location retry can land on its first file.
@@ -2123,7 +2126,9 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
       // Tabbing to the button also scrolls it into view and can start the read.
       if(trigger){
         ++sheetPage;
-        trigger.setAttribute("aria-disabled","true");trigger.textContent=progress;
+        trigger.setAttribute("aria-disabled","true");
+        if(after&&!trigger.matches(":focus,.readRetry"))ifStillReading(trigger,()=>{trigger.textContent=progress;});
+        else trigger.textContent=progress;
       }else reading(foot,progress);
       const options=filters(),grant=catalog;
       if(visit&&!after){visit.pending=new Map();visit.extended=false;}
@@ -2206,16 +2211,19 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
         // would hide a later search hit beyond that prefix during an outage.
         if(!unchanged||!next)cache.put(scopeKey,options,{items,next,listing_revision:revision});
         const resume=document.activeElement===$("dialogTitle")&&atVisit();
+        // Removing Load More before the new rows mount can clamp scrollTop
+        // to the shorter list, moving the current row by a whole button.
+        const readingTop=scroll.scrollTop;
         foot.replaceChildren();
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!items.length)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
         if(resume&&found)viewport.set(items,visit.top,visit.name,visit.inset,!visit.refresh);
         else if(advance&&!visit){
-          viewport.set(items,scroll.scrollTop,firstNew);
+          viewport.set(items,readingTop,firstNew);
           if(!firstNew)(foot.querySelector("button")||list.querySelector(".fileEntry:last-of-type"))?.focus();
         }else{
-          viewport.set(items,resume?visit.top:scroll.scrollTop);
+          viewport.set(items,resume?visit.top:readingTop);
           if(reveal)anchor.scrollIntoView({block:"nearest"});
         }
         visit=null;

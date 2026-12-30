@@ -5904,6 +5904,19 @@ async def directory_return(page,project):
             await restore.dispose()
         assert not any(announcements),announcements
         (folder/"item moved").rename(folder/"item 1004")
+        # Scroll to the end without focusing Load More. Removing that button
+        # as the final page arrives must not shift the row under the pointer.
+        await search.fill("item 0")
+        await expect(status).to_have_text("加载更多")
+        row,top,caption=await scroll.evaluate("""s=>{
+            s.scrollTop=s.scrollHeight;
+            s.dispatchEvent(new Event("scroll"));
+            const end=[...s.querySelectorAll(".fileEntry")].at(-1);
+            return [end.title,end.getBoundingClientRect().top,s.querySelector(".fileStatus").innerText.trim()];
+        }""")
+        await expect(page.locator('.fileEntry[title="item 0500"]')).to_be_visible()
+        after=await page.locator(f'.fileEntry[title="{row}"]').evaluate("b=>b.getBoundingClientRect().top")
+        assert abs(top-after)<2 and caption=="加载更多",(row,top,after,caption)
         await search.press("Escape")
         for first in ("0500","1000"):
             await page.locator(".fileStatus button").wait_for()
