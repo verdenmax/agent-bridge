@@ -2611,7 +2611,7 @@ function failedWatch(err){
 function historyDraftBinding(row){
   if(row?.state!=="history")return;
   const live=connected(row);
-  if(live?.managed&&live.project===row.project)return live;
+  if(live?.managed&&live.session!==closing&&live.project===row.project)return live;
 }
 // Keep explicit model overrides with the exact unsent message. Never move
 // an override to a resumed task, a different project or a new grant.
@@ -2662,7 +2662,7 @@ function showDraftChoice(choice){
   efforts(level,modelOptions,model,effort);
   if(effort&&!level.value)level.add(new Option(effort,effort,false,true));
 }
-function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false,forked=false}={}){
+function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false,forked=false,closedHistory}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
@@ -2697,8 +2697,11 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
       // the file transition and retained its key. A matching UUID alone
       // cannot transfer a draft to a replacement transcript.
       const sameThread=row&&threadKey(row)===threadKey(current);
-      const next=sameThread?(current.state==="history"&&row.state==="history"?null:row):historyDraftBinding(current);
-      if(next&&next.project===current.project&&next.session!==current.session){
+      // The roster can already show a log or a replacement binding while
+      // Close is in flight. Only its receipt can name the destination.
+      const next=current.session===closing?closedHistory:
+        sameThread?(current.state==="history"&&row.state==="history"?null:row):historyDraftBinding(current);
+      if(next&&next.session!==closing&&next.project===current.project&&next.session!==current.session){
         // A late rejection may already have restored the older text there.
         // Keep that message in the receipt, even if another send is pending.
         const earlier=drafts.get(next.session)?.text;
@@ -7231,8 +7234,8 @@ async function recoverHistoryDraft(row){
   draftModels.delete(source);
   moveDraft(source,row.session);
 }
-async function openTask(row,{keepDialog=false}={}){
-  if(mobile&&(row.local||!online&&!keepDialog)){
+async function openTask(row,{afterClose=false}={}){
+  if(mobile&&(row.local||!online&&!afterClose)){
     const local=await historyCache.open(row);
     // Enter can finish before a saved page has loaded and closed the drawer.
     if(dialogKeys&&!$("modal").open&&pages.local?.row.session===row.session)
@@ -7243,7 +7246,8 @@ async function openTask(row,{keepDialog=false}={}){
     return;
   }
   cancelNotice();
-  if(!keepDialog&&$("modal").open)dismiss();
+  const closedHistory=afterClose?row:null;
+  if(!afterClose&&$("modal").open)dismiss();
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
@@ -7263,10 +7267,10 @@ async function openTask(row,{keepDialog=false}={}){
   }
   if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
   if(next.state!=="history"){
-    select(next);
+    select(next,{closedHistory});
     return recoverHistoryDraft(next);
   }
-  select({...row,actions:["transcript"]});
+  select({...row,actions:["transcript"]},{closedHistory});
   return readHistory();
 }
 // A foreground or route change supersedes even the first page. Keep the
@@ -7436,10 +7440,8 @@ function confirmDisconnect(row,valid){
       // After leaving and reopening the closed binding, the input is newer
       // than its saved draft. Never switch away from an unrelated task.
       if(current?.session===session){
-        if(matched){
-          saveEditorDraft(history.session,$("text").value);
-          await openTask(history,{keepDialog:true});
-        }else select(null);
+        if(matched)await openTask(history,{afterClose:true});
+        else select(null);
       }else if(source===session&&matched)moveDraft(session,history.session);
       sidebar?.redraw();
       sidebar?.load();

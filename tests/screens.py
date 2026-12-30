@@ -1015,10 +1015,21 @@ async def hold_background_catalog(page,*,hold_reply=False):
         await page.unroute("**/rpc",hold_catalog)
 
 
-async def check_lost_close(b,link,browser):
+async def check_lost_close(b,link,browser,*,revisit=False):
     # A poll can remove the original row before the response is lost. A new
     # roster must recover the draft once, without guessing a history binding.
-    session=(await b.call("new"))["session"]
+    if revisit:
+        folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
+        folder.mkdir(parents=True)
+        (folder/"rollout-0.jsonl").write_text("\n".join(map(json.dumps,[
+            {"type":"session_meta","payload":{"cwd":str(b.project),"id":"00000000-0000-4000-8000-000000000002"}},
+            {"type":"event_msg","payload":{"type":"user_message","message":"原始任务"}}
+        ]))+"\n")
+        await b.call("create","--resume","log-missing","--id","index-close")
+        history,=(await b.call("library"))["items"]
+        session=(await b.call("create","--resume",history["session"],"--id","start-close"))["session"]
+    else:
+        session=(await b.call("new"))["session"]
     page=await browser.new_page()
     closed,release=asyncio.Event(),asyncio.Event()
     async def delay(route):
@@ -1046,8 +1057,18 @@ async def check_lost_close(b,link,browser):
         await asyncio.wait_for(closed.wait(),8)
         await page.evaluate("refresh()")
         await page.wait_for_function("()=>closing&&!roster.length")
+        if revisit:
+            # The matching title and thread now belong to the log row.
+            # Opening it before the close receipt must not claim the draft.
+            await page.keyboard.press("Escape")
+            await page.locator("#recent .log").press("Enter")
+            await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=history["session"])
+            await expect(page.locator("#text")).to_be_focused()
+            await expect(page.locator("#text")).to_have_value("")
+            await page.keyboard.insert_text("历史页的新草稿")
         release.set()
-        await page.wait_for_function("()=>!closing&&!current?.managed")
+        await page.wait_for_function("()=>!closing&&!current?.managed&&!pendingBindings.size")
+        if revisit:await expect(page.locator("#text")).to_have_value("历史页的新草稿")
         if await page.locator("#modal").is_visible():await page.keyboard.press("Escape")
         await page.get_by_role("button",name="查看已断开任务的草稿").click()
         await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
@@ -4519,6 +4540,7 @@ async def preview_screens(b,link):
         await main(lambda host,url:check_acp_history(host,url,browser))
         await main(lambda host,url:check_project_models(host,url,browser))
         await main(lambda host,url:check_lost_close(host,url,browser))
+        await main(lambda host,url:check_lost_close(host,url,browser,revisit=True))
 
         key=(await b.call("new"))["session"]
         target=dict(v=1,to=await b.call("address"),relay=False)
