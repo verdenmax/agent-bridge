@@ -881,16 +881,25 @@ const messageFiles=(()=>{
     }
     const found=line&&number===line;
     const next=found?text.indexOf("\n",start):-1,end=next<0?text.length:next;
-    const focus=found&&el("mark",text.slice(start,end));
+    // A minified file may be one giant glyph run. Adjacent text nodes
+    // keep native find and selection across boundaries. Never break tabs
+    // or complex scripts, and keep a marked line inside one element.
+    function write(node,from,to){
+      if(from===to)return;
+      const value=text.slice(from,to),run=8192;
+      if(value.length<=run||/[^ -~\n]/.test(value))return node.append(value);
+      for(let i=0;i<value.length;i+=run)node.append(value.slice(i,i+run));
+    }
+    const focus=found&&el("mark");
+    if(focus)write(focus,start,end);
     function append(node,from,to){
-      if(focus&&from<=start&&(start<to||start===text.length&&to===start))
-        node.append(text.slice(from,start),focus,text.slice(end,to));
-      else node.textContent=text.slice(from,to);
+      if(focus&&from<=start&&(start<to||start===text.length&&to===start)){
+        write(node,from,start);node.append(focus);write(node,end,to);
+      }else write(node,from,to);
     }
     // Keep complete, selectable source text, but only lay out nearby lines.
-    // Bound the node count even for a newline-heavy file. A single line is
-    // never split, so tabs, blank lines and the target mark stay intact.
-    if(text.length>65536&&CSS.supports("contain-intrinsic-block-size","auto 1lh")){
+    // Group only on line boundaries, retaining blank lines and the target mark.
+    if(text.length>65536&&text.includes("\n")&&CSS.supports("contain-intrinsic-block-size","auto 1lh")){
       const group=Math.max(128,Math.ceil(text.length/4096));
       for(let from=0,to=0;from<text.length;from=to){
         let lines=0;
@@ -1342,7 +1351,10 @@ const messageFiles=(()=>{
             kind={mime:"application/octet-stream"};
           return !!kind;
         });
-        blob=await source.read(0,undefined,live,progress,probe);
+        // If the signature reveals a ZIP, this read is already part of
+        // opening the directory. It does not authorize subsequent exports.
+        if(f.path&&probe)opening=source.group?.();
+        blob=await (opening||source).read(0,undefined,live,progress,probe);
         if(!direct&&blob)kind=await inspect(blob);
       }
       if(!folder&&!blob&&office&&f.local&&source.size<=filePreview.cardLimit)

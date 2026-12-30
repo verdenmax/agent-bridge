@@ -375,6 +375,14 @@ async def check_history_reply(b,pc):
     await expect(draft).to_have_value("保留草稿")
     await draft.fill("接续前的草稿")
     await query.fill("Passive task")
+    # Losing the list while leaving the editor must not discard the last
+    # verified source. Its identity is checked again after reconnect.
+    await expect(pc.locator("#recent .entry")).to_be_visible()
+    await pc.evaluate("""async()=>{
+      const original=rpc;
+      rpc=(op,...args)=>op==="list"?Promise.reject(Error("OFFLINE")):original(op,...args);
+      try{await refresh({writerCheck:true});}finally{rpc=original;}
+    }""")
     await pc.locator("#recent .entry").click()
     binding=await b.call("create","--resume",source,"--id","resume-elsewhere")
     await pc.evaluate("refresh()")
@@ -1015,6 +1023,39 @@ async def hold_background_catalog(page,*,hold_reply=False):
         await page.unroute("**/rpc",hold_catalog)
 
 
+async def check_late_roster(b,link,browser):
+    # A short turn completes entirely between two idle snapshots. Release
+    # the older running roster last, without relying on a polling timeout.
+    (b.project/"startup").write_text("early-completion")
+    session=(await b.call("create","--harness","codex","--id","late-task"))["session"]
+    page=await browser.new_page()
+    try:
+        await page.goto(link)
+        await page.wait_for_function("id=>current?.session===id&&sessionReady()&&!refreshing",arg=session)
+        await page.locator("#text").fill("下一条草稿")
+        await page.evaluate("""()=>{
+          const call=rpc;
+          rpc=async(op,...args)=>{
+            if(op!=="list")return call(op,...args);
+            rpc=call;
+            const active={...current,state:"active",actions:["history","steer","interrupt"]};
+            return new Promise(resolve=>window.releaseRoster=()=>resolve([active]));
+          };
+          window.heldRoster=refresh({writerCheck:true});
+        }""")
+        await b.call("send",session,"快速完成","--id","late-list")
+        await expect(page.locator("#messages")).to_contain_text("current")
+        assert await page.evaluate("""async()=>{
+          releaseRoster();
+          await heldRoster;
+          return !!refreshing||current.state==="idle";
+        }""")
+        await expect(page.locator("#send")).to_be_enabled()
+        await expect(page.locator("#text")).to_have_value("下一条草稿")
+    finally:
+        await page.close()
+
+
 async def check_lost_close(b,link,browser,*,revisit=False):
     # A poll can remove the original row before the response is lost. A new
     # roster must recover the draft once, without guessing a history binding.
@@ -1073,6 +1114,28 @@ async def check_lost_close(b,link,browser,*,revisit=False):
         await page.get_by_role("button",name="查看已断开任务的草稿").click()
         await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
         assert not await b.call("list")
+
+        # The opposite race: lose the send receipt, then close an empty
+        # task elsewhere. Only a confirmed refusal may restore that text.
+        session=(await b.call("create","--harness","codex","--id","empty-binding"))["session"]
+        await page.reload()
+        await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
+        (b.project/"bad-handshake").touch()
+        async def lose_send(route):
+            if route.request.post_data_json["op"]!="send":return await route.fallback()
+            await route.fetch()
+            await route.abort()
+        await page.route("**/rpc",lose_send)
+        await page.locator("#text").fill("待核对的首条")
+        await page.locator("#send").click()
+        await expect(page.locator("#receipt")).to_contain_text("查询状态")
+        await b.call("close",session)
+        await page.evaluate("refresh({writerCheck:true})")
+        await page.get_by_role("button",name="核对已断开任务").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_count(0)
+        await page.locator("#dialogBody").get_by_role("button",name="查询状态").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_text(["待核对的首条"])
+        assert not (b.project/"unexpected-turn").exists()
     finally:
         release.set()
         await page.close()
@@ -4539,6 +4602,7 @@ async def preview_screens(b,link):
         browser=pc.context.browser
         await main(lambda host,url:check_acp_history(host,url,browser))
         await main(lambda host,url:check_project_models(host,url,browser))
+        await main(lambda host,url:check_late_roster(host,url,browser))
         await main(lambda host,url:check_lost_close(host,url,browser))
         await main(lambda host,url:check_lost_close(host,url,browser,revisit=True))
 
@@ -6679,8 +6743,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A receipt proves a grant even while polling and phone storage are pending.
         await expect(pc.locator("#dialogTitle")).to_have_text("电脑已授权")
         await expect(pc.locator("#dialogBody")).to_contain_text(phone_tag)
-        await expect(pc.get_by_text("查看设备",exact=True)).to_be_visible()
-        await pc.get_by_text("完成",exact=True).click()
+        await expect(pc.get_by_text("完成",exact=True)).to_be_visible()
+        await pc.get_by_text("查看设备",exact=True).click()
+        permission=pc.locator(".grantRow").filter(has_text=phone_tag).get_by_role("button",name=re.compile("^权限"))
+        await expect(permission).to_be_focused()
+        await expect(permission).to_be_in_viewport()
+        await pc.locator("#close").click()
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
         # The initial watch can change the menu or bring a pending decision.

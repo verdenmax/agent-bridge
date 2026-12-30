@@ -199,12 +199,12 @@ const fileSnapshots=(()=>{
     // a separate range reader. Never put this state on a shared file source.
     function group(){
       let checked;
-      async function part(start,length,live){
+      async function part(start,length,live,progress,probe){
         const before={epoch,connection:fileConnection,grant:catalog?.grant_revision,
           policy:catalog?.file_policy?.revision};
         const previous=checked;
         checked=null;
-        const blob=await read(start,length,live,undefined,false,{checked:previous});
+        const blob=await read(start,length,live,progress,probe,{checked:previous});
         checked=before;
         return blob;
       }

@@ -478,9 +478,15 @@ const computers=(()=>{
 const phoneAccess=(()=>{
   let ticket,issuing;
   const confirming=new Set();
+  function retire(){
+    const prior=ticket;
+    ticket=null;
+    prior?.reader?.abort();
+  }
   function cancel(){
     if(!ticket)return;
-    const {token,confirming}=ticket;ticket=null;
+    const {token,confirming}=ticket;
+    retire();
     if(!confirming)rpc("pair_cancel",{token}).catch(()=>{});
   }
   function check(id, enabled=false){
@@ -680,6 +686,12 @@ const phoneAccess=(()=>{
         for(const b of [edit,revoke])b.setAttribute("aria-label",b.textContent+" · 手机 "+r.peer.slice(0,8));
         row.append(info,edit,revoke);return row;
       });
+      // A post-pairing link names a device, not a list position. A grant
+      // that expired during the read must never focus a different phone.
+      if(restore&&!target&&restore.index===undefined){
+        $("dialogError").textContent=phoneLabel(restore.peer)+" 不在已授权设备列表中，请核对配对结果。";
+        restore=null;
+      }
       if(lines.length){
         if(notice?.approved&&target){
           const granted=el("p",notice.note,"settingNote");
@@ -691,6 +703,9 @@ const phoneAccess=(()=>{
           // non-destructive editor rather than a different revoke button.
           target??=lines[Math.min(restore.index,lines.length-1)].querySelector(".quiet");
           restoreSetting(target,restore.top);
+          const row=target.closest(".grantRow");
+          if(restore.index===undefined&&row.offsetHeight<=$("dialogBody").clientHeight)
+            row.scrollIntoView({block:"nearest"});
         }
       }else{
         const pair=button("全局配对手机","primary wide",()=>start(true,devices));
@@ -710,10 +725,11 @@ const phoneAccess=(()=>{
     modal(...content);
     if(back)parentPage(()=>{cancel();back();});
   }
+  const pairedTarget=peer=>({peer,action:"edit",top:0});
   function checkPairedDevice(peer,back){
-    ticket=null;
+    retire();
     pairingPage(back,"请核对配对结果",el("p",phoneLabel(peer)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
-      button("查看设备","primary wide",devices));
+      button("查看设备","primary wide",()=>devices("",pairedTarget(peer))));
   }
   function pairingError(error,machine,back){
     // Confirmation may consume the ticket even on refusal. Retire polling
@@ -791,13 +807,19 @@ const phoneAccess=(()=>{
       const machine=workspace.checked&&scope.value==="*";
       const project=workspace.checked&&!machine?scope.value:undefined;
       q.confirming=form.disabled=true;
+      q.connection.textContent="";
+      confirm.textContent="正在确认配对…";
       const request=confirmGrant({machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,
         files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,
         persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)},code);
       confirming.add(request);
       let outcome;
       try{outcome=await request;}
-      finally{confirming.delete(request);q.confirming=form.disabled=false;}
+      finally{
+        confirming.delete(request);
+        q.confirming=form.disabled=false;
+        confirm.textContent="确认连接";
+      }
       const {grant,error,waiting}=outcome;
       if(ticket!==q||!inDialog(form)){
         // The owner left during confirmation. Publish only a device-specific
@@ -806,18 +828,22 @@ const phoneAccess=(()=>{
         const note=error?failure(error):waiting?"配对未完成，请重新扫码。":
           !grant?"配对结果未确认，请核对设备和授权范围。":
           grant.relay_synced===false?"电脑已授权，中继暂未同步。":"电脑已授权，请在手机上确认连接。";
-        rememberChange(peer,note,grant?{peer,index:0,top:0,action:"edit"}:null,!!grant&&grant.relay_synced!==false);
+        rememberChange(peer,note,grant?pairedTarget(peer):null,!!grant&&grant.relay_synced!==false);
         return;
       }
       if(error)return pairingError(error,q.machine,q.back);
-      if(waiting)throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
+      if(waiting){
+        if(document.activeElement===document.body&&!document.hidden)confirm.focus({preventScroll:true});
+        throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
+      }
       if(!grant)return checkPairedDevice(peer,q.back);
-      ticket=null;
+      retire();
       // The phone still has to poll this receipt and save its connection.
-      const manage=button("查看设备","quiet wide",devices);
+      const manage=button("查看设备","quiet wide",()=>devices("",pairedTarget(peer)));
       if(grant?.relay_synced===false){pairingPage(q.back,"电脑已授权，中继待同步",targetLabel,el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),manage);return;}
       pairingPage(q.back,"电脑已授权",targetLabel,el("p","请在手机上确认连接结果。"),button("完成","primary wide",dismiss),manage);
-    });
+    },{keepFocus:true});
+    confirm.setAttribute("aria-live","polite");
     // A fast scan can beat engine discovery. Never default a normal pairing
     // to the whole computer just because its project list is still pending.
     const pending=!catalog&&catalogRequest?.promise;
@@ -874,7 +900,7 @@ const phoneAccess=(()=>{
     const label=machine?"整台电脑 · 所有项目与历史":session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
     const loading=el("p","正在生成一次性二维码…");
     pairingPage(back,"配对手机",loading);
-    let q,redraw;
+    let q,redraw,clock;
     // Changing formats replaces Copy. Track pointer presses across the
     // whole code page without delaying keyboard-only pairing.
     function codePress(){
@@ -913,6 +939,7 @@ const phoneAccess=(()=>{
           copy=next;
           canvas.width=0;
           redraw();
+          if(getComputedStyle(canvas).position!=="sticky")canvas.scrollIntoView({block:"nearest"});
         });
         hint.append(format);
       }
@@ -923,18 +950,32 @@ const phoneAccess=(()=>{
       $("dialogBody").addEventListener("pointerdown",codePress);
       window.addEventListener("resize",redraw);
       const end=Date.now()+q.ttl*1000;
-      while(ticket===q){
-        if(q.confirming){await delay(800);continue;}
+      // The ticket has a wall-clock deadline, even when the last status
+      // request stalls. Confirmation and its receipt own a separate lifetime.
+      q.reader=new AbortController();
+      const {signal}=q.reader;
+      let interrupted=false;
+      function tick(){
+        if(document.hidden||ticket!==q||q.confirming)return;
         const sec=Math.ceil((end-Date.now())/1000);
-        if(sec<=0)throw Error("EXPIRED");
-        if(!q.presented)info.textContent="等待扫码 · "+sec+" 秒后过期";
+        if(sec<=0)return pairingError(Error("EXPIRED"),machine,back);
+        if(!q.presented)syncPlainText(info,(interrupted?"连接中断，正在重新查询配对状态…":"等待扫码")+" · "+sec+" 秒后过期");
+      }
+      document.addEventListener("visibilitychange",tick,{signal});
+      clock=setInterval(tick,1000);
+      tick();
+      while(ticket===q){
+        if(q.confirming||document.hidden){await delay(800);continue;}
+        if(Date.now()>=end)throw Error("EXPIRED");
         let result;
-        try{result=await rpc("pair_check",{token:q.token});}
+        try{result=await rpc("pair_check",{token:q.token},signal);}
         catch(e){
           if(ticket!==q)return;
           if(q.confirming)continue;
           if(!pairInterrupted(e))throw e;
-          (q.connection||info).textContent="连接中断，正在重新查询配对状态…";
+          interrupted=true;
+          if(q.connection)q.connection.textContent="连接中断，正在重新查询配对状态…";
+          else tick();
           await delay(1200);
           continue;
         }
@@ -942,6 +983,8 @@ const phoneAccess=(()=>{
         if(q.confirming)continue;
         if(q.connection)q.connection.textContent="";
         if(result.approved)return checkPairedDevice(result.peer,back);
+        if(Date.now()>=end)throw Error("EXPIRED");
+        if(interrupted){interrupted=false;tick();if(ticket!==q)return;}
         if(result.withdrawn)throw Error("手机已取消此次配对。");
         if(result.peer&&!q.presented){
           q.presented=true;
@@ -953,6 +996,8 @@ const phoneAccess=(()=>{
       if(q?ticket!==q:!inDialog(loading))return;
       pairingError(e,machine,back);
     }finally{
+      clearInterval(clock);
+      q?.reader?.abort();
       $("dialogBody").removeEventListener("pointerdown",codePress);
       if(redraw)window.removeEventListener("resize",redraw);
     }
