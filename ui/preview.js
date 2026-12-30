@@ -837,6 +837,8 @@ const filePreview=(()=>{
         toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
         // Detaching a scroller resets its offsets in both WebKit and Chromium.
         const positions=new Map();
+        let restoreColumn;
+        signal.addEventListener("abort",()=>restoreColumn?.disconnect(),{once:true});
         let formatted,attached,rendered=false,pending=false;
         // Folded details and image placeholders can supply the last visible
         // words on the page. Measure once per frame as the content changes.
@@ -902,6 +904,10 @@ const filePreview=(()=>{
             view.style.height=previous.scrollHeight>previous.clientHeight?"62dvh":view.getBoundingClientRect().height+"px";
           if(previous){
             const remember=node=>{
+              // A second toggle before layout must keep the original column.
+              if(node===raw&&restoreColumn){
+                restoreColumn.disconnect();restoreColumn=null;return;
+              }
               const {scrollTop:top,scrollLeft:left}=node;
               if(top||left)positions.set(node,{top,left});
               else positions.delete(node);
@@ -924,7 +930,18 @@ const filePreview=(()=>{
           toggle.textContent=preview?"源码":"预览";
           if(preview&&(md||html))bodyCopy();
           else copy("复制原文",()=>text);
-          for(const [node,position] of positions)if(node.isConnected)node.scrollTo(position);
+          for(const [node,position] of positions)if(node.isConnected){
+            node.scrollTo(position);
+            // The widest line may not be laid out until the vertical scroll
+            // reveals its block. Retry once before paint, without measuring every block.
+            if(node===raw&&position.left>0&&raw.scrollLeft+1<position.left){
+              restoreColumn=new ResizeObserver(()=>{
+                restoreColumn.disconnect();restoreColumn=null;
+                raw.scrollLeft=position.left;
+              });
+              restoreColumn.observe(raw);
+            }
+          }
         }
         switchMode(!line);
       }else{

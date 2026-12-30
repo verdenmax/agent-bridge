@@ -762,6 +762,22 @@ async def preview_contract(pc,app,device,capture):
         await expect(source.locator("mark")).to_be_in_viewport()
         assert await source.text_content()=="\n".join(lines)
         await close.click()
+        # The only wide line lives far below the initially laid-out blocks.
+        # Reattaching the source must restore both axes, including on a second visit.
+        await show("宽行.html",b"<!--\n"+b"row\n"*1000+b"x"*65536+b"\n"+b"row\n"*1000+b"--><p>end</p>")
+        toggle=popup.locator(".previewToggle")
+        await toggle.click()
+        middle=await source.evaluate("s=>{s.scrollTop=s.scrollHeight/2-s.clientHeight/2;return s.scrollTop}")
+        await page.wait_for_function("()=>document.querySelector('pre.filePreview').scrollWidth>30000")
+        await source.evaluate("s=>s.scrollLeft=20000")
+        for _ in range(2):
+            await toggle.press("Enter")
+            await expect(popup.locator(".fileHtml")).to_be_visible()
+            await toggle.press("Enter")
+            await expect(source).to_have_js_property("scrollLeft",20000)
+            await expect(source).to_have_js_property("scrollTop",middle)
+            await expect(toggle).to_be_focused()
+        await close.click()
         # Native selection must cross paint boundaries in minified data.
         compact="0"*8189+"BridgeFindValue"+"1"*65536
         await show("单行.txt",compact.encode())
