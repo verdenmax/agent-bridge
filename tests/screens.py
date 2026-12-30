@@ -3161,9 +3161,15 @@ async def offline_history(b,link):
                 await expect(batch).to_have_count(depth)
                 await app.locator("#dialogBody .more").click()
             await expect(batch).to_have_count(121)
+            await search.focus()
+            marker=await batch.nth(79).evaluate("b=>{b.scrollIntoView({block:'center'});return b.dataset.session}")
+            reading=app.locator(f'#dialogBody .entry[data-session="{marker}"]')
+            await app.wait_for_function("()=>!refreshing")
             offline=True
             await app.evaluate("refresh()")
             await app.wait_for_function("()=>drawer?.local")
+            await expect(search).to_be_focused()
+            await expect(reading).to_be_in_viewport()
             await expect(batch).to_have_count(121)
             assert await batch.evaluate_all("rows=>rows.every(b=>b.task.local&&!b.task.actions)")
             # The roster has already confirmed the interruption. Opening
@@ -3175,6 +3181,23 @@ async def offline_history(b,link):
             assert offline_quota_reads==before
             await app.locator("#dialogBack").click()
             await expect(batch).to_have_count(121)
+            # Drop the list again before the returning index has any cursor.
+            await app.wait_for_function("()=>!refreshing")
+            started,release=index_gate=asyncio.Event(),asyncio.Event()
+            try:
+                offline=False
+                await app.evaluate("refresh()")
+                await asyncio.wait_for(started.wait(),5)
+                await app.wait_for_function("()=>drawer?.panel&&!drawer.local&&!refreshing")
+                await expect(reading).to_be_in_viewport()
+                offline=True
+                await app.evaluate("refresh()")
+                await app.wait_for_function("()=>drawer?.local")
+                await expect(batch).to_have_count(121)
+                await expect(reading).to_be_in_viewport()
+            finally:
+                release.set()
+                index_gate=None
             await app.locator("#close").click()
             await b.call("close",live)
             # A live stream may still be waiting on the host. A reload

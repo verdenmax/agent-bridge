@@ -662,15 +662,8 @@ function visibleWithin(item,container=$("dialogBody")){
 function modal(title,...children) {
   messageActions.cancelShare();
   sheetPage++;
-  if(drawer){
-    // The footer works while a previous return is still loading its pages.
-    // Empty rows and a zero scroll offset are not a new reading position.
-    const pending=drawer.restoring,body=$("dialogBody");
-    const anchor=pending?.anchor||(body.scrollTop>0&&drawer.panel?
-      readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef):null);
-    drawerVisit={cycle,filter:pending?.filter||drawer.panel?.filter(),top:pending?.top??body.scrollTop,
-      anchor,held:drawerRows(body)};
-  }
+  if(drawer)drawerVisit=saveDrawer();
+  else if($("modal").classList.contains("navDrawer"))rememberPreview(drawerVisit);
   editorAllowed=null;draftDialog=false;
   dialogSession=null;
   parentPage(null);
@@ -982,8 +975,8 @@ const taskLayout=new ResizeObserver(changes=>{
 taskLayout.observe($("sessionPane"));
 taskLayout.observe($("dialogBody"));
 // Never transfer a press to a neighbour when the original row disappeared.
-function restoreTaskControl(pane,anchor,selector){
-  if(!taskKeys||document.activeElement!==anchor||pane.scrollTop)return;
+function restoreTaskControl(pane,anchor,selector,positioned=false){
+  if(!taskKeys||document.activeElement!==anchor||!positioned&&pane.scrollTop)return;
   let item=pane.querySelector(selector);
   if(!item&&selector.startsWith(".entry[")){
     const boundary=pane.querySelector(".historyPanel .more");
@@ -5424,11 +5417,39 @@ function drawerBack(trigger){
 function drawerParent(trigger){
   if(drawerVisit)parentPage(drawerBack(trigger));
 }
-// Settings and usage are pages of the same visit. They may be open
-// when the connection drops, after the task buttons have unmounted.
-function drawerRows(body){
-  if(!mobile||!drawerVisit||!drawer?.panel)return;
-  return drawerVisit.held??=historyCache.retain(body.querySelectorAll(".entry"));
+function drawerPosition(body){
+  const top=body.scrollTop;
+  return {top,anchor:top>0?readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef):null};
+}
+// Sample before replacing the preview. Browser scroll anchoring can change
+// scrollTop during the paint even when the reader hasn't moved.
+function rememberPreview(visit){
+  if(visit?.previewTop==null||visit!==drawerVisit)return;
+  const body=$("dialogBody");
+  if(body.scrollTop!==visit.previewTop){
+    openingFocus=null;
+    Object.assign(visit,drawerPosition(body),{trigger:null,previewTop:body.scrollTop});
+  }
+}
+// A second outage can preempt the same pending return as a footer tap.
+// The preview has no pagination cursor. Keep the depth of the original list.
+function saveDrawer(){
+  const body=$("dialogBody"),pending=drawer.restoring;
+  rememberPreview(pending);
+  const {top,anchor}=pending||drawerPosition(body);
+  const held=mobile&&drawer.panel?(drawerVisit.held??=historyCache.retain(body.querySelectorAll(".entry"))):null;
+  return {cycle,filter:pending?.filter||drawer.panel?.filter(),top,anchor,held};
+}
+// Position the read-only preview too. A scroll or a new focus during the
+// wait wins over the old position. A sticky search can keep its selection.
+function restoreDrawer(visit,search,preview=false){
+  const body=$("dialogBody"),focus=document.activeElement;
+  if(!visit||visit!==drawerVisit||visit.previewTop==null&&body.scrollTop)return;
+  if(focus!==$("dialogTitle")&&(focus!==search||getComputedStyle(search.parentElement).position==="static"))return;
+  body.scrollTop=visit.top;
+  visit.anchor?.();
+  if(preview)visit.previewTop=body.scrollTop;
+  else if(visit.trigger&&focus===$("dialogTitle"))$("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
 }
 // Reuse the same search, filters and task rows across an outage. Never
 // consult the last live roster for actions in a local-only drawer.
@@ -5437,11 +5458,11 @@ function syncLocalDrawer(){
   if(!online&&drawer?.local)return drawer.panel.redraw();
   if(online&&!drawer?.local||!online&&!historyCache.tasks().length)return;
   const body=$("dialogBody"),range=filterRange();
-  const trigger=document.activeElement?.matches("#disconnect,.quotaRing")?drawerVisit?.trigger:null;
-  const visit=drawer?{cycle,trigger,filter:drawer.panel?.filter(),top:body.scrollTop,
-    held:drawerRows(body),
-    anchor:readingAnchor(body.querySelectorAll(".entry"),body,true,drawerReadingRef)}:drawerVisit;
-  workspaceMenu(!!range,range,visit,taskSelector(taskControl(body)),online?catalog:null);
+  const visit=drawer?saveDrawer():drawerVisit;
+  if(drawer&&(drawer.restoring||document.activeElement?.matches("#disconnect,.quotaRing")))visit.trigger=drawerVisit?.trigger;
+  const waiting=taskKeys&&openingFocus?.top&&openingFocus.anchor===document.activeElement&&inDialog(openingFocus.top);
+  const selector=taskSelector(taskControl(body))||waiting&&openingFocus.selector;
+  workspaceMenu(!!range,range,visit,selector,online?catalog:null);
 }
 async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=null,verifiedGrant=null){
   if(visit?.cycle!==cycle)visit=null;
@@ -5459,10 +5480,12 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit||{cycle,top:0};
+  delete drawerVisit.previewTop;
   $("modal").classList.add("navDrawer");quota.sync();
   openingFocus=selector?{top,selector,anchor:$("dialogTitle")}:null;
   if(focusSearch)focusFilter(panel.search,range);
-  const fill=grant=>fillDrawer({top,tools,offline,panel,visit,local},grant);
+  const search=focusSearch&&panel.search;
+  const fill=grant=>fillDrawer({top,tools,offline,panel,visit,local,search},grant);
   if(local||verifiedGrant)return fill(verifiedGrant);
   // Keep device settings available, but don't let a new task or history
   // draft enter a workspace whose previous receipts are still locked.
@@ -5479,17 +5502,21 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
   // the still-visible placeholder may consume it, even if the old read hangs.
   if(mobile){
     top.classList.add("connectionPath");
-    if(online&&!isConnecting())panel.preview();
+    if(online&&!isConnecting()){
+      panel.preview();
+      restoreDrawer(visit,search,true);
+    }
     top.addEventListener("connectionchange",e=>{
       if(e.detail&&inDialog(top))fill(e.detail);
     });
   }
   return fill();
 }
-async function fillDrawer({top,tools,offline,panel,visit,local},grant){
+async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
   try{
     const data=local?null:await (grant||readScope());
     if(!inDialog(top)||drawer)return;
+    rememberPreview(visit);
     top.classList.remove("connectionPath","drawerHint","navScopeRetry");
     const body=$("dialogBody");
     body.querySelector(".readRetry")?.remove();
@@ -5497,14 +5524,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local},grant){
     if(!panel&&body.contains(document.activeElement))$("dialogTitle").focus({preventScroll:true});
     if(visit!==drawerVisit)visit=null;
     const count=el("p"),list=el("div",null,"liveTasks");
-    function restoreTrigger(){
-      if(!visit||document.activeElement!==$("dialogTitle")||body.scrollTop)return;
-      body.scrollTop=visit.top;
-      if(panel)visit.anchor?.();
-      if(visit.trigger)$("modal").querySelector(visit.trigger)?.focus({preventScroll:true});
-    }
     const position=!mobile&&railFilter.position;
-    const selector=openingFocus?.top===top&&openingFocus.selector;
     drawer={count,list,panel,local,restoring:panel&&visit};
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
@@ -5518,7 +5538,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local},grant){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
       body.replaceChildren(top,files,offline,count,list);
-      restoreTrigger();
+      restoreDrawer(visit,search);
       return;
     }
     tools.hidden=false;
@@ -5540,18 +5560,22 @@ async function fillDrawer({top,tools,offline,panel,visit,local},grant){
       syncFiles();
     };
     drawer.syncAccess();
-    return panel.start(()=>{
+    const ready=panel.start(()=>{
       if(drawer?.panel!==panel)return;
+      const selector=openingFocus?.top===top&&openingFocus.selector;
       openingFocus=null;
-      if(selector)return restoreTaskControl(body,$("dialogTitle"),selector);
       if(visit){
-        if(drawer.restoring)restoreTrigger();
+        if(drawer.restoring)restoreDrawer(visit,search);
         drawer.restoring=null;
-      }else if(!body.scrollTop&&!body.contains(document.activeElement)){
+      }
+      if(selector)return restoreTaskControl(body,$("dialogTitle"),selector,mobile&&!!visit);
+      if(!visit&&!body.scrollTop&&!body.contains(document.activeElement)){
         if(position)restoreRail(body,position);
         else body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
       }
     });
+    if(mobile&&!local)restoreDrawer(visit,search,true);
+    return ready;
   }catch(err){
     if(!inDialog(top)||drawer)return;
     top.classList.remove("drawerHint");
@@ -5906,6 +5930,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // The index can arrive before the very first list, including on a
     // computer switch. Don't show history where a live pin may still land.
     if(!local&&opening&&isConnecting())return;
+    if(drawer?.panel===panel)rememberPreview(drawer.restoring);
     // Moving a row between lists can briefly shrink a scrolled pane.
     // Focused rows have their own position restoration in replaceTaskRows.
     const focused=pane.contains(document.activeElement)&&document.activeElement.matches(".entry,.more");
@@ -5927,6 +5952,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(filtering)revealTaskControl(pane);
     // Restore on the winning paint, even if a poll superseded the original
     // request. A failed first read keeps this position for an explicit retry.
+    if(!loading&&retry?.preview&&drawer?.panel===panel)restoreDrawer(drawer.restoring,q,true);
     if(afterFirstPage&&!loading&&!loadError){
       const restore=afterFirstPage;afterFirstPage=null;
       restore();
@@ -6043,9 +6069,11 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // to the unrelated live tasks above. Search and project affect both.
     if(!sorting)pane.scrollTop=0;
     if(filtersState&&!mobile)Object.assign(filtersState,{query:q.value,project:project.value,sort:sort.value,depth:0,position:sorting?filtersState.position:null});
+    // A new online query starts on page one, including its read-only preview.
+    // Clearing a local search can still reveal the full pre-outage list.
+    if(!local)initialDepth=0;
     if(!root.panel){
-      initialDepth=0;
-      drawerVisit={cycle,top:0,filter:filter()};
+      drawerVisit={cycle,top:0,filter:filter(),held:drawerVisit?.held};
       if(previewAllowed&&!isConnecting()&&!computers.sealed())preview();
       return;
     }

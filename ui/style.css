@@ -896,6 +896,9 @@ body:not(.mobile) #agents[open]{
   flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
 }
 #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:60px}
+/* Only rows need clearance below the sticky search. WebKit otherwise pans
+   the list when focus returns to the search itself after a reconnect. */
+.mobile #modal.navDrawer #dialogBody:has(.drawerTools input:focus){scroll-padding-top:0}
 #modal.navDrawer .drawerTools{
   position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;
   padding:4px 0 8px;background:var(--surface)
