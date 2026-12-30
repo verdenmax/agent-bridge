@@ -1,6 +1,6 @@
 //! Guide: docs/components/edge.md
 //! The wire only accepts business operations. Native paths/roles/RPC are never supplied by peers.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -253,6 +253,21 @@ pub enum Op {
         #[arg(long)]
         offset: Option<usize>,
     },
+    /// Page through the user's messages without downloading responses or tool records.
+    Outline {
+        session: String,
+        #[arg(long)]
+        before: Option<u64>,
+        #[arg(long)]
+        query: Option<String>,
+    },
+    /// Verify a selected outline entry and read its transcript window.
+    Around {
+        session: String,
+        target: String,
+        #[arg(long)]
+        before: Option<u64>,
+    },
     /// Page backwards through a read-only transcript.
     Transcript {
         session: String,
@@ -462,6 +477,8 @@ impl Op {
             | Self::ToolDetail { session, .. }
             | Self::Resolve { session, .. }
             | Self::Control { session, .. }
+            | Self::Outline { session, .. }
+            | Self::Around { session, .. }
             | Self::Transcript { session, .. }
             | Self::History { session }
             | Self::Stream { session, .. }
@@ -709,7 +726,10 @@ impl Op {
                 "BAD_CURSOR"
             );
         }
-        if let Self::Watch { since: Some(s), .. } = self {
+        if let Self::Outline { query: Some(q), .. } = self {
+            ensure!(q.len() <= 512, "BAD_INPUT");
+        }
+        if let Self::Watch { since: Some(s), .. } | Self::Around { target: s, .. } = self {
             ensure!(
                 s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()),
                 "BAD_CURSOR"
@@ -1321,4 +1341,80 @@ pub fn push(rows: &mut Vec<Value>, event: Value) {
     if rows.len() > 128 {
         rows.remove(0);
     }
+}
+
+// Index only the already projected page. Tool payloads, hidden text and attachment
+// tokens never enter the directory. Re-read the same window to resolve a target.
+pub fn navigation(
+    mut page: Value,
+    grant: &str,
+    session: &str,
+    before: Option<u64>,
+    query: Option<&str>,
+    target: Option<&str>,
+) -> Result<Value> {
+    let events = page["events"].as_array().context("NO_HISTORY")?;
+    let query = query.unwrap_or_default().trim().to_lowercase();
+    let mut items = Vec::new();
+    for (index, e) in events.iter().enumerate() {
+        if e["role"] != "user"
+            || e["kind"] == "tool"
+            || e["streaming"] == true
+            || e["delivery"] == "rejected"
+        {
+            continue;
+        }
+        let text = e["text"].as_str().unwrap_or_default().trim();
+        let attachments = e["attachments"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        if text.is_empty() && attachments.is_empty() {
+            continue;
+        }
+        let start = if query.is_empty() {
+            0
+        } else {
+            let folded = text.to_lowercase();
+            let Some(at) = folded.find(&query) else {
+                continue;
+            };
+            folded[..at].chars().count().saturating_sub(42)
+        };
+        let fallback = e["position"].is_null().then_some((before, index));
+        let revision = e.get("text_revision").unwrap_or(&e["text"]);
+        let key = digest(serde_json::to_vec(&(
+            grant,
+            session,
+            &e["position"],
+            fallback,
+            &e["timestamp"],
+            revision,
+            attachments,
+        ))?);
+        if let Some(target) = target {
+            if target == key {
+                return Ok(
+                    json!({"events":page["events"].take(),"before":page["before"],"index":index}),
+                );
+            }
+            continue;
+        }
+        let mut chars = text.chars().skip(start);
+        let excerpt: String = chars
+            .by_ref()
+            .take(200.max(query.chars().count() + 64))
+            .collect();
+        let images = attachments
+            .iter()
+            .filter(|v| v["mime"].as_str().is_some_and(|s| s.starts_with("image/")))
+            .count();
+        items.push(
+            json!({"position":e["position"],"index":index,"target":key,"text":excerpt,
+            "clipped":chars.next().is_some()||e["truncated"]==true,"prefix":start>0,
+            "timestamp":e["timestamp"],"attachments":attachments.len(),"images":images}),
+        );
+    }
+    ensure!(target.is_none(), "STALE_BINDING");
+    Ok(json!({"items":items,"before":page["before"],"partial":page["partial"]==true}))
 }

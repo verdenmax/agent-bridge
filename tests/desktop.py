@@ -345,9 +345,15 @@ async def workspace(b,root,session,other,peer,remote):
     await remote("files","--session",local["session"],error="DENIED")
     await remote("transcript",local["session"],error="DENIED")
     await remote("watch",local["session"],error="DENIED")
+    await remote("outline",local["session"],error="DENIED")
+    await remote("around",local["session"],"0"*64,error="DENIED")
     owner_tool=(await b.call("transcript",local["session"]))["events"][0]["id"]
     await remote("tool-detail",local["session"],owner_tool,"--raw",error="DENIED")
     assert "Foreign" in str(await remote("transcript",foreign["session"]))
+    query,=(await remote("outline",foreign["session"],"--query","FOREIGN"))["items"]
+    assert query["text"]=="Foreign"
+    result=await remote("around",foreign["session"],query["target"])
+    assert result["events"][result["index"]]["text"]=="Foreign"
     assert (await remote("create","--id","there","--resume",foreign["session"]))["session"]==outside["session"]
     assert [e.get("text") for e in (await remote("history",bound))["events"]]==["Foreign",answer]
     await b.call("grant",peer,session,"--write","--workspace")
@@ -391,6 +397,16 @@ async def workspace(b,root,session,other,peer,remote):
     normal=await remote("transcript",key)
     compact=await remote("transcript",key,"--tail-messages","16")
     previous=await remote("transcript",key,"--before",str(compact["before"]))
+    # Repeated inputs have their own identity. Resolve a page without
+    # streaming the intervening tool history to the client.
+    prompts=await remote("outline",key,"--before",str(compact["before"]))
+    assert prompts["items"] and "PRIVATE" not in str(prompts)
+    matches=[e for e in prompts["items"] if e["text"]=="tail"]
+    assert len(matches)==79 and len({e["target"] for e in matches})==79
+    match=matches[17]
+    around=await remote("around",key,match["target"],"--before",str(compact["before"]))
+    assert around["events"]==previous["events"] and around["events"][around["index"]]["position"]==match["position"]
+    await remote("around",key,"0"*64,error="STALE_BINDING")
     assert len(compact["events"])==16
     assert previous["events"]+compact["events"]==normal["events"]
     older=await remote("transcript",key,"--before",str(compact["before"]),"--tail-messages","16")
@@ -1252,6 +1268,9 @@ async def acp_tool_pages(b):
     hot=await b.until(key,lambda h:h["events"][-1].get("text")=="ready to stop")
     cursor=str(hot["before"])
     previous=await b.call("transcript",key,"--before",cursor)
+    entry,=(await b.call("outline",key,"--before",cursor))["items"]
+    context=await b.call("around",key,entry["target"],"--before",cursor)
+    assert context["events"][context["index"]]["text"]==entry["text"]=="long-tools"
     first,second=previous["events"][1:3]
     assert first["status"]=="running" and first["output"]=="progress"
     await b.call("cancel",key)

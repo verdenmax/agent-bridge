@@ -252,6 +252,8 @@ pub(super) async fn request(
                 | "watch"
                 | "history"
                 | "library"
+                | "outline"
+                | "around"
                 | "transcript"
                 | "tool_detail"
                 | "models"

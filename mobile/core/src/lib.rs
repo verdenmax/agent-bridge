@@ -322,6 +322,8 @@ async fn rpc(key: SecretKey, req: &Value) -> Result<Value> {
                     | "configure"
                     | "create"
                     | "library"
+                    | "outline"
+                    | "around"
                     | "transcript"
                     | "tool_detail"
                     | "resolve"
