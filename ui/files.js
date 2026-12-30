@@ -1320,10 +1320,12 @@ const messageFiles=(()=>{
     status.setAttribute("role","status");
     // Reserve the canvas before the first frame. A name or MIME hint only
     // affects layout. Rendering still requires an authorized, inspected file.
+    const stream=!parent&&archivePreview.streamName.test(f.name);
+    const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
     const hint=f.mime||f.local?.type;
     const officePages=f.path&&!f.local&&!f.saved&&catalog?.file_policy?.office_pdf&&officePreview.supported.test(f.name);
     viewer.classList.toggle("pageReader",intent==="preview"&&!overLimit(f.size)&&
-      (officePages||filePreview.imageName.test(f.name)||imageType.test(hint)||/\.pdf$/i.test(f.name)||hint==="application/pdf"));
+      (stream||isZip||officePages||filePreview.imageName.test(f.name)||imageType.test(hint)||/\.pdf$/i.test(f.name)||hint==="application/pdf"));
     status.classList.add("reading");
     $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
     // WebKit's keyboard navigation can still reach a dialog beneath a modal.
@@ -1474,8 +1476,6 @@ const messageFiles=(()=>{
       const office=filePreview.officeName.test(f.name);
       const legacy=officePreview.legacy.test(f.name);
       const parts=office&&(!legacy||source.pages)&&!/\.xlsx$/i.test(f.name);
-      const stream=!parent&&archivePreview.streamName.test(f.name);
-      const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
       const saved=f.saved||parent?.saved;
       const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
@@ -1530,7 +1530,7 @@ const messageFiles=(()=>{
       }
       const {mime,text}=kind;
       status.classList.remove("reading");
-      viewer.classList.toggle("pageReader",officePages||imageType.test(mime)||mime==="application/pdf");
+      viewer.classList.toggle("pageReader",officePages||imageType.test(mime)||mime==="application/pdf"||!parent&&mime==="application/zip");
       let archive;
       if(!parent&&mime==="application/zip"){
         const input=blob?byteSource({local:blob,name:f.name}):source;
@@ -1653,6 +1653,26 @@ const messageFiles=(()=>{
   return {size,directorySize,projectRef,card,cards,localAttachments,copyLabel,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
     syncReferences,syncDisplay:displays.syncDisplay,reconnect,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
+
+// Only carry visible focus through a resize. Scrolling away from a
+// previously focused row takes precedence, including in archive folders.
+function directoryFocus(scroll,selector,inset=0,signal){
+  const area={};
+  let pin;
+  function remember(){
+    if(reflowing(scroll,area))return;
+    const row=document.activeElement;
+    pin=null;
+    if(!scroll.contains(row)||!row.matches(selector))return;
+    const box=scroll.getBoundingClientRect(),rect=row.getBoundingClientRect();
+    if(rect.bottom>box.top+inset&&rect.top<box.bottom)pin=row;
+  }
+  scroll.addEventListener("focusin",remember,{signal});
+  return {remember,resize(){
+    if(pin&&pin===document.activeElement&&reflowing(scroll,area))pin.scrollIntoView({block:"nearest"});
+    area.width=scroll.clientWidth;area.height=scroll.clientHeight;remember();
+  }};
+}
 
 // The host cursor and the DOM window have different lifetimes. Keep measured
 // heights for wrapping names, but retain buttons only around the viewport and
@@ -2011,11 +2031,12 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
     trail.addEventListener("focusin",e=>{
       if(e.target.matches(":focus-visible"))revealCrumb(e.target);
     });
+    const follow=directoryFocus(scroll,":focus-visible");
     const layout=new ResizeObserver((changes,observer)=>{
       if(!trail.isConnected){observer.disconnect();return;}
       if(changes.some(change=>change.target===scroll)){
         viewport.paint();
-        scroll.querySelector(":focus-visible")?.scrollIntoView({block:"nearest"});
+        follow.resize();
       }
       if(changes.some(change=>change.target===trail))
         revealCrumb(trail.querySelector(":focus")||trail.lastElementChild);
@@ -2227,7 +2248,7 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
     sort.onchange=()=>filter(false);
     scroll.onscroll=()=>{
       if(!live())return;
-      viewport.paint();
+      viewport.paint();follow.remember();
       if(next&&!loading&&nearEnd())load(next);
     };
     load();

@@ -349,13 +349,20 @@ const archivePreview=(()=>{
     // another reader when we can still open the original archive.
     const explain=e=>failure(e)+(connectionInterrupted(e)||
       ["FILE_CHANGED","DENIED","FILE_EXPIRED","FILE_TOO_LARGE"].includes(e.message)?"":openHint);
-    const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
-    view.append(list);list.append(hint);
+    const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint reading");
+    function directoryBar(paths=[]){
+      const bar=el("div",null,"archiveBar"),path=el("b");
+      path.title=paths.join(" / ")||"压缩包目录";
+      path.append(el("bdi",path.title));
+      bar.append(path);
+      return bar;
+    }
+    view.append(list);list.append(directoryBar(),hint);
     let index=archive.index;
     try{index??=await (archive.stream?streams(archive,signal):directory(archive.opening||archive.source,signal));}
     catch(e){
       if(signal.aborted)return;
-      hint.textContent=explain(e);
+      hint.classList.remove("reading");hint.textContent=explain(e);
       archive.invalidate?.(e);
       if(connectionInterrupted(e)){
         list.append(button("重试","border",archive.reopen));
@@ -378,26 +385,14 @@ const archivePreview=(()=>{
         archive.visit={...viewport.location(),width:list.clientWidth,height:list.clientHeight};
       }
     },{once:true});
-    // Keep a visible selection reachable on rotation. A deliberate scroll
-    // away from the focused file must not drag the reader back to it.
-    let width,height,pin,viewport;
-    const resized=()=>width!==list.clientWidth||height!==list.clientHeight;
-    function remember(){
-      if(resized())return;
-      const row=document.activeElement;
-      pin=null;
-      if(!list.contains(row)||!row.matches(".archiveRow"))return;
-      const box=list.getBoundingClientRect(),rect=row.getBoundingClientRect();
-      if(rect.bottom>box.top+48&&rect.top<box.bottom)pin=row;
-    }
+    let viewport;
+    const follow=directoryFocus(list,".archiveRow",48,signal);
     const resize=new ResizeObserver(()=>{
       viewport?.paint();
-      if(pin&&resized()&&pin===document.activeElement)pin.scrollIntoView({block:"nearest"});
-      width=list.clientWidth;height=list.clientHeight;remember();
+      follow.resize();
     });
     resize.observe(list);
-    list.addEventListener("scroll",()=>{viewport?.paint();remember();},{signal,passive:true});
-    list.addEventListener("focusin",remember,{signal});
+    list.addEventListener("scroll",()=>{viewport?.paint();follow.remember();},{signal,passive:true});
     signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
     function draw(folder,focus,visit=focus&&folder.visit){
       // The next row (or Download) may move under the first click.
@@ -412,15 +407,12 @@ const archivePreview=(()=>{
       copy("复制目录",entries.length?()=>entries.map(label).join("\n"):null);
       const paths=[];
       for(let p=folder;p.parent;p=p.parent)paths.unshift(p.name);
-      const bar=el("div",null,"archiveBar");
+      const bar=directoryBar(paths);
       if(folder.parent){
         const up=button("","quiet",()=>draw(folder.parent,folder));
-        up.setAttribute("aria-label","上一级目录");up.append(icon("back"));bar.append(up);
+        up.setAttribute("aria-label","上一级目录");up.append(icon("back"));bar.prepend(up);
       }
-      const path=el("b");
-      path.title=paths.join(" / ")||"压缩包目录";
-      path.append(el("bdi",path.title));
-      bar.append(path,el("small",entries.length+" 项"));
+      bar.append(el("small",entries.length+" 项"));
       list.append(bar);
       if(folder===root&&skipped)list.append(el("p","已略过 "+skipped+" 个路径过长、不安全、重复或无法识别的条目。","archiveHint"));
       else if(!entries.length)list.append(el("p","此目录为空","archiveHint"));

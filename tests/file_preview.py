@@ -502,6 +502,7 @@ async def preview_contract(pc,app,device,capture):
         # A second tap at the same point cannot enter the newly visible directory.
         retry=popup.get_by_role("button",name="重试")
         box=await retry.bounding_box()
+        top=(await close.bounding_box())["y"]
         point=(box["x"]+box["width"]/2,box["y"]+box["height"]/2)
         tap=page.touchscreen.tap if page is app else page.mouse.click
         await tap(*point)
@@ -531,6 +532,8 @@ async def preview_contract(pc,app,device,capture):
         # Move back one row when its entire hit area is behind the sticky path.
         await popup.get_by_text("清单",exact=True).click()
         rows=popup.locator(".archiveRow")
+        # A retry, short folder and long listing share the same reader.
+        assert abs((await close.bounding_box())["y"]-top)<1
         async def focused_row(index):
             await expect(rows.nth(index)).to_be_focused()
             assert await rows.nth(index).evaluate("""row=>{

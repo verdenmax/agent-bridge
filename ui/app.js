@@ -1077,7 +1077,8 @@ const taskLayout=new ResizeObserver(changes=>{
   for(const {target} of changes){
     const control=document.activeElement;
     if(dialogKeys&&target!==$("sessionPane")&&!drawer&&target.contains(control)&&control.matches("button,input,select,textarea,a,summary")){
-      control.scrollIntoView({block:"nearest",inline:"nearest"});
+      // The nested directory decides whether the focused row should follow a resize.
+      if(!control.closest(".fileScroll"))control.scrollIntoView({block:"nearest",inline:"nearest"});
     }else revealTaskControl(target);
   }
 });

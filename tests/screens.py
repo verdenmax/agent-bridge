@@ -5857,8 +5857,15 @@ async def directory_return(page,project):
         await expect(target).to_be_focused()
         await expect(target).to_be_in_viewport(ratio=.95)
         await expect(page.locator('.fileEntry[title="item 1007-new"]')).to_be_visible()
-        await page.locator("#close").click()
+        # The keyboard selection cannot pull us back to the third page
+        # after we manually scroll up and rotate.
+        await target.press("Shift+Tab")
+        await scroll.evaluate("s=>s.scrollTop=0")
+        await expect(first_folder).to_be_in_viewport()
         await page.set_viewport_size(size)
+        await page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        await expect(first_folder).to_be_in_viewport()
+        await page.locator("#close").click()
 
 
 async def capture(page,name):

@@ -1664,8 +1664,12 @@ body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
 }
 #fileViewer[open]{display:flex;flex-direction:column}
 /* Reserve space through decoding. Release it for a text fallback or an error. */
-#fileViewer.pageReader:has(.fileInfo.reading,.previewWait,.fileCanvas,.pdfView){height:var(--sheet-limit,90dvh)}
-#fileViewer.pageReader :is(#fileBody,.fileCanvas){flex-grow:1}
+#fileViewer.pageReader:has(.fileInfo.reading,.previewWait,.fileCanvas,.pdfView,.archiveList),
+#fileViewer:has(#fileParent:not([hidden])){height:var(--sheet-limit,90dvh)}
+#fileViewer.pageReader :is(#fileBody,.fileCanvas),#fileViewer:has(#fileParent:not([hidden])) #fileBody{flex-grow:1}
+#fileViewer.pageReader .archiveList{flex-grow:1;max-height:none}
+#fileViewer:has(#fileParent:not([hidden])) .fileActions{margin-top:auto}
+#fileViewer .archiveHint.reading{animation:drawer-hint 90ms 180ms backwards}
 /* A quick read should paint only the final compact sheet. Keep the modal
    backdrop and Escape active, but do not leave an invisible tap target. */
 @keyframes pending-file{from{opacity:0;pointer-events:none}}
@@ -1744,6 +1748,7 @@ audio.mediaPreview{min-height:54px}
 .archiveBar button{width:48px;height:48px;margin-left:-12px}
 .archiveList small,.archiveHint{font-size:13px;color:var(--muted)}
 .archiveHint{margin:10px 14px}
+.archiveList>.border{margin:16px 0 16px 14px}
 .archiveRow{border-radius:0;color:var(--ink)}
 .archiveRow+.archiveRow{border-top:1px solid var(--line)}
 .archiveRow svg{flex:none;color:var(--secondary)}
