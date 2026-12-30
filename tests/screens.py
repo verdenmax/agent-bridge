@@ -2076,12 +2076,13 @@ async def check_picker_refresh(page):
 async def check_creation_recovery(page):
     # A rejection learned after closing the editor must still require detection.
     created,checked=[],[]
+    initial=dict(state="unknown",detail="TIMEOUT")
     result=dict(state="rejected",detail="HARNESS_UNAVAILABLE")
     async def interrupted(route):
         req=route.request.post_data_json
         if req["op"]=="create":
             created.append(req["id"])
-            data=dict(state="unknown",detail="TIMEOUT")
+            data=initial
         elif req["op"]=="status" and req["id"] in created:
             checked.append(req["id"])
             data=result
@@ -2144,17 +2145,27 @@ async def check_creation_recovery(page):
             await expect(page.locator("#taskCheck")).to_be_hidden()
         await discard()
         # The other client closed this new task before the first roster saw it.
-        result=dict(state="accepted",detail="closed-before-check")
         await page.locator("#new").click()
         await page.locator("#prompt").fill("断开前的首稿")
-        await go.click()
-        await page.locator(".taskReceipt button").click()
+        # A longer status can push the replacement query out of the sheet.
+        size=page.viewport_size
+        initial=dict(state="dispatching")
+        result=dict(state="unknown",detail="DISPATCH_RESTARTED")
+        await page.set_viewport_size({"width":320,"height":391})
+        await go.press("Enter")
+        query=page.locator(".taskReceipt button")
+        await query.press("Enter")
+        await expect(page.locator(".taskReceipt")).to_contain_text("尚无新回执")
+        await expect(query).to_be_in_viewport(ratio=.95)
+        await page.set_viewport_size(size)
+        result=dict(state="accepted",detail="closed-before-check")
+        await query.click()
         await expect(page.locator(".taskReceipt")).to_contain_text("消息尚未发送")
         await page.locator("#close").click()
         await page.evaluate("refresh({writerCheck:true})")
         await page.locator("#taskCheck").click()
         await expect(page.locator("#dialogBody .bubble")).to_have_text("断开前的首稿")
-        assert len(created)==3 and checked==created
+        assert len(created)==3 and checked==created+[created[-1]]
         await discard()
     finally:
         await page.unroute("**/rpc",interrupted)
