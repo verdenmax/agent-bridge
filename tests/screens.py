@@ -4444,6 +4444,14 @@ async def offline_history(b,link):
             # Both the cold preview and full reader must revalidate access,
             # without fetching any bytes of the same version a second time.
             await expect(excerpt).to_contain_text("first revision")
+            # A large tool append cannot fit the phone page. The previous
+            # verified prefix must remain usable, including its older pages.
+            await app.evaluate("""async page=>{
+              await historyCache.request("transcript",{session:current.session},async()=>({
+                ...page,events:[{kind:"tool",output:"输出".repeat(52000)}],
+                event_version:(page.reused_events+1)+":"+"1".repeat(64)
+              }));
+            }""",page)
             # An occupied engine can reply with no body. Its placeholder
             # must not replace the last complete page with an empty one.
             await app.evaluate("""()=>historyCache.request("transcript",{session:current.session},

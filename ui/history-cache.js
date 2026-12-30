@@ -506,7 +506,7 @@ const historyCache=(()=>{
   function policy(back){
     const s=state;
     if(!s)return;
-    const intro=computers.caption(s.peer,name=>`仅限「${name}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。`);
+    const intro=computers.caption(s.peer,name=>`仅限「${name}」。加密保存看过的消息和工具记录，各会话共用 ${slots} 页。每页最多 128 条，超过 ${limit/1024} KiB 的页会跳过。合并重复内容或记录到期后，已用页数会减少。`);
     const copies=el("p","完整收到的附件和文件会保存到本机，最多 512 MiB。断网或电脑撤权后仍能查看。空间不足时优先移除较早使用的副本。");
     const privacy=el("p","离线只能阅读，不能发言或审批。离线期间无法获知电脑撤权，重新连接核实后会清除失效记录。");
     const action=button("","wide",async()=>{
@@ -673,6 +673,15 @@ const historyCache=(()=>{
     }
     const body=json({version,events});
     if(body.length>limit||bytes.encode(body).length>limit){
+      // A large append need not orphan every older page. Keep only a
+      // verified unchanged prefix at the same boundary, with its original
+      // version and expiry. A changed transcript still invalidates the chain.
+      const saved=matches&&!old.take&&old.before===meta.before&&old.next===meta.next&&s.hot.get(old.slot);
+      if(saved&&saved.row===old&&saved.events.length&&saved.events.length<events.length&&
+         json(saved.events)===json(events.slice(0,saved.events.length))){
+        old.seq=meta.seq;
+        return;
+      }
       if(old)retire(s,[old]);
       return;
     }
