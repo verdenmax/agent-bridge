@@ -421,20 +421,31 @@ const messageFiles=(()=>{
     const selector=f.root?{root:f.root}:f.fileSession&&catalog.file_policy?{session:f.fileSession}:{project:f.project};
     return {...selector,path:f.path};
   }
-  const revealLabel="打开所在文件夹",revealing=new Set();
+  const revealLabel="打开所在文件夹",revealing=new Map(),revealFeedback=new WeakMap();
   const canReveal=f=>!mobile&&catalog?.file_policy?.reveal&&f.path&&!f.local&&inScope(f);
   async function reveal(f,live,host){
     if(!canReveal(f))return;
-    const args=fileTarget(f),key=json(args);
-    if(revealing.has(key))return;
-    revealing.add(key);
+    // A menu can close long before the file manager answers. Share the
+    // dispatch with a preview retry, but let only the latest caller report.
+    const args=fileTarget(f),key=json(args),page=sheetPage,turn=version;
+    const prior=revealFeedback.get(host),result={};
+    prior?.tip?.remove();
+    if(prior?.error){
+      if(host===document.body&&$("banner").textContent===prior.error)recovered("action");
+      if(host===$("modal")&&$("dialogError").textContent===prior.error)$("dialogError").textContent="";
+    }
+    revealFeedback.set(host,result);
+    const current=()=>page===sheetPage&&turn===version&&live()&&revealFeedback.get(host)===result;
+    if(!revealing.has(key))revealing.set(key,rpc("reveal_file",args).finally(()=>revealing.delete(key)));
     try{
-      await rpc("reveal_file",args);
-      if(live())flash("已请求电脑打开所在文件夹",host);
+      await revealing.get(key);
+      if(current())result.tip=flash("已请求电脑打开所在文件夹",host);
     }catch(e){
-      if(e.message==="DENIED")throw Error("无法定位文件，请确认文件仍在原位置且有访问权限。");
-      throw e;
-    }finally{revealing.delete(key);}
+      if(!current())return;
+      const error=e.message==="DENIED"?Error("无法定位文件，请确认文件仍在原位置且有访问权限。"):e;
+      result.error=failure(error);
+      throw error;
+    }
   }
   // One version for the entire preview, including member reads after Back.
   // A source outlives a particular view. Each read supplies its own liveness check.
@@ -1154,7 +1165,7 @@ const messageFiles=(()=>{
       let ready=quoteAllowed(f),refresh;
       if(reference)items.push(()=>["paste",mobile&&phone.recording()?"引用路径（转写中）":"引用路径",
         canQuote(f)?()=>quote(f):null]);
-      if(canReveal(f))items.push(["folder",revealLabel,()=>reveal(f,available)]);
+      if(canReveal(f))items.push(["folder",revealLabel,()=>reveal(f,available,row.closest("dialog")||document.body)]);
       if(!limited&&!catalog.file_policy?.preview_only){
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);

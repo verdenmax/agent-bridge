@@ -211,6 +211,7 @@ async def reply_file_limits(page,project):
             reveal=viewer.get_by_role("button",name=label)
             if phone:
                 await expect(reveal).to_have_count(0)
+                await page.locator("#fileClose").click()
             else:
                 # A fast desktop dispatch can finish before the second click.
                 # An intentional keyboard retry still receives its own result.
@@ -219,7 +220,7 @@ async def reply_file_limits(page,project):
                   rpc=async(op,args)=>{
                     if(op!=="reveal_file")return send(op,args);
                     calls.push(args);
-                    if(calls.length===1)return {requested:true};
+                    if(calls.length===1||calls.length===4)return {requested:true};
                     throw Error("FILE_MANAGER_UNAVAILABLE");
                   };
                   return ()=>{rpc=send;return calls;};
@@ -230,11 +231,20 @@ async def reply_file_limits(page,project):
                     await expect(viewer).not_to_contain_text("无法打开文件管理器")
                     await reveal.press("Enter")
                     await expect(viewer).to_contain_text("无法打开文件管理器")
+                    await expect(viewer.locator(".toast")).to_have_count(0)
+                    await page.locator("#fileClose").click()
+                    async def locate():
+                        await row.locator(".fileLink").last.press("Shift+F10")
+                        await menu.get_by_role("button",name=label).press("Enter")
+                    await locate()
+                    await expect(page.locator("#banner")).to_contain_text("无法打开文件管理器")
+                    await locate()
+                    await expect(page.locator("body>.toast")).to_have_text("已请求电脑打开所在文件夹")
+                    await expect(page.locator("#banner")).not_to_contain_text("无法打开文件管理器")
                 finally:
                     calls=await trace.evaluate("finish=>finish()")
                     await trace.dispose()
-                assert calls==[dict(path=path,session=await page.evaluate("current.session"))]*2,calls
-            await page.locator("#fileClose").click()
+                assert calls==[dict(path=path,session=await page.evaluate("current.session"))]*4,calls
             other.unlink()
             await row.locator(".fileLink").last.click()
             await expect(viewer).to_contain_text("无法读取文件")
