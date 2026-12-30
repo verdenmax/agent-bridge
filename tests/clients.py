@@ -769,6 +769,9 @@ async def codex_receipts(b, _link):
         ])) for n in reversed(range(129))]
         dense = await b.call("history",key)
         assert len(dense["events"]) == 128 and dense["before"]
+        images=await b.call("outline",key)
+        assert len(images["items"])==128 and images["items"][-1]["images"]==8
+        assert dense["events"][-1]["attachments"][0]["id"] not in str(images)
         newest = dense["events"][-1]["attachments"][0]
         assert (await b.call("attachment",key,newest["id"]))["data"] == image(128,0)
         rest = await b.call("transcript",key,"--before",str(dense["before"]))
@@ -871,6 +874,7 @@ async def codex_receipts(b, _link):
         assert not scope["files"] and scope["grant_revision"]==remote["grant_revision"]
         assert scope["attachment_ranges"] and "file_policy" not in scope
         assert scope["event_cache"]["version"]==1 and scope["event_cache"]["expires"]>0
+        entries.insert(0,dict(turnId="old",item=dict(type="userMessage",id="155",content=[dict(type="text",text="Find me")])))
         async def cached(base):
             return (await phone.call("watch",session=live["session"],event_base=base))["snapshot"]
         full=await cached("0")
@@ -879,9 +883,17 @@ async def codex_receipts(b, _link):
         assert hit["events"]==[] and hit["reused_events"]==len(full["events"])
         assert not (await phone.call("library"))["items"]
         await phone.call("transcript",session=old["session"],error="DENIED")
+        await phone.call("outline",session=old["session"],error="DENIED")
+        await phone.call("around",session=old["session"],target="0"*64,error="DENIED")
+        directory=await phone.call("outline",session=live["session"])
+        assert directory["items"][-1]["text"]=="Find me"
+        selected=directory["items"][-1]
+        page=await phone.call("around",session=live["session"],target=selected["target"])
+        assert page["events"][page["index"]]["role"]=="user"
         await b.call("grant",peer,"--machine","--write")
         updated,=await phone.call("list")
         assert updated["pinned"] and updated["grant_revision"]!=remote["grant_revision"]
+        await phone.call("around",session=live["session"],target=selected["target"],error="STALE_BINDING")
         replaced=await cached(full["event_version"])
         assert replaced["events"] and "reused_events" not in replaced
         assert updated["grant_revision"]==(await phone.call("catalog"))["grant_revision"]

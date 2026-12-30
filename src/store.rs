@@ -107,7 +107,10 @@ impl Access {
             }
             Op::ToolDetail { .. } => self.workspace,
             Op::Library { .. } => self.workspace,
-            Op::Transcript { session, .. } | Op::Attachment { session, .. } => {
+            Op::Outline { session, .. }
+            | Op::Around { session, .. }
+            | Op::Transcript { session, .. }
+            | Op::Attachment { session, .. } => {
                 self.workspace || (target && !session.starts_with("log-"))
             }
             Op::Pin { .. } | Op::Create { .. } | Op::Configure { .. } => {

@@ -247,6 +247,7 @@ const historyCache=(()=>{
     return true;
   }
   function clearView(stale){
+    conversationNav.expire(stale);
     const saved=pages.local||pages.savedPrefix;
     if(stale&&!stale.some(r=>saved?.displayed.has(r)))return;
     for(const action of messageActions.savedActions())action.close();
@@ -382,7 +383,7 @@ const historyCache=(()=>{
     const stale=s.book.rows.filter(row=>!fresh(row));
     if(stale.length)retire(s,stale);
     // A replacement in the index does not replace text already on screen.
-    const visible=[...(pages.local||pages.savedPrefix)?.displayed||[]];
+    const visible=[...(pages.local||pages.savedPrefix)?.displayed||[],...conversationNav.savedRows()];
     const expired=visible.filter(r=>!fresh(r));
     if(expired.length)clearView(expired);
     let oldest=Math.min(...[...s.book.rows,...visible.filter(fresh)].map(r=>r.time+retention-Date.now()));
@@ -842,6 +843,21 @@ const historyCache=(()=>{
   }
   // Also serve a cached cursor if the connection drops while reading a
   // live conversation. Never turn local metadata into a live snapshot.
+  // Only an exact cursor on the linked, unexpired chain can serve navigation.
+  // Return a read-only thread, never native actions or a reconstructed grant.
+  async function navigationPage(before){
+    const s=state,key=pages.local?.row||current&&identity(current);
+    if(!s?.enabled||!key||before==null)return;
+    const rows=entries(),seen=new Set();
+    let row=rows.find(r=>r.before===null&&same(r,key));
+    while(row&&row.before!==before&&!seen.has(row)){
+      seen.add(row);row=previous(rows,row);
+    }
+    if(!row||row.before!==before)return;
+    const events=await read(s,row);
+    if(events&&s===state&&entries().includes(row))
+      return {events:events.slice(0,row.take),before:row.next,thread:offlineThread(row),saved:row};
+  }
   async function older(){
     const p=pages,s=state,local=p.local,cursor=p.cursor;
     if(cursor==null||p.busy)return;
@@ -971,5 +987,5 @@ const historyCache=(()=>{
       pages.paging=true;
     }
   }
-  return {mount,detach,scope,erase,request,policy,refresh,titles,retain,releaseDrawer,allowFiles,tasks,open,older,reconnect,handoff};
+  return {mount,detach,scope,erase,request,policy,refresh,titles,retain,releaseDrawer,allowFiles,tasks,open,older,navigationPage,reconnect,handoff};
 })();

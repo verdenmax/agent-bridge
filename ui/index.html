@@ -28,6 +28,7 @@
 <script src="file-source.js" defer></script>
 <script src="file-cards.js" defer></script>
 <script src="files.js" defer></script>
+<script src="navigation.js" defer></script>
 <script src="conversation.js" defer></script>
 <script src="app.js" defer></script>
 </head>
@@ -119,7 +120,19 @@
    <button id="showSessions" class="quiet" data-icon="menu" hidden>查看会话</button>
    <button id="savedFileList" class="quiet" data-icon="folder" hidden>离线文件</button></div>
   <div id="scroll" tabindex="-1" role="region" aria-label="会话内容" hidden><button class="quiet earlier" id="earlier" hidden>加载更早的消息</button><article id="previous" hidden></article><article id="messages" role="log" aria-live="polite"></article><article id="outgoing" role="status" hidden></article><article id="flow" hidden></article></div>
-  <div class="latestAnchor"><button id="latest" class="border" aria-label="回到最新" data-icon="down" hidden>回到最新</button></div>
+  <div class="latestAnchor">
+   <section id="jumpWindow" tabindex="-1" role="region" aria-label="定位的消息及上下文" hidden></section>
+   <button id="outlineButton" class="quiet" aria-label="对话目录" aria-expanded="false" title="对话目录" hidden>
+    <i data-icon="outline"></i><span id="outlineTicks" aria-hidden="true"></span>
+   </button>
+   <nav id="jumpBar" aria-label="消息定位" hidden>
+    <button id="jumpBack" title="返回原位置" aria-label="返回原位置" data-icon="back">返回原位置</button>
+    <button id="jumpPrev" title="上一条我的消息" aria-label="上一条我的消息" data-icon="up"></button>
+    <button id="jumpIndex" aria-label="打开对话目录"></button>
+    <button id="jumpNext" title="下一条我的消息" aria-label="下一条我的消息" data-icon="down"></button>
+    <button id="jumpLatest" title="回到最新" aria-label="回到最新" data-icon="lastMessage"></button>
+   </nav>
+   <button id="latest" class="border" aria-label="回到最新" data-icon="down" hidden>回到最新</button></div>
   <div id="decisions" hidden></div>
   <div id="footer" hidden>
    <section id="writerNotice" aria-label="对话被占用" hidden>

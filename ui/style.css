@@ -1972,3 +1972,62 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
 .slideShape{position:absolute;overflow:hidden;white-space:pre-wrap;line-height:1.2;overflow-wrap:anywhere;display:flex;flex-direction:column;justify-content:center}
 .slideShape>div{padding-inline:.4cqw}
 .slideShape :is(.officeImage,img){width:100%;height:100%;display:block}
+
+/* The entry, the result window and the return controls share the edge of the
+   transcript. None of them changes its width or the height of the composer. */
+#outlineButton{position:absolute;z-index:2;right:5px;bottom:calc(var(--reader-height)/2);transform:translateY(50%);width:32px;min-height:44px;max-height:var(--reader-height);padding:6px 5px;overflow:hidden;border-radius:18px;color:var(--secondary)}
+#outlineButton>i{display:none}
+#outlineTicks{display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:7px;min-height:0;width:20px}
+#outlineTicks i{background:currentColor;width:10px;height:2px;border-radius:3px;opacity:.38}
+#outlineTicks .here{width:19px;opacity:.95}
+#outlineButton:hover #outlineTicks i{opacity:.84}
+.mobile #outlineButton{bottom:28px;right:8px;height:48px;width:48px;padding:0;color:var(--ink);background:none}
+.mobile #outlineButton>i{display:flex;width:35px;height:35px;border:1px solid var(--stroke);border-radius:50%;background:var(--surface);box-shadow:0 2px 8px #0001}
+.mobile #outlineButton:active>i{background:var(--chip-hover)}
+.mobile #outlineTicks,.mobile #outlineButton:has(~#jumpBar:not([hidden])){display:none}
+#outlinePanel{display:flex;flex-direction:column;min-width:0;min-height:0;color:var(--ink);font-size:14px}
+body:not(.mobile) #outlinePanel{position:absolute;z-index:4;right:37px;bottom:8px;width:min(340px,calc(100% - 44px));height:min(570px,calc(var(--reader-height) - 16px));padding:14px 12px;border:1px solid var(--line);border-radius:19px;background:var(--surface);box-shadow:0 10px 38px #0002,0 1px 6px #0001}
+#outlinePanel h2{display:flex;align-items:center;justify-content:space-between;margin:0 0 8px 6px;font-size:16px;font-weight:600}
+#outlinePanel h2 button{width:32px;height:32px;padding:0;color:var(--secondary)}
+.mobile #modal:has(#outlinePanel){height:min(70dvh,42rem);padding-bottom:10px}
+.mobile #modal:has(#outlinePanel.tall){height:94dvh}
+.mobile #modal:has(#outlinePanel) .dialogTop{margin-bottom:8px}
+.mobile #modal #dialogBody:has(#outlinePanel){display:flex;flex-direction:column;overflow:hidden;flex:1}
+.mobile #outlinePanel{flex:1;font-size:16px}
+#outlinePanel .outlineSearch{flex:none;display:flex;align-items:center;gap:9px;background:var(--chip);color:var(--secondary);padding:0 13px;border-radius:14px;min-height:40px;margin:2px}
+#outlinePanel .outlineSearch:focus-within{outline:2px solid var(--accent)}
+#outlinePanel .outlineSearch input{display:block;color:var(--ink);background:none;padding:7px 0;border:0;margin:0;width:100%;min-width:0;outline:0;line-height:1.45;font:inherit}
+#outlinePanel .outlineSearch input::placeholder{color:var(--muted)}
+.outlineStatus{display:flex;align-items:center;justify-content:space-between;min-height:38px;gap:6px;padding:0 4px 0 10px;font-size:.85em;color:var(--muted)}
+.outlineStatus button{flex:none;min-height:36px;padding:2px 7px;color:var(--accent)}
+.mobile .outlineStatus,.mobile .outlineStatus button{min-height:44px}
+.outlineList{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:thin;scrollbar-color:var(--thumb) transparent;padding:2px;scroll-padding-block:6px}
+.outlineList .outlineEntry{display:flex;flex-direction:column;align-items:stretch;position:relative;gap:3px;width:100%;padding:11px 10px 11px 28px;min-height:48px;white-space:normal;text-align:left;line-height:1.55;border-radius:14px;font-weight:400;overflow-wrap:anywhere}
+.outlineEntry::before,.outlineEntry::after{position:absolute;left:12px;content:"";background:var(--line);width:1px;inset-block:0}
+.outlineEntry:first-child::before{top:1.5em}
+.outlineEntry:last-child::before{bottom:calc(100% - 1.5em)}
+.outlineEntry::after{inset-block:1.5em auto;transform:translate(-45%,-50%);width:7px;height:7px;background:var(--secondary);border-radius:50%}
+.outlineEntry[aria-current]{background:var(--chip)}
+.outlineEntry[aria-current]::after{background:var(--accent);width:10px;height:10px}
+.outlineEntry .outlineText{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.outlineText small,.outlineEntry time{color:var(--muted);font-size:.84em}
+.outlineText mark{color:inherit;background:#f2bf485c;border-radius:3px}
+@media(hover:hover){.outlineList button:hover,#outlinePanel h2 button:hover,#jumpBar button:enabled:hover{background:var(--hot)}}
+#jumpWindow{position:absolute;inset:auto 0 0;background:var(--surface);height:var(--reader-height);padding-bottom:60px;overflow:auto;overscroll-behavior:contain}
+#jumpBar{display:flex;align-items:center;justify-content:center;gap:2px;position:absolute;bottom:5px;max-width:calc(100% - 12px);left:50%;transform:translateX(-50%);border:1px solid var(--stroke);border-radius:26px;padding:2px 5px;background:var(--surface);box-shadow:0 3px 14px #0001}
+#jumpBar button{padding:4px 8px;min-height:34px;border-radius:21px;font-size:13px;gap:6px}
+#jumpBar:not([hidden])~#latest{display:none}
+#jumpIndex{font-variant-numeric:tabular-nums;color:var(--secondary)}
+#jumpBar #jumpBack{border-inline-end:1px solid var(--line);border-radius:18px 0 0 18px}
+.mobile #jumpBar button{min-width:44px;min-height:44px}
+.jumpTarget:focus{outline:none}
+.jumpTarget>.copy>:is(.bubble,.replyFiles){animation:jumpGlow 1.5s ease-out}
+@keyframes jumpGlow{0%,35%{box-shadow:0 0 0 4px #7885f039;background-color:#7885f031}100%{box-shadow:0 0 0 7px transparent}}
+@media(prefers-reduced-motion:reduce){.jumpTarget>.copy>:is(.bubble,.replyFiles){animation:none;outline:2px solid var(--accent);outline-offset:3px}}
+@media(max-width:360px){#jumpBar #jumpBack{font-size:0;gap:0}}
+@media(max-height:460px){
+  .mobile #modal:has(#outlinePanel){height:96dvh;padding-block:8px}
+  .mobile #modal:has(#outlinePanel) .dialogTop{padding-top:5px;margin-bottom:0}
+  .mobile #modal:has(#outlinePanel) .dialogTop:before{top:0}
+  .mobile .outlineStatus,.mobile .outlineStatus button{min-height:32px}
+}

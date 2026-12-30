@@ -381,6 +381,7 @@ const phone=(()=>{
       if(!start)return;
       const dx=e.changedTouches[0].clientX-start.clientX,dy=e.changedTouches[0].clientY-start.clientY;
       start=null;
+      if(dy < -48&&-dy>Math.abs(dx)*1.5&&dialog.querySelector("#outlinePanel"))dialog.querySelector("#outlinePanel").classList.add("tall");
       if(dialog.classList.contains("navDrawer")?dx < -64&&-dx>Math.abs(dy)*1.5:dy>60&&dy>Math.abs(dx))close();
     },{passive:true});
   }

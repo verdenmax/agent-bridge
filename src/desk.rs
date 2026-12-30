@@ -223,6 +223,7 @@ fn manifest() -> Value {
         "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project | defer_models]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort if_revision]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before event_base tail_messages]",
+        "outline":"session [before query]", "around":"session target [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled event_base tail_messages]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
@@ -544,6 +545,10 @@ impl Console {
             (&Method::GET, "/files.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/files.js")),
+            ),
+            (&Method::GET, "/navigation.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/navigation.js")),
             ),
             (&Method::GET, "/conversation.js") => (
                 "text/javascript; charset=utf-8",

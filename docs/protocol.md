@@ -40,6 +40,8 @@
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
 | `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
 | `transcript` | session，before、event_base 和 tail_messages 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
+| `outline` | session，可选 --before、--query | 按 transcript 授权读取一页用户输入的短摘要。返回 items、before。query 匹配本页可见正文，忽略大小写。 |
+| `around` | session、target，可选 --before | 在原页再次核实授权和消息，返回 events、index、before。target 从 outline 取得。 |
 | `tool-detail` | session、call，offset、before、raw 可选 | 需工作区。JSON op 为 tool_detail。call 使用当前页工具事件的 id，这是不透明值，不能从原生调用编号推算。分块读取使用同一页的 before，客户端核对各块返回的 revision 一致 |
 | `scope` | peer、workspace，可选 decide、files、file_mode、file_roots、hidden_files、preview_only、sandbox、if_revision | 本机替换已配对设备的附加权限。JSON 必须传 workspace，附加开关省略时关闭。已按项目或整机授权的设备不能用此操作切换范围 |
 | `control` | session、command、id，可选 argument | 已驻留或已启动的受管 Codex 的 compact、rename、review 需工作区写入。改名等待原生确认后返回 accepted，不生成轮次。普通对话运行中可按 actions 改名，压缩与内联审查要求空闲。observe 与 detach 需决策权限。Antigravity 空闲时按原生命令列表提供操作。mode 传原生模式名，远端另需整机工作区、写入、decide 和 sandbox |
@@ -218,6 +220,8 @@ library 的单项与 transcript 可带 desktop_running。library 的 desktop_act
 工作区可以对获准的 log 使用 watch。首次查询可传 transcript.observation 作为 since，未变化只返回 cursor，变更后再返回经权限过滤的 snapshot。Codex 和 Claude 的比较包括原生记录的可接续状态。分支还核对父记录，游标不能用于授权。
 
 ### 按需翻页
+
+catalog 的 `conversation_navigation` 表示支持对话目录。每次 `outline` 使用和 `transcript` 相同的默认页，先按当前授权裁剪，再仅提取 role 为 user 的已记录输入，排除拒绝、工具和实时片段。items 按时间正序，包含 position、index、target、text、timestamp、attachments 与 images 数量，prefix 和 clipped 表示摘要有省略。目录不下发附件句柄。查长文本时 query 最多 512 字节。没有命中也要按返回的 before 继续往前查，直到 before 为空。传给 `around` 的 before 是找到该条目的 outline **请求**游标，首页省略。响应 index 是 events 中的下标。target 与会话、授权、原生位置和可见内容绑定，不能代替授权。读不到原条目返回 STALE_BINDING 或原始游标错误，重新查目录后才能定位。只读操作不会恢复原生会话。
 
 history 或 watch.snapshot 中有 before 时，可用 transcript(session,before) 取早一页，保留每页请求游标供 tool_detail 使用。position 仅用于同一绑定内衔接视图，before 缺失表示无可继续读取的页。partial 也可能表示记录损坏、超出保留窗口或尾行未完成。单会话授权只可翻该绑定的页，不能打开 log 或读取工具原文。
 

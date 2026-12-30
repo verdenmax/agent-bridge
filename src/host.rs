@@ -775,7 +775,9 @@ impl Host {
             );
         }
         let visible = match &op {
-            Op::History { session } => Some((session.clone(), None, None)),
+            Op::History { session } | Op::Around { session, .. } => {
+                Some((session.clone(), None, None))
+            }
             Op::Watch {
                 session,
                 event_base,
@@ -1046,12 +1048,34 @@ impl Host {
                 a.workspace,
                 a.files,
             ),
-            Op::Transcript { session, .. } => {
+            Op::Transcript {
+                session, before, ..
+            }
+            | Op::Outline {
+                session, before, ..
+            }
+            | Op::Around {
+                session, before, ..
+            } => {
+                // Navigation is a projection of the normal authorized transcript. A target
+                // never selects a session or bypasses the engine's own cursor validation.
+                let request;
+                let read = if matches!(op, Op::Transcript { .. }) {
+                    &op
+                } else {
+                    request = Op::Transcript {
+                        session: session.clone(),
+                        before: *before,
+                        event_base: None,
+                        tail_messages: None,
+                    };
+                    &request
+                };
                 let source = if session.starts_with("log-") {
                     self.library
                         .run(
                             &self.base_config(&a),
-                            &op,
+                            read,
                             a.project(),
                             a.machine(),
                             Pins {
@@ -1061,9 +1085,19 @@ impl Host {
                         )
                         .await?
                 } else {
-                    self.dispatch(&a, &op, "").await?
+                    self.dispatch(&a, read, "").await?
                 };
-                self.project_messages(&a, session, source).await?
+                let page = self.project_messages(&a, session, source).await?;
+                match &op {
+                    Op::Transcript { .. } => page,
+                    Op::Outline { query, .. } => {
+                        navigation(page, &a.revision, session, *before, query.as_deref(), None)?
+                    }
+                    Op::Around { target, .. } => {
+                        navigation(page, &a.revision, session, *before, None, Some(target))?
+                    }
+                    _ => unreachable!(),
+                }
             }
             Op::Create { .. } => {
                 let result = self.submit(a.clone(), op).await?;
@@ -1233,6 +1267,7 @@ impl Host {
             // Reading an issued message attachment is independent of a
             // project-files grant. Old clients ignore this capability.
             v["attachment_ranges"] = json!(true);
+            v["conversation_navigation"] = json!(true);
             if a.peer != LOCAL {
                 v["grant_revision"] = json!(digest(&a.revision));
                 v["event_cache"] = json!({"version":1,"expires":a.expires});

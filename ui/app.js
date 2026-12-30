@@ -11,6 +11,8 @@ function el(tag, text, cls) {
 }
 const shieldPath="M12 2l8 3v6q0 7-8 11-8-4-8-11V5z";
 const paths = {
+  outline:"M4 6h.3M4 12h.3M4 18h.3M9 6h11M9 12h11M9 18h11",
+  lastMessage:"M12 4v12m-5-5 5 5 5-5M5 20h14",
   keyboard:"M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8",
   external:"M14 4h6v6m0-6L10 14m0-9H5v14h14v-5",
   picture:"M3 7q0-3 3-3h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3ZM4 17l5-6 4 4 3-3 5 5M15 8h.5",
@@ -793,6 +795,7 @@ window.bridgeBack=()=>{
   if($("agents").open){closeAgents();return true;}
   if(mobile&&phone.recording()){phone.cancel();return true;}
   if(cancelModelPicker())return true;
+  if(conversationNav.back())return true;
   if(pairingRequest){withdrawPairing();return true;}
   if(mobile&&computers.backFromScan()){retireScan();return true;}
   return false;
@@ -920,7 +923,7 @@ const taskReplies=(()=>{
     if(!unread(key)&&(!ref||ref===entries.get(key)?.ref))return;
     frame=requestAnimationFrame(()=>{
       frame=0;
-      if(!current||!snapshot||snapshot.readFailed||document.hidden||!document.hasFocus()||
+      if(!current||!snapshot||snapshot.readFailed||$("scroll").inert||document.hidden||!document.hasFocus()||
         $("shell").hidden||tour.active()||document.querySelector("dialog[open]")||!nearEnd())return;
       if(!snapshot.events.some(e=>e.role==="assistant"&&!e.streaming))return;
       // A landscape keyboard can leave only the message actions at the tail.
@@ -2280,8 +2283,15 @@ function preserveClosedDrafts(row,history,saved=closedDrafts,read=session=>
   const closed={label,items};
   // A different tab can close an idle binding before a rejection reaches us.
   // The in-flight message becomes recoverable only after definite failure.
-  if(record?.outgoing&&!record.accepted)record.outgoing.closed=closed;
-  for(const prior of unconfirmed)if(prior.session===session&&prior.outgoing)prior.outgoing.closed=closed;
+  function detach(r){
+    if(!r||r.session!==session||r.accepted)return;
+    if(r.outgoing)r.outgoing.closed=closed;
+    // A lost Stop or decision has no outgoing message. Retain just
+    // enough context to check the original ID, never the answer.
+    else if(r.request||r.op==="interrupt")r.closedAction=label;
+  }
+  detach(record);
+  for(const prior of unconfirmed)detach(prior);
   if(items.size)saved.set(session,closed);
 }
 function rememberManagedDrafts(saved,remaining,read){
@@ -2323,8 +2333,8 @@ const projectError="请检查电脑上的项目绝对路径，确认目录存在
 // whether the first message was delivered. Keep only the original status
 // action until the host confirms rejection. Never offer a resend here.
 function closedReceipt(r){
-  return r.check&&r.outgoing?.closed&&r.outgoing.dispatched&&
-    (!mobile||catalog?.workspace&&catalog.write&&!computers.sealed())&&
+  return r.check&&(r.closedAction||r.outgoing?.closed&&r.outgoing.dispatched)&&
+    (!mobile||catalog?.workspace&&catalog.write&&(!r.request||catalog.decide)&&!computers.sealed())&&
     !roster.some(row=>row.session===r.session);
 }
 function taskCheckList(){
@@ -2357,7 +2367,8 @@ function creationSummary({project,label,text}){
 function taskChecks(){
   const entries=[],{records,title}=taskCheckList();
   for(const r of records){
-    const summary=r.creation||{label:r.outgoing.closed.label,text:r.outgoing.text||"附件消息"};
+    const summary=r.creation||(r.closedAction?{label:r.closedAction,text:r.label}:
+      {label:r.outgoing.closed.label,text:r.outgoing.text||"附件消息"});
     const group=creationSummary(summary),report=el("div",null,"problem");
     group.append(report);entries.push(group);
     showReceipt(report,r);
@@ -2380,7 +2391,8 @@ function taskChecks(){
   }
   // Rechecking access before opening a confirmed task can also report
   // unrelated file or approval changes. Keep the original receipt visible.
-  if(entries.length)editorModal(scope=>scope.workspace&&scope.write,title,...entries);
+  if(entries.length)editorModal(scope=>scope.workspace&&scope.write&&
+    (!mobile||scope.decide||!records.some(r=>r.request)),title,...entries);
   else{
     dismiss();
     // Release the discarded text and confirmation handler with the last draft.
@@ -2456,7 +2468,7 @@ function showReceipt(out,r,onSettled,retry){
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
-    if(detached&&!r.check&&r.failed&&inDialog(query)){taskChecks();return;}
+    if(detached&&!r.closedAction&&!r.check&&r.failed&&inDialog(query)){taskChecks();return;}
     if(!r.check&&(r.control||r.fork))onSettled?.(r);
     if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled,retry);
   }
@@ -2501,6 +2513,7 @@ async function checkReceipt(r,onSettled){
     r.message=missingReceipt(e)?"查询状态失败 · "+failure(e).replace(/。$/,"")+"。"+verifyBeforeRetry:failure(e);
   }finally{r.checking=null;}
   if(r.request)finishDecision(r);
+  if(r.closedAction)updateTaskChecks();
   if(r.fork||r.op==="interrupt"&&current?.session===r.session)controls();
   if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
@@ -2584,6 +2597,7 @@ async function resolveDecision(session,{request,kind},decision,answers){
   }
   if(generation!==cycle)return;
   finishDecision(r);receipt();
+  if(r.closedAction)updateTaskChecks();
 }
 function finishDecision(r){
   if(r.answerKey&&!r.check&&["BAD_DECISION","BAD_INPUT"].includes(r.rejection)&&
@@ -2602,7 +2616,8 @@ function finishDecision(r){
   syncReply(r);
   // Do not depend on the next watch: the reader can leave immediately
   // after a decision. A newer snapshot may already have retired the card.
-  if(r.accepted&&(current?.session!==r.session||snapshot?.pending?.some(q=>q.request===r.request)))
+  if(r.accepted&&(!r.closedAction||roster.some(row=>row.session===r.session))&&
+     (current?.session!==r.session||snapshot?.pending?.some(q=>q.request===r.request)))
     refresh({afterMutation:true});
 }
 function rememberAction(row,label,r){
@@ -2712,7 +2727,10 @@ function submittingDraft(session){
 function draftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   if(text&&model&&catalog?.write!==false)
-    return {text,model,effort,rejectedSelection,ref:row.thread_ref||null,engine:row.engine,project:row.project};
+    return draftChoice(row,text,{model,effort,rejectedSelection});
+}
+function draftChoice(row,text,{model,effort,rejectedSelection}){
+  return {text,model,effort,rejectedSelection,ref:row.thread_ref||null,engine:row.engine,project:row.project};
 }
 function keepDraftModel(row,text){
   saveDraftModel(row.session,!submittingDraft(row.session)&&draftModel(row,text));
@@ -2743,10 +2761,12 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
+  if(!rejoining)conversationNav.reset();
   // A first background selection does not own the new-task model menu.
   if(!$("modal").querySelector('#taskPicker[aria-expanded="true"]'))pickers.close();
   clearChildren();
-  if(dialogSession===version)dismiss();
+  if(rejoining&&conversationNav.sheetOpen())dialogSession=version+1;
+  else if(dialogSession===version)dismiss();
   if(mobile){
     phone.cancel();
     if($("modal").classList.contains("toolSheet")||$("dialogBody").querySelector(".source")){
@@ -3185,6 +3205,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
     if(unconfirmed.size)updateTaskChecks();
     if(reconnect){
+      conversationNav.sync();
       quota.reconnect();
       messageFiles.reconnect();
       document.querySelector("#modal[open] :is(.filePane .readRetry,.taskSetup,.taskDefaults)")?.dispatchEvent(new Event("reconnect"));
@@ -3304,6 +3325,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       ++historyRevision;observing=checkingWriter=null;
       watchError="正在重新核对原会话";
     }
+    if(online)conversationNav.sync();
     online=false;lastList="";
     if(mobile&&!pending&&suspendExpiredReader())return;
     renderList();
@@ -3828,8 +3850,14 @@ function finishOutgoing(r,late=false,lockedChoice){
     // Invalidate the refused menu even if a new draft owns the editor.
     // The earlier choice may only return with its own text and authority.
     const choice=draft.pendingChoice;
-    const refused=here&&choice&&rejectsChoice(r.rejection)&&choice.guard===version&&
-      choice.writeAtStart===writeRevision&&choice.grant===catalog?.grant_revision&&has("send_with_model");
+    const refusedChoice=choice&&rejectsChoice(r.rejection)&&choice.writeAtStart===writeRevision&&
+      choice.grant===catalog?.grant_revision&&catalog?.write!==false;
+    const origin=choice?.origin;
+    const returning=origin&&current?.session===r.session&&current.engine===origin.engine&&
+      current.project===origin.project&&sameDraftThread(origin.thread_ref,current);
+    // A task can temporarily lose send_with_model while opening. Keep
+    // the rejected choice visible and blocked even in that interval.
+    const refused=here&&refusedChoice&&(choice.guard===version||returning&&!editing);
     if(refused&&choice.offered===modelOptions){
       retireOfferedModels(choice.offered);
       if(editing&&$("model").value===choice.model&&
@@ -3874,6 +3902,8 @@ function finishOutgoing(r,late=false,lockedChoice){
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session)){
       saveDraft(r.session,draft.text,draft.warning);
       if(lockedChoice)saveDraftModel(r.session,lockedChoice);
+      else if(refusedChoice&&origin&&draft.text)
+        saveDraftModel(origin.session,draftChoice(origin,draft.text,{...choice,rejectedSelection:true}));
       // A definite refusal may arrive after leaving the original editor.
       if(draft.proof?.session===r.session&&historyDraftFree(r.session))
         drafts.get(r.session).history=draft.proof;
@@ -4027,6 +4057,7 @@ async function submit(op,reply){
   const proof=!reply&&op==="send"&&!files.length&&historyDraftProof(session);
   busy.add(session);setAttempt(session,r);
   if(op!=="interrupt"){
+    conversationNav.sent();
     if(files.length)r.message="正在检查附件…";
     const caption=files.length?"["+files.length+" 个附件] "+text:text;
     r.outgoing={text,caption,files:files.length,local:files,proof,afterFlow:!$("flow").hidden};
@@ -4206,11 +4237,16 @@ async function submit(op,reply){
     dispatching.delete(r);
     const sameDraft=guard===version&&writeAtStart===writeRevision&&r.generation===cycle;
     const rejectedModel=sameDraft&&rejectsChoice(r.rejection);
-    if(sameDraft&&args.model&&grant===catalog?.grant_revision){
+    if(args.model&&grant===catalog?.grant_revision&&writeAtStart===writeRevision){
       if(!linked&&rejectedModel&&retireOfferedModels(offered))rejectedSelection=true;
-      else if(r.check&&r.outgoing)
-        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart,grant,
-          binding:linked,listed,resumeGrant};
+      else if(r.outgoing&&(r.check||!sameDraft&&rejectsChoice(r.rejection))){
+        // An explicit model must not silently become the default after a
+        // rejection. Never restore privileges or transfer across a resume.
+        const origin=!linked&&source.state!=="history"&&{session:r.session,engine:source.engine,
+          project:source.project,thread_ref:source.thread_ref||null};
+        if(sameDraft||origin)r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,
+          writeAtStart,grant,origin,binding:linked,listed,resumeGrant};
+      }
     }
     finish();
     // A refused ACP request may still announce a new permission mode.
@@ -4761,6 +4797,7 @@ function landing(error=""){
   $("reviewer").value="";withdrawnReview="";$("receipt").replaceChildren();
   banner("");status("");
   if($("modal").open)dismiss();
+  conversationNav.reset();
   nextActivity=0;drawer=null;noticeSession=null;bindDevice(null);current=null;online=false;snapshot=null;roster=[];lastList="";
   document.title="Agent Bridge";catalog=null;pickers.close();clearChildren();decisions([]);$("dialogBody").replaceChildren();resetPages();header();
   streamReady=false;resetFiles();renderFlow([]);clearWorkspaceMemory();
@@ -5247,6 +5284,7 @@ function applyScope(data,full=false,request=++scopeRead){
   // A reopened drawer must not join a lookup superseded by this grant.
   if(scopeRequest?.request<request)scopeRequest=null;
   if(previous&&grantKey(previous)!==grantKey(data)){
+    conversationNav.reset();
     if(pages.resuming)resetPages();
     ++watchScopeRevision;
   }
@@ -5283,6 +5321,7 @@ function applyScope(data,full=false,request=++scopeRead){
       closedDrafts.clear();updateTaskChecks();
     }
     else if(lostDecide){
+      updateTaskChecks();
       for(const [key,draft] of questionDrafts)if(draft.blocking)questionDrafts.delete(key);
     }
     refusedAnswers.clear();
@@ -7815,6 +7854,7 @@ function commandMenu(chosen,arg="",draft=""){
   sessionModal("会话详情",info,usage,
     ...(row.engine==="claude"&&terminal(row)?[el("p","审批和提问请在 Claude Code 原终端处理。")]:[]),help);
 }
+conversationNav.init();
 pickers.init();
 quota.init();
 if(mobile)phone.init();

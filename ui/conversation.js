@@ -1324,6 +1324,7 @@ function resetPages(){
   $("previous").hidden=$("earlier").hidden=true;
 }
 function pageControl(){
+  conversationNav.sync();
   const b=$("earlier");
   b.hidden=pages.cursor==null;
   b.setAttribute("aria-disabled",String(!!pages.busy||!!pages.needsConnection));
@@ -1898,6 +1899,7 @@ function draw(view,settled){
     }
   }
   pages.top=$("scroll").scrollTop;
+  conversationNav.sync();
 }
 function transcriptNote(e,previous){
   const note=previous||el("details",null,"note");
@@ -2008,6 +2010,8 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       out.push(row(e,i,e.followup?[e,interactive]:e,previous=>previous||
         messageRow(e,thread,null,interactive?replies:null)));
     }
+    if(e.role==="user"&&!e.streaming&&e.delivery!=="rejected"&&(e.text?.trim()||e.attachments?.length))
+      out.at(-1).promptEvent=e;
     if(liveWindow)echoRows.set(e,out.at(-1));
   }
   if(reader)reader.rows=rows;

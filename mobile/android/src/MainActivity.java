@@ -354,7 +354,7 @@ public final class MainActivity extends Activity {
             case "app.js":case "phone.js":case "history-cache.js":case "offline-files.js":case "devices.js":case "quota.js":case "tour.js":
             case "relay.js":case "file-source.js":case "file-cards.js":case "files.js":
             case "archive.js":case "office-binary.js":case "office.js":case "html-preview.js":case "preview.js":case "pdf-reader.js":
-            case "pdf-fonts.js":case "markdown-parser.js":case "agent.js":case "conversation.js":
+            case "pdf-fonts.js":case "markdown-parser.js":case "agent.js":case "navigation.js":case "conversation.js":
             case "message-actions.js":case "pickers.js":case "katex.js":case "math.js":
                 return "text/javascript";
             default:return null;
