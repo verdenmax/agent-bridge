@@ -526,7 +526,7 @@ document.addEventListener("click",event=>{
   const removing=control?.matches("#attachments .chip button.quiet,.fileGrantOptions .row button.quiet");
   // A fast rejection can put the same submission back under the finger.
   // Editing its field already clears lastSurfaceTap.
-  const submission=control?.id==="forkWriter"||mobile&&control?.matches("[data-control]");
+  const submission=control?.matches("#forkWriter,[data-control]");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
      pageRow||repeatCommand||repeatTask||submission&&last.submission||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
