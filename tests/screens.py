@@ -9670,6 +9670,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(app,"decision")
         await touch_targets(app,"#decisions button:visible")
         approval=app.get_by_text("允许本次",exact=True)
+        # Keep one full approval target alongside the focused draft under the keyboard.
+        before_keyboard=app.viewport_size
+        await app.locator("#text").focus()
+        await app.set_viewport_size({"width":640,"height":150})
+        await approval.scroll_into_view_if_needed()
+        await expect(approval).to_be_in_viewport(ratio=.95)
+        await expect(app.locator("#text")).to_be_focused()
+        await app.set_viewport_size(before_keyboard)
         # A denied list can precede a slow grant recheck. The previous
         # approval stays visible, but cannot be submitted in that interval.
         store["deny_lists"]=True
