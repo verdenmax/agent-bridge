@@ -2090,7 +2090,7 @@ function controls(){
   const canStop=active&&has("interrupt");
   // The roster and the turn snapshot arrive independently. Between them keep
   // the disabled send target in place. Neither read alone authorizes a write.
-  const syncingTurn=mobile&&readable&&!history&&!issue&&!sendable&&!canStop&&
+  const syncingTurn=readable&&!history&&!issue&&!sendable&&!canStop&&
     active!==executing(current)&&(has("send")||has("steer")||has("interrupt"));
   if(activeReply?.isConnected){
     const q=snapshot&&latestFollowup(snapshot.events||[]);
@@ -2159,7 +2159,10 @@ function controls(){
   $("send").disabled=!ready||lock||!!fileCheck||!sendable||reviewModel||reviewPolicy||(!selected.length&&!$("text").value.trim());
   $("redirect").hidden=!(active&&has("redirect"));$("redirect").disabled=$("send").disabled;
   const hasInput=!!($("text").value.trim()||selected.length);
-  $("send").hidden=(!sendable&&readable&&!waiting&&!syncingTurn)||(canStop&&!hasInput);
+  // An accepted stop can withdraw both actions before either read goes idle.
+  // Keep the disabled draft target in place until a real action replaces it.
+  const reserveSend=draftOnly&&!canStop;
+  $("send").hidden=(!sendable&&readable&&!waiting&&!reserveSend)||(canStop&&!hasInput);
   const action=active&&has("steer")?"追加指令":has("send_peer")?(active?"排队发送协作消息":"发送协作消息"):"发送";
   $("send").setAttribute("aria-label",action);
   if(mobile)$("send").title=action;else sendKeys.updateTitle();

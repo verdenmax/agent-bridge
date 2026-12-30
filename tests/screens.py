@@ -3683,6 +3683,12 @@ async def check_composer(page):
       // A different device starts a turn before we send our overrides.
       $("model").add(pending);$("model").value=pending.value;$("reviewer").value="auto_review";
       snapshot.active_turn="append";
+      const checkPausedDraft=()=>{
+        controls();
+        if($("send").hidden||!$("send").disabled||!$("stop").hidden||$("text").disabled)
+          throw Error("missing or live action during turn handoff");
+      };
+      checkPausedDraft(); // Watch is active, the list still offers idle actions.
       current={...current,managed:true,state:"active",can_fork:false,
         actions:["history","models","steer","interrupt","reviewer","upload","rename","fork"]};
       const busy=sample();
@@ -3773,7 +3779,7 @@ async def check_composer(page):
       const plus=$("attach");
       plus.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
       current={...current,actions:["history","models"]};
-      controls();
+      checkPausedDraft(); // Stop and steer retired before the turn did.
       if(plus.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
         throw Error("plus changed action during a press");
       reconcileReviewer({...current,actions:["history","models","fork","interrupt","stream"]});
@@ -3781,9 +3787,8 @@ async def check_composer(page):
       reconcileReviewer(current);
       if($("reviewer").value!=="auto_review")throw Error("stopping a peer turn discarded our next policy");
       $("text").focus();
-      snapshot.active_turn=null;controls();
-      if(document.activeElement!==$("text")||$("text").disabled||!$("send").disabled)
-        throw Error("lost editing focus or enabled sending before the list caught up");
+      snapshot.active_turn=null;checkPausedDraft();
+      if(document.activeElement!==$("text"))throw Error("lost drafting focus before the list caught up");
       current={...current,state:"idle",actions:["history","send"]};
       reconcileReviewer(current);controls();
       if($("reviewer").value)throw Error("an unavailable reviewer remained selected");
