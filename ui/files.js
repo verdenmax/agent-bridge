@@ -1448,8 +1448,7 @@ const messageFiles=(()=>{
 // The host cursor and the DOM window have different lifetimes. Keep measured
 // heights for wrapping names, but retain buttons only around the viewport and
 // for a live keyboard, menu or preview return target.
-function directoryWindow(scroll,list,item){
-  const estimate=66,overscan=8;
+function directoryWindow(scroll,list,item,estimate=66){
   let data=[],index=new Map(),buttons=new Map(),offsets=[0],heights=new WeakMap();
   let width=0,first=-1,last=-1,origin;
   list.addEventListener("focusin",e=>{origin=e.target.fileItem?.name;});
@@ -1473,6 +1472,8 @@ function directoryWindow(scroll,list,item){
       width=scroll.clientWidth;heights=new WeakMap();
       measure();top=offsets[anchor]+delta;force=true;
     }
+    // Small folders need no spacers and keep their full keyboard order.
+    const overscan=data.length<=64?data.length:8;
     const start=Math.max(0,position(Math.min(top,offsets.at(-1)-height))-overscan);
     const end=Math.min(data.length,position(top+height)+1+overscan);
     if(!force&&first===start&&last===end)return;
@@ -1530,9 +1531,11 @@ function directoryWindow(scroll,list,item){
     if(i===undefined)return;
     // The window may have shrunk while a child was open. Mount the
     // destination before correcting for padding and measured row heights.
-    inset=Math.max(0,Math.min(inset,scroll.clientHeight-estimate));
-    paint(offsets[i]-inset,true);
+    // An archive list grows from an empty min-height to its reader
+    // height only after the first rows (and their spacers) are present.
+    paint(offsets[i],true);
     const button=buttons.get(name);
+    inset=Math.max(0,Math.min(inset,scroll.clientHeight-estimate));
     scroll.scrollTop+=button.getBoundingClientRect().top-scroll.getBoundingClientRect().top-inset;
     if(focus)button.focus({preventScroll:true});
     button.scrollIntoView({block:"nearest"});
@@ -1546,7 +1549,15 @@ function directoryWindow(scroll,list,item){
     }
   });
   const insetOf=name=>buttons.get(name)?.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
-  return {paint,insetOf,get count(){return data.length;},set(entries,top=scroll.scrollTop,target,inset,focus=true){
+  // A raw scroll offset belongs to the measured heights of this window.
+  // Carry the visible row through a directory refresh or a nested preview.
+  function location(name){
+    const top=scroll.scrollTop;
+    if(name==null&&top>0)name=data[position(top+scroll.clientHeight/2)]?.name;
+    const inset=name==null?null:insetOf(name);
+    return {top,count:data.length,...(Number.isFinite(inset)?{name,inset}:{})};
+  }
+  return {paint,insetOf,location,set(entries,top=scroll.scrollTop,target,inset,focus=true){
     data=entries;index=new Map();
     data.forEach((entry,i)=>index.set(entry.name,i));
     measure();
@@ -1708,7 +1719,7 @@ function fileBrowser({session,project,back,choose}={}){
       if(trail.childNodes.length)trail.append(icon("chevron"));
       const name=p.folder?p.folder.split("/").at(-1):rootLabel||location?.name||folderName(project)||"当前任务";
       const crumb=button(name,"quiet",()=>{
-        if(p===state)state.visit={top:scroll.scrollTop,count:viewport.count};
+        if(p===state)state.visit={...viewport.location(),refresh:true};
         directory(p);
       });
       // Allow a swipe to reveal the distinguishing part of a long root label.
@@ -1772,7 +1783,11 @@ function fileBrowser({session,project,back,choose}={}){
       // Return to the same visual anchor even if earlier rows wrapped.
       // Wait for confirmation before moving keyboard focus to the row.
       viewport.set(prior,visit?.top,visit?.name,visit?.inset,false);
-      if(visit)visit.restoredTop=scroll.scrollTop;
+      if(visit){
+        visit.restoredTop=scroll.scrollTop;
+        // Rotation can clamp the requested inset before confirmation.
+        visit.restoredInset=viewport.insetOf(visit.name);
+      }
     }
     delete state.visit;
     function item(entry,prior){
@@ -1792,8 +1807,7 @@ function fileBrowser({session,project,back,choose}={}){
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
-        state.visit={top:scroll.scrollTop,name:entry.name,count:viewport.count,
-          inset:open.getBoundingClientRect().top-scroll.getBoundingClientRect().top};
+        state.visit=viewport.location(entry.name);
         directory({folder:path,location,parent:state,sort:sort.value});
       });
       open.fileItem=file;
@@ -1875,10 +1889,10 @@ function fileBrowser({session,project,back,choose}={}){
         // A cross-page change makes this a mixed listing. Keep it browsable,
         // but do not validate the old prefix with the newest page's revision.
         revision=after&&revision!==page.listing_revision?null:page.listing_revision;
-        const found=visit&&received.get(visit.name)?.directory;
-        if(next&&visit&&!found){
+        const found=visit&&(visit.refresh?received.has(visit.name):received.get(visit.name)?.directory);
+        if(next&&visit&&(visit.refresh||!found)){
           if(received.size<visit.count)return load(next);
-          if(visit.name&&!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
+          if(!visit.refresh&&visit.name&&!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
             visit.extended=true;return load(next);
           }
         }
@@ -1888,12 +1902,12 @@ function fileBrowser({session,project,back,choose}={}){
         // Measuring wrapped names and removing the retry footer can move
         // scrollTop even though the reader stayed on exactly the same row.
         const resume=visit&&document.activeElement===$("dialogTitle")&&
-          (scroll.scrollTop===(visit.restoredTop||0)||Math.abs(viewport.insetOf(visit.name)-visit.inset)<2);
+          (scroll.scrollTop===(visit.restoredTop||0)||Math.abs(viewport.insetOf(visit.name)-(visit.restoredInset??visit.inset))<2);
         foot.replaceChildren();
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!items.length)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
-        if(resume&&found)viewport.set(items,visit.top,visit.name,visit.inset);
+        if(resume&&found)viewport.set(items,visit.top,visit.name,visit.inset,!visit.refresh);
         else if(advance&&!visit){
           viewport.set(items,scroll.scrollTop,firstNew);
           if(!firstNew)(foot.querySelector("button")||list.querySelector(".fileEntry:last-of-type"))?.focus();

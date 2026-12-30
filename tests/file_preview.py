@@ -289,6 +289,8 @@ async def preview_contract(pc,app,device,capture):
         for i in range(24):
             out.writestr(f"文档/清单/记录{i}.txt",str(i))
             out.writestr(f"文档/分组/第{i}期/","")
+        for i in range(128):
+            out.writestr(f"文档/批次/清单{i:03d}.txt",str(i))
         out.writestr("../skip.txt","outside")
         out.writestr("corrupt.txt","BAD-CHECKSUM")
     packed=archive.getvalue().replace(b"BAD-CHECKSUM",b"BAD-CHECKSU!")
@@ -485,6 +487,18 @@ async def preview_contract(pc,app,device,capture):
         await popup.get_by_label("上一级目录").click()
         await focused_row(12)
         assert await popup.locator(".archiveList").evaluate("l=>l.scrollTop")==top
+        await popup.get_by_label("上一级目录").click()
+        await popup.get_by_text("批次",exact=True).click()
+        await copy("复制目录")
+        assert len((await copied()).splitlines())==128
+        assert 0<await rows.count()<128
+        await popup.locator(".archiveList").evaluate("l=>l.scrollTop=l.scrollHeight")
+        last=rows.filter(has_text="清单127.txt")
+        await last.click()
+        await expect(popup.locator("pre")).to_have_text("127")
+        await popup.get_by_label("返回压缩包").click()
+        await expect(last).to_be_focused()
+        await expect(last).to_be_in_viewport()
         await popup.get_by_label("上一级目录").click()
         await popup.get_by_text("说明.md",exact=True).click()
         await expect(popup.locator("article h1")).to_have_text("本地说明")

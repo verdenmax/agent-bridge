@@ -367,7 +367,7 @@ const archivePreview=(()=>{
     },{once:true});
     // Keep a visible selection reachable on rotation. A deliberate scroll
     // away from the focused file must not drag the reader back to it.
-    let width,height,pin;
+    let width,height,pin,viewport;
     const resized=()=>width!==list.clientWidth||height!==list.clientHeight;
     function remember(){
       if(resized())return;
@@ -378,11 +378,12 @@ const archivePreview=(()=>{
       if(rect.bottom>box.top+48&&rect.top<box.bottom)pin=row;
     }
     const resize=new ResizeObserver(()=>{
+      viewport?.paint();
       if(pin&&resized()&&pin===document.activeElement)pin.scrollIntoView({block:"nearest"});
       width=list.clientWidth;height=list.clientHeight;remember();
     });
     resize.observe(list);
-    list.addEventListener("scroll",remember,{signal,passive:true});
+    list.addEventListener("scroll",()=>{viewport?.paint();remember();},{signal,passive:true});
     list.addEventListener("focusin",remember,{signal});
     signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
     function draw(folder,focus){
@@ -409,11 +410,10 @@ const archivePreview=(()=>{
       if(folder===root&&skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
       if(!entries.length)list.append(el("p","此目录为空","archiveHint"));
       const rows=el("div",null,"archiveRows");list.append(rows);
-      let selected;
-      for(const entry of entries){
+      function item(entry){
         const row=button("","quiet archiveRow",async()=>{
           if(signal.aborted)return;
-          if(entry.children){folder.top=list.scrollTop;draw(entry);return;}
+          if(entry.children){folder.visit=viewport.location(entry.name);draw(entry);return;}
           cancelRead();
           const request=reading=new AbortController();
           clearError?.();row.setAttribute("aria-busy","true");
@@ -429,7 +429,7 @@ const archivePreview=(()=>{
             }
             const ready=await Promise.race([prepare(),cancelled]);
             if(!request.signal.aborted)archive.show(entry.name,ready.member,ready.kind,{
-              index,worksheet:archive.worksheet,folder:current,focus:entry,top:list.scrollTop,path:[...paths,entry.name].join("/")
+              index,worksheet:archive.worksheet,folder:current,focus:entry,visit:viewport.location(entry.name),path:[...paths,entry.name].join("/")
             });
           }catch(e){
             if(!request.signal.aborted)
@@ -441,20 +441,19 @@ const archivePreview=(()=>{
         },{keepFocus:true});
         row.append(icon(entry.children?"folder":"document"),el("span",entry.name),
           entry.children?icon("chevron"):el("small",archive.size(entry.size)));
-        rows.append(row);
-        if(entry===focus)selected=row;
+        row.fileItem=entry;
+        return row;
       }
-      list.scrollTop=0;
-      if(selected){
-        // A cached index renders before the footer is attached. Restore once
-        // the list has its final height, accounting for rotation and reflow.
-        queueMicrotask(()=>{
-          if(!selected.isConnected)return;
-          list.scrollTop=(focus===archive.focus?archive.top:folder.top)||0;
-          selected.focus({preventScroll:true});
-          selected.scrollIntoView({block:"nearest"});
-        });
-      }else if(focus||folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
+      viewport=directoryWindow(list,rows,item,48);
+      const visit=focus===archive.focus?archive.visit:folder.visit;
+      // A cached index renders before the footer is attached. Place the
+      // selected item once the final viewport size is known.
+      const mount=()=>{
+        if(signal.aborted||!rows.isConnected)return;
+        viewport.set(entries,visit?.top??0,focus?.name,visit?.inset??48);
+        if(!focus&&folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
+      };
+      if(focus)queueMicrotask(mount);else mount();
     }
     archive.up=()=>{
       if(!current.parent)return false;
