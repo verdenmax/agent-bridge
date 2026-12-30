@@ -805,6 +805,13 @@ function titleBreaks(titles,paths=false){
     if(!n||!paths&&(n<3||n<10&&!/[\u3000-\u9fff\uac00-\ud7af\uff01-\uff60]/.test(a.slice(0,n))))continue;
     for(const text of [a,b])if(n<text.length)cuts.set(text,Math.max(n,cuts.get(text)||0));
   }
+  // Keep short serials intact. A cut between the digits makes
+  // “Report 14” and “Report 4” both end in “…4” on narrow screens.
+  if(!paths)for(const [text,cut] of cuts){
+    if(text.length-cut>=4)continue;
+    const serial=text.slice(-5).match(/[0-9]+$/)?.[0];
+    if(serial&&serial.length<=4)cuts.set(text,Math.min(cut,text.length-serial.length));
+  }
   return cuts;
 }
 let graphemes;

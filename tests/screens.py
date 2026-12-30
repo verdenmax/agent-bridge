@@ -918,6 +918,10 @@ async def check_running_order(page):
           const ends=[...list.querySelectorAll(".splitTitle span:last-child")].map(el=>el.textContent);
           if(ends.sort().join(" ")!=="东区 西区")throw Error("indistinguishable truncated task names");
         }
+        const weekly="每周工作成果记录与汇报整理 ";
+        draw(...[4,14,114].map(n=>({...left,session:"week-"+n,title:weekly+n})));
+        const suffixes=[...list.querySelectorAll("b.splitTitle span:last-child")].map(n=>n.textContent);
+        if(suffixes.sort().join(" ")!=="114 14 4")throw Error("identical truncated report numbers");
         // The last pin can return to an unloaded history page on either device.
         const more=pageButton("加载更多",()=>{}),focus=document.activeElement;
         more.pageOffset=60;
