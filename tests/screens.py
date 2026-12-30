@@ -8746,6 +8746,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await hold_key(pc,"Escape")
             retry=pc.locator("#dialogBody .more")
             await expect(retry).to_have_text("重试")
+            # Reaching Retry a second time can scroll the short error page.
+            await pc.set_viewport_size({"width":720,"height":257})
+            await retry.press("Enter")
+            await expect(retry).to_have_text("重试")
         finally:
             await pc.unroute("**/rpc",lose_second_page)
         # A retry with the saved sort and page depth can stall in the
@@ -8755,6 +8759,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         try:
             await retry.click()
             await asyncio.wait_for(old_page.wait(),6)
+            # The pending list can fit briefly before the window shrinks back.
+            await pc.set_viewport_size({"width":720,"height":550})
+            await pc.wait_for_function("()=>!$('dialogBody').scrollTop")
+            await pc.set_viewport_size({"width":720,"height":390})
             await visibility(pc,True)
             await visibility(pc,False)
             await expect(pc.locator("#modal #disconnect")).to_be_focused()
@@ -8778,6 +8786,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#modal #disconnect")).to_be_focused()
         await expect(pc.locator("#dialogBody .log")).to_have_count(62)
         assert abs(await reading.evaluate("row=>row.getBoundingClientRect().top")-offset)<=1
+        await pc.locator("#disconnect").click()
+        await pc.set_viewport_size({"width":720,"height":257})
+        await pc.keyboard.press("Escape")
+        await expect(reading).to_be_in_viewport(ratio=.95)
+        await pc.set_viewport_size({"width":720,"height":390})
         await b.call("pin",last_log,"--pinned","false")
         # Bring the selection across the breakpoint before the first page arrives.
         query=pc.get_by_role("searchbox")

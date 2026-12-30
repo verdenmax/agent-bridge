@@ -943,7 +943,9 @@ $("sessionPane").onscroll=()=>{
   if(sidebar&&!compactWindow.matches)rememberRail($("sessionPane"));
 };
 $("dialogBody").addEventListener("scroll",()=>{
-  if(!mobile&&drawer?.panel&&!drawer.restoring&&compactWindow.matches)rememberRail($("dialogBody"));
+  if(mobile||!drawer?.panel||!compactWindow.matches)return;
+  if(drawer.restoring)rememberPreview(drawer.restoring);
+  else rememberRail($("dialogBody"));
 });
 // Only follow keyboard navigation. A visible focus ring may survive a wheel
 // scroll or touch pan while the reader is deliberately looking elsewhere.
@@ -5547,10 +5549,15 @@ function drawerPosition(body){
 function rememberPreview(visit){
   if(visit?.previewTop==null||visit!==drawerVisit)return;
   const body=$("dialogBody");
-  if(body.scrollTop!==visit.previewTop){
+  if(body.scrollTop===visit.previewTop)return;
+  // A taller viewport can clamp the pending list, even if it shrinks
+  // again before the response arrives. Keep the reader's original anchor.
+  const expected=Math.min(visit.previewTop,body.scrollHeight-body.clientHeight);
+  if(Math.abs(body.scrollTop-expected)>1){
     openingFocus=null;
-    Object.assign(visit,drawerPosition(body),{trigger:null,previewTop:body.scrollTop});
+    Object.assign(visit,drawerPosition(body),{trigger:null});
   }
+  visit.previewTop=body.scrollTop;
 }
 // A second outage can preempt the same pending return as a footer tap.
 // The preview has no pagination cursor. Keep the depth of the original list.
@@ -6074,9 +6081,12 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(filtering)revealTaskControl(pane);
     // Restore on the winning paint, even if a poll superseded the original
     // request. A failed first read keeps this position for an explicit retry.
-    // Only a preview with task rows owns an interim reading position.
-    // A desktop error and its retry button shrink when the request starts.
-    if(previewAllowed&&!loading&&retry?.preview&&drawer?.panel===panel)restoreDrawer(drawer.restoring,q,true);
+    // Reaching Retry on a desktop error page can scroll it again. Only
+    // an actual preview owns a reading position between failed attempts.
+    if(!loading&&retry?.preview&&drawer?.panel===panel&&drawer.restoring){
+      if(previewAllowed)restoreDrawer(drawer.restoring,q,true);
+      else delete drawer.restoring.previewTop;
+    }
     if(afterFirstPage&&!loading&&!loadError){
       const restore=afterFirstPage;afterFirstPage=null;
       restore();

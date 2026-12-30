@@ -1362,7 +1362,10 @@ function readingAnchor(rows,viewport=$("scroll"),tasks=false,reference=readingRe
       if(!viewport.contains(row))return fallback?.();
       const group=row.closest(".activityLog")?.closest(".steps");
       if(group&&!group.open)group.open=true;
-      viewport.scrollTop+=row.getBoundingClientRect().top-viewport.getBoundingClientRect().top-offset;
+      const view=viewport.getBoundingClientRect();
+      viewport.scrollTop+=row.getBoundingClientRect().top-view.top-offset;
+      // The saved offset can fall outside a shorter task drawer on return.
+      if(tasks&&view.height<bounds.height)row.scrollIntoView({block:"nearest"});
     };
     if(rect.bottom>=center)break;
   }
