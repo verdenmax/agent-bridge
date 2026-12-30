@@ -223,8 +223,16 @@ const phone=(()=>{
   function followViewport(){
     const viewport=window.visualViewport;
     if(!viewport)return;
-    const style=document.body.style;
-    let frame,lastHeight;
+    const style=document.body.style,panel=$("dialogBody");
+    let frame,lastHeight,followButton=false;
+    // A touch return from settings or the model menu restores a real
+    // button even without a focus ring. Enter still activates it after
+    // rotation. A subsequent pan or wheel scroll takes precedence.
+    panel.addEventListener("focusin",({target})=>{
+      followButton=target.matches(".settingsRows button,.deviceEdit,#taskPicker,#startTask");
+    });
+    for(const event of ["pointerdown","wheel"])
+      panel.addEventListener(event,()=>{followButton=false;},{passive:true});
     function update(){
       frame=null;
       const clipped=viewport.scale===1&&viewport.height>0&&viewport.height<innerHeight-1;
@@ -242,7 +250,8 @@ const phone=(()=>{
       // focus. Never pull it back while the user is just panning.
       const field=document.activeElement;
       if(viewport.scale===1&&viewport.height<lastHeight&&
-         (field?.matches("#modal textarea")||field?.matches("#modal input")&&field.type==="text"))
+         (field?.matches("#modal textarea")||field?.matches("#modal input")&&field.type==="text"||
+          followButton&&panel.contains(field)&&field.matches("button")))
         field.scrollIntoView({block:"nearest"});
       lastHeight=viewport.height;
     }

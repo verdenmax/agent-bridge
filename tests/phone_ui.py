@@ -754,9 +754,10 @@ class Device:
         self.camera_granted=True
         await page.evaluate("window.dispatchEvent(new Event('blur'));window.dispatchEvent(new Event('focus'))")
         await expect(camera).to_contain_text("已允许")
-        await page.locator("#dialogBack").click()
+        await page.locator("#dialogBack").tap()
         await page.get_by_text("新任务默认设置",exact=True).wait_for()
         await capture(page,"phone-settings-dark")
+        await self.rotate_settings()
         await page.emulate_media(color_scheme="light")
         await page.locator("#dialogBack").click()
         await expect(page.locator("#modal.navDrawer #disconnect")).to_be_visible()
@@ -974,6 +975,26 @@ class Device:
         await expect(page.locator("#dialogTitle")).to_have_text(re.compile("^"+re.escape(second[:6])+".*工作电脑"))
         await page.locator("#close").click()
         await self.retry_pairing(other)
+
+    async def rotate_settings(self):
+        # Returning by touch still leaves Enter bound to the original row.
+        page=self.page
+        viewport=page.viewport_size
+        row=page.get_by_role("button",name="系统权限",exact=True)
+        await expect(row).to_be_focused()
+        try:
+            await page.set_viewport_size({"width":720,"height":296})
+            await expect(row).to_be_in_viewport(ratio=.99)
+            await expect(row).to_be_focused()
+            # A deliberate scroll away from that row must survive the next resize.
+            await page.mouse.move(360,180)
+            await page.mouse.wheel(0,-1600)
+            await page.wait_for_function('()=>$("dialogBody").scrollTop===0')
+            await page.set_viewport_size({"width":720,"height":250})
+            await expect(page.locator("#replayTour")).to_be_in_viewport(ratio=.99)
+            await expect(row).to_be_focused()
+        finally:
+            await page.set_viewport_size(viewport)
 
     async def retry_pairing(self,other):
         page=self.page
