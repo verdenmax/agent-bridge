@@ -1139,6 +1139,10 @@ async def hold_background_catalog(page,*,hold_reply=False):
         # Removing the last route resumes requests still held by Chromium.
         # Finish delivery first so it cannot race the delayed response.
         if started.is_set():await asyncio.wait_for(handled.wait(),6)
+        # A delayed reply that disagrees with the project triggers an
+        # immediate second catalog read. Removing the route mid-request can
+        # strand that request in Chromium, even after fulfill() returned.
+        if hold_reply:await page.wait_for_function("()=>!catalogRequest")
         await page.unroute("**/rpc",hold_catalog)
 
 
@@ -1397,7 +1401,6 @@ async def check_project_models(b,link,browser):
             removed.rename(codex)
             await page.locator(".taskOptions summary").click()
             await expect(page.locator("#taskPicker")).to_be_visible()
-        await page.wait_for_function("()=>!catalogRequest")
         await expect(page.locator("#startTask")).to_be_enabled()
         await expect(page.locator("#taskPicker")).to_be_visible()
         assert [r.get("project") for r in requests]==[None,str(other),None],requests
