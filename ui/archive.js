@@ -362,8 +362,11 @@ const archivePreview=(()=>{
     const cancelRead=()=>{reading?.abort();reading=null;};
     signal.addEventListener("abort",()=>{
       cancelRead();clearError?.();
-      // A workbook can switch back to this directory without reopening the file.
-      archive.folder=current;archive.top=list.scrollTop;archive.focus=null;archive.up=null;
+      archive.up=null;
+      // Switching to the sheet discards measured heights for wrapped names.
+      if(archive.worksheet){
+        archive.folder=current;archive.visit=viewport.location();archive.focus=null;
+      }
     },{once:true});
     // Keep a visible selection reachable on rotation. A deliberate scroll
     // away from the focused file must not drag the reader back to it.
@@ -386,7 +389,7 @@ const archivePreview=(()=>{
     list.addEventListener("scroll",()=>{viewport?.paint();remember();},{signal,passive:true});
     list.addEventListener("focusin",remember,{signal});
     signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
-    function draw(folder,focus){
+    function draw(folder,focus,visit=focus&&folder.visit){
       cancelRead();clearError?.();current=folder;list.replaceChildren();
       // Keep macOS sidecars available after the ordinary files and folders.
       const auxiliary=entry=>entry.children?folder===root&&entry.name==="__MACOSX":
@@ -445,13 +448,12 @@ const archivePreview=(()=>{
         return row;
       }
       viewport=directoryWindow(list,rows,item,48);
-      const visit=focus===archive.focus?archive.visit:folder.visit;
       // A cached index renders before the footer is attached. Place the
       // selected item once the final viewport size is known.
       const mount=()=>{
         if(signal.aborted||!rows.isConnected)return;
-        viewport.set(entries,visit?.top??0,focus?.name,visit?.inset??48);
-        if(!focus&&folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
+        viewport.set(entries,visit?.top??0,focus?.name??visit?.name,visit?.inset??48,!!focus);
+        if(!focus&&!visit&&folder!==root)bar.querySelector("button")?.focus({preventScroll:true});
       };
       if(focus)queueMicrotask(mount);else mount();
     }
@@ -460,8 +462,7 @@ const archivePreview=(()=>{
       draw(current.parent,current);
       return true;
     };
-    draw(current,archive.focus);
-    if(!archive.focus&&archive.top)list.scrollTop=archive.top;
+    draw(current,archive.focus,archive.visit);
   }
   function related(source,index,parts,limit,signal){
     const member=parts.reduce((folder,name)=>folder?.children?.get(name),index.root);

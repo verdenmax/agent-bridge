@@ -205,7 +205,7 @@ const officePreview=(()=>{
     const doc=await open(source,name,signal,true);
     return doc.page?(await doc.page(0,signal,true)).text:doc.text;
   }
-  async function mount({view,source,name,archive,signal,copy,openHint,report,showPages}){
+  async function mount({view,source,name,archive,signal,copy,openHint,report,showPages,followParagraph}){
     const wait=el("p","正在读取文档…","previewWait");
     wait.setAttribute("role","status");view.append(wait);
     let doc;
@@ -243,6 +243,7 @@ const officePreview=(()=>{
     if(!doc.page){
       doc.node.tabIndex=0;doc.node.setAttribute("aria-label","Word 正文");
       view.append(el("small",legacy.test(name)?"旧版 Word · 正文文本":"Word · 简化排版","workbookHint"),doc.node);
+      if(!legacy.test(name))followParagraph(doc.node);
       if(doc.text)copy("复制正文",()=>doc.text);
       try{await doc.images?.load();}catch(e){if(!signal.aborted)report(failure(e),e);}
       return;

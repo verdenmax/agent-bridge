@@ -343,6 +343,9 @@ async def preview_contract(pc,app,device,capture):
                      '<row><c t="inlineStr"><is><t>库存</t></is></c></row>'
                      '<row hidden="1"><c><v>999</v></c></row>'
                      '<row><c><f>3*7</f><v>21</v></c></row></sheetData></worksheet>')
+        for i in range(128):
+            suffix="产品目录"*18 if 56<=i<64 else ""
+            out.writestr(f"xl/media/图{i:03d}{suffix}.png",PIXEL)
     for page,kind in [(pc,"desktop"),(app,"phone")]:
         await page.bring_to_front()
         popup=page.locator("#fileViewer")
@@ -636,15 +639,19 @@ async def preview_contract(pc,app,device,capture):
         assert await copied()==html
         await close.click()
         if page is app:
-            # A wide screen reflows the text. Keep the paragraph in view in
-            # both the isolated HTML document and the ordinary Markdown tree.
+            # A wide screen reflows text in each paragraph-based reader.
             viewport=page.viewport_size
             paragraphs=[f"第 {i} 段 " + "调整方向后仍能接着阅读。"*6 for i in range(80)]
+            report=io.BytesIO()
+            with zipfile.ZipFile(report,"w",zipfile.ZIP_DEFLATED) as out:
+                out.writestr("word/document.xml",'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+
+                             "".join(f"<w:p><w:r><w:t>{s}</w:t></w:r></w:p>" for s in paragraphs)+'</w:body></w:document>')
             for name,body,selector in [
-                ("report.html","".join(f"<p>{s}</p>" for s in paragraphs),".fileHtml p"),
-                ("report.md","\n\n".join(paragraphs),".fileMarkdown p"),
+                ("report.html","".join(f"<p>{s}</p>" for s in paragraphs).encode(),".fileHtml p"),
+                ("report.md","\n\n".join(paragraphs).encode(),".fileMarkdown p"),
+                ("report.docx",report.getvalue(),".wordText p"),
             ]:
-                await show(name,body.encode())
+                await show(name,body)
                 row=popup.locator(selector).nth(36)
                 await row.evaluate("""async row=>{
                     row.scrollIntoView({block:"start"});
@@ -819,9 +826,24 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制表格")
         assert await copied()=="库存\n21"
         await popup.get_by_role("button",name="压缩目录",exact=True).click()
-        await expect(popup.get_by_text("xl",exact=True)).to_be_visible()
-        await popup.get_by_role("button",name="工作表",exact=True).click()
+        await popup.get_by_text("xl",exact=True).click()
+        await popup.get_by_text("media",exact=True).click()
+        # Restoring a raw scroll offset loses the wrapped rows above the window.
+        media=popup.locator(".archiveList")
+        await media.evaluate("l=>l.scrollTop=l.scrollHeight/2")
+        await expect(media.locator(".archiveRow").filter(has_text="图062")).to_be_attached()
+        await media.evaluate("l=>l.scrollTop=l.scrollHeight-l.clientHeight-300")
+        image_row=popup.locator(".archiveRow").filter(has_text="图120.png")
+        await expect(image_row).to_be_in_viewport()
+        inset="r=>r.getBoundingClientRect().top-r.closest('.archiveList').getBoundingClientRect().top"
+        before=await image_row.evaluate(inset)
+        switch=popup.get_by_role("button",name="工作表",exact=True)
+        await switch.press("Enter")
         await expect(table).to_be_visible()
+        await page.keyboard.press("Enter")
+        await expect(image_row).to_be_in_viewport()
+        assert abs(await image_row.evaluate(inset)-before)<2
+        await expect(switch).to_be_focused()
         await close.click()
         csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"\n""'
         await show("数据.csv",csv.encode())

@@ -808,7 +808,7 @@ const filePreview=(()=>{
       if(isImage)copyButton.disabled=!read||transfer;
     },dispose(){controller.abort();reset();tools.replaceChildren();}};
     if(officePreview.supported.test(name)){
-      officePreview.mount({view,signal,copy,report,openHint,name,archive,source:blob||archive?.source,
+      officePreview.mount({view,signal,copy,report,openHint,name,archive,followParagraph,source:blob||archive?.source,
         showPages:bytes=>{
           view.classList.add("pdfView");
           if(/\.pptx?$/i.test(name))view.classList.add("presentationView");
