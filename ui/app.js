@@ -5881,7 +5881,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // A partial restore has no painted rows. Its retry must still reach the
   // saved position before a foreground poll can consume that position.
   const pageDepth=()=>retry?.depth||rows.length;
-  let initialDepth=initial?.depth??filtersState?.depth??0;
+  let initialDepth=initial?.depth??filtersState?.depth??0,requestedDepth=0;
   if(!compact)caption.hidden=filters.hidden=true;
   function start(restore){
     root.panel=panel;
@@ -6084,7 +6084,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       // The retry button will be removed. Keep a pending return anchored to
       // the title unless the reader deliberately focuses another control.
       if(afterFirstPage&&drawer?.panel?.root===root)$("dialogTitle").focus({preventScroll:true});
-      // A failed refresh of two pages must not append page three.
+      // A denial discards the earlier rows, so its offset is no longer usable.
+      if(retry.revoked)return load(0,requestedDepth,retry.keepTop);
       return load(retry.offset,retry.depth,retry.keepTop);
     }));
     else if(next!=null){
@@ -6156,7 +6157,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   const pendingIndex=()=>pendingKeys||afterFirstPage&&loading;
   function resume(grantChanged=false){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
-    else if(grantChanged&&(loading||retry?.revoked))load(0,pageDepth(),true);
+    else if(grantChanged&&(loading||retry?.revoked))load(0,requestedDepth,true);
     else if(isConnecting())load();
   }
   function localRows(items){
@@ -6209,6 +6210,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // visible range. A newer first-page poll cannot replace those pages.
     if(!offset&&filterSource&&!filter.query&&!filter.project&&filter.sort===groupBy)
       depth=Math.max(depth,rows.length);
+    // Rebuilding from scratch must include the page the reader asked for.
+    requestedDepth=offset?offset+1:depth;
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length){
@@ -6223,7 +6226,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       const previous=offset?{items:rows,next:offset,total,names_revision:namesRevision,items_revision:itemsRevision}:null;
       const page=await libraryRange(filter,active,depth,previous);
       if(!page||!active())return;
-      if(mobile&&grant!==catalog?.grant_revision)return load(0,depth,true);
+      if(mobile&&grant!==catalog?.grant_revision)return load(0,requestedDepth,true);
       // The rows can predate a poll that already observed a pin on another device.
       const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
       if(pinPoll?.read>read&&(changedPins(page.items)||activityChanged(tasks,pinPoll)||

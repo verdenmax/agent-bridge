@@ -2865,7 +2865,7 @@ async def offline_history(b,link):
     saved=target
     offline=fail_clear=fail_index=fail_copies=False
     offline_quota_reads=0
-    index_gate=None
+    index_gate=denied_offset=None
     first_read=asyncio.Event()
     async def native(raw):
         nonlocal saved,offline_quota_reads
@@ -2911,6 +2911,8 @@ async def offline_history(b,link):
             if offline and v["body"]["op"]=="quota":offline_quota_reads+=1
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
+            if op=="library" and denied_offset is not None and v["body"].get("offset")==denied_offset:
+                return dict(ok=False,error="DENIED")
             if op=="library" and index_gate:
                 index_gate[0].set()
                 await index_gate[1].wait()
@@ -3487,9 +3489,16 @@ async def offline_history(b,link):
             await app.locator("#switcher").click()
             await search.fill("Batch record")
             batch=app.locator("#dialogBody .entry").filter(has_text="Batch record")
+            # Rechecking a denied third page must also recover the cleared prefix.
+            denied_offset=120
+            more=app.locator("#dialogBody .more")
             for depth in (60,120):
                 await expect(batch).to_have_count(depth)
-                await app.locator("#dialogBody .more").click()
+                await more.click()
+            await expect(more).to_have_text("重试")
+            await expect(batch).to_have_count(0)
+            denied_offset=None
+            await more.press("Enter")
             await expect(batch).to_have_count(121)
             first_page=await batch.evaluate_all("rows=>rows.slice(0,60).map(b=>b.task)")
             await search.focus()
