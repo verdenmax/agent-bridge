@@ -1298,7 +1298,9 @@ function trackTranscript(event){
   if(view.scrollTop!==pages.previewTop||pages.following)pages.previewTop=undefined;
   $("latest").hidden=pages.following;
   if(pages.following)taskReplies.visible();
-  if(event&&up&&pages.top<240&&!pages.failed)loadEarlier();
+  // Focusing the paging control can itself scroll to the top. Wait for
+  // activation so a warm cache cannot remove the button before Enter.
+  if(event&&up&&pages.top<240&&!pages.failed&&document.activeElement!==$("earlier"))loadEarlier();
 }
 $("scroll").onscroll=trackTranscript;
 // Opening a long command can push the last reply below the viewport
