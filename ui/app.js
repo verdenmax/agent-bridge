@@ -639,6 +639,8 @@ function presentDialog(dialog){
       if(document.activeElement!==origin)return;
       scroll.scrollTop+=relativeTop()-offset;
       origin.scrollIntoView({block:"nearest",inline:"nearest"});
+      // A resize can settle after Back, before any scroll event.
+      trackTranscript();
     };
   }else if(dialog.matches("#modal,#fileViewer")&&
            (origin?.matches(".fileScroll .fileEntry,.cacheRows .settingsItem,.savedFileReference button")||

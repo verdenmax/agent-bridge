@@ -9507,6 +9507,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               const later=el("div");
               later.id="laterReply";later.style.height="200vh";
               $("scroll").append(later);end();
+              // Replay a pending resize before the restored link's scroll event.
+              $("fileClose").addEventListener("click",()=>reflowReader($("scroll"),pages),{once:true});
             }""")
             try:
                 await page.locator("#fileClose").click()
