@@ -322,14 +322,14 @@ const filePreview=(()=>{
     frame.tabIndex=0;frame.setAttribute("role","region");frame.setAttribute("aria-label","PDF 页面");
     note.setAttribute("role","status");
     view.append(bar,frame);frame.append(note);
-    let doc,rendering,page,resize,index=1,zoom=1,timeout,failed=false;
+    let doc,rendering,page,resize,index=1,zoom=1,timeout,resizeTimer,failed=false;
     const live=()=>!signal.aborted&&!failed;
     const source=pdfSource(blob,signal,live,failure);
     function dispose(){
       signal.removeEventListener("abort",dispose);
       preview.cancelEdit=null;
       resize?.disconnect();frame.onscroll=frame.onkeydown=null;
-      clearTimeout(timeout);
+      clearTimeout(timeout);clearTimeout(resizeTimer);
       rendering?.cancel();
       source.close();
     }
@@ -424,12 +424,25 @@ const filePreview=(()=>{
       // the old reading position until the new viewport has settled.
       const resized=()=>anchor.w!==frame.clientWidth||anchor.h!==frame.clientHeight;
       frame.onscroll=()=>{if(anchor&&!resized())anchor=position(true);};
+      // Keep the readable page and its controls live while a wider viewport
+      // settles. A turn or zoom always takes priority over this repaint.
+      function queueRepaint(){
+        clearTimeout(resizeTimer);
+        resizeTimer=setTimeout(()=>{
+          if(live()&&!rendering&&!frame.hasAttribute("aria-busy"))paint(true);
+        },160);
+      }
       resize=new ResizeObserver(()=>{
-        if(anchor&&resized()&&frame.clientWidth&&frame.clientHeight)place(anchor);
+        if(anchor&&resized()&&frame.clientWidth&&frame.clientHeight){
+          if(frame.clientWidth>anchor.w)queueRepaint();
+          place(anchor);
+        }
       });
       resize.observe(frame);
-      async function draw(){
+      function draw(){
         if(!live())return;
+        clearTimeout(resizeTimer);
+        rendering?.cancel();rendering=null;
         beginRender();
         // Keep keyboard focus on the active control while the worker paints.
         for(const b of controls)b.setAttribute("aria-disabled","true");
@@ -438,6 +451,10 @@ const filePreview=(()=>{
         count.setAttribute("aria-label",doc.numPages>1?"跳转页码，当前第 "+index+" 页，共 "+doc.numPages+" 页":"共 1 页");
         ratio.textContent=Math.round(zoom*100)+"%";
         frame.setAttribute("aria-busy","true");
+        return paint(false);
+      }
+      async function paint(repaint){
+        let task;
         try{
           const same=page?.pageNumber===index;
           if(!same){
@@ -454,31 +471,41 @@ const filePreview=(()=>{
           // another zoom changes only the display size of the same bitmap.
           const w=Math.max(1,Math.floor(base.width*scale)),h=Math.max(1,Math.floor(base.height*scale));
           let canvas=same&&frame.querySelector("canvas");
+          if(repaint&&(!canvas||canvas.width>=w))return;
           if(!canvas||canvas.width!==w||canvas.height!==h){
             const viewport=page.getViewport({scale:Math.min(w/base.width,h/base.height)});
             canvas=el("canvas");canvas.width=w;canvas.height=h;
             canvas.setAttribute("aria-label","PDF 第 "+index+" 页");
-            rendering=page.render({canvas,viewport,annotationMode:lib.AnnotationMode.DISABLE});
-            const [content]=await Promise.all([same?null:page.getTextContent().catch(()=>null),rendering.promise]);
-            if(!live())return;
+            task=rendering=page.render({canvas,viewport,annotationMode:lib.AnnotationMode.DISABLE});
+            if(repaint)timeout=setTimeout(()=>task.cancel(),30000);
+            const [content]=await Promise.all([same?null:page.getTextContent().catch(()=>null),task.promise]);
+            if(!live()||rendering!==task)return;
             rendering=null;
             if(!same)text=content?.items.map(t=>(t.str||"")+(t.hasEOL?"\n":"")).join("").trim();
             if(text)canvas.setAttribute("aria-description",text);
           }
           clearTimeout(timeout);
-          const center=same?position(false):undefined;
+          // A second rotation can clamp the scroll offsets before its observer runs.
+          const center=repaint&&resized()?anchor:same?position(repaint):undefined;
           canvas.style.width=zoom*100+"%";
           if(canvas.parentNode!==frame)frame.replaceChildren(canvas);
           place(center);
+          // The frame may have grown while the worker painted this page.
+          if(frame.clientWidth*zoom>width)queueRepaint();
+          if(repaint)return;
           frame.removeAttribute("aria-busy");
           if(text)copy("复制本页文字",()=>text);
-          else copy("复制本页图片",()=>png(canvas),true);
+          else copy("复制本页图片",()=>png(frame.querySelector("canvas")),true);
           const disabled=[index<=1,index>=doc.numPages,zoom<=1,zoom>=3,doc.numPages<=1];
           for(const [i,b] of controls.entries()){
             if(disabled[i]&&document.activeElement===b)frame.focus({preventScroll:true});
             b.disabled=disabled[i];b.removeAttribute("aria-disabled");
           }
-        }catch(e){failure(e);}
+        }catch(e){
+          if(!repaint)failure(e);
+          // A failed upgrade leaves the already rendered page usable.
+          else if(task===rendering){clearTimeout(timeout);rendering=null;}
+        }
       }
       await draw();
     }catch(e){failure(e);}

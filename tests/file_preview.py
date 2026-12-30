@@ -1073,8 +1073,19 @@ async def preview_contract(pc,app,device,capture):
           const [r,g,b]=c.getContext("2d").getImageData(c.width*.2,c.height*.15,1,1).data;
           return g>r+50 && b>r+30;
         }""")
+        if page is app:
+            # Rotation must sharpen the same page, including the bitmap used by Copy.
+            portrait=await canvas.evaluate("c=>c.width")
+            await page.set_viewport_size(rotated)
+            await page.wait_for_function("""width=>{
+              const c=document.querySelector(".pdfPage canvas");
+              return c?.width>width && c.width*c.height<=6000000;
+            }""",arg=portrait)
+            await expect(canvas).to_have_attribute("aria-label","PDF 第 2 页")
         await image("复制本页图片")
         if page is app:
+            assert int.from_bytes(device.clip_image[16:20],"big")==await canvas.evaluate("c=>c.width")
+            await page.set_viewport_size(viewport)
             await hold_image("复制本页图片")
         await popup.get_by_role("button",name="跳转页码").click()
         await popup.get_by_role("textbox",name="页码").fill("1")
