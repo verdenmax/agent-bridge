@@ -629,9 +629,11 @@ function projectLabels(paths){
   return labels;
 }
 const namesByThread=new Map();
-function taskTitle(r){
-  return r.title||namesByThread.get(threadKey(r))?.title||previews.get(r.session)||"新任务 · "+short(r.session);
+const unnamedTask="未命名任务";
+function knownTaskTitle(r){
+  return r.title||namesByThread.get(threadKey(r))?.title||previews.get(r.session);
 }
+function taskTitle(r){return knownTaskTitle(r)||unnamedTask;}
 function taskTime(r){
   // An external client can finish a newer turn while this binding stays idle.
   // A moved thread's old project and a log's file mtime are not new replies.
@@ -754,7 +756,7 @@ function visibleTaskName(title){
 }
 // A title and a minute (or date) can describe more than one task. Only
 // ambiguous rows need an identifier. Saved copies use the same suffix.
-function sessionMarkers(rows,markers=new Map()){
+function sessionMarkers(rows,markers){
   const tails=rows.map(r=>r.session.slice(r.session.lastIndexOf("-")+1));
   const ids=new Set(tails).size===rows.length?tails:rows.map(r=>r.session);
   // Only neighbours in sorted order can share the longest prefix.
@@ -769,7 +771,6 @@ function sessionMarkers(rows,markers=new Map()){
     labels.set(id,"#"+id.slice(0,size));
   });
   rows.forEach((r,i)=>markers.set(r.session,labels.get(ids[i])));
-  return markers;
 }
 // Preserve the distinguishing part of a long name. A shared prefix
 // is contiguous in lexical order, so only adjacent titles need comparing.

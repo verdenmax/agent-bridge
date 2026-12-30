@@ -752,6 +752,12 @@ async def check_running_order(page):
         if(tags()!=="#12345678a #12345678b"||list.querySelector('[data-session="task-12345678a"] b').textContent!==left.title)
           throw Error("ambiguous task labels");
         folderFirst(left,"sample");folderFirst(right,"sample");folderFirst(other,"other");
+        const unnamed={...left,title:null};
+        draw(unnamed);
+        if(tags()||subtitle(unnamed).previousElementSibling.textContent!=="未命名任务")
+          throw Error("unexpected ID in the untitled task");
+        draw(unnamed,{...right,title:null});
+        if(tags()!=="#12345678a #12345678b")throw Error("indistinguishable untitled tasks");
         const long="调研任务列表中的重复标题和长项目名".repeat(3);
         const ordinary={...old,session:"ordinary",title:"独立任务"};
         draw({...left,title:long},{...right,title:long},{...other,title:long,project:"/"+long},ordinary);
@@ -4418,7 +4424,11 @@ async def offline_history(b,link):
             del blank["thread"]
             files[1022]=files[logged["slot"]]
             files[1023]=json.dumps(dict(version=blank["version"],events=[]))
-            book["rows"].extend([blank,task])
+            # The two managed copies have identical names and times. Their
+            # source label must not repeat the task list's short code.
+            other_task=dict(task,session="task-second",slot=1021)
+            files[1021]=files[1022]
+            book["rows"].extend([blank,task,other_task])
             files[-1]=json.dumps(book)
             # Read the original log from local storage during revocation.
             # No stale transcript or controls survive the first verified denial.
@@ -4427,6 +4437,7 @@ async def offline_history(b,link):
             managed=app.locator('#dialogBody .entry[data-session="task-first"]')
             await expect(managed).to_have_count(1)
             assert await managed.evaluate("b=>b.task.thread_ref")==task["thread"]
+            assert await managed.evaluate("b=>b.task.source==='受管会话'&&b.title.split('#first').length===2")
             await saved_task.click()
             await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
             await message_menu.press("Enter")

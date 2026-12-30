@@ -744,7 +744,7 @@ const historyCache=(()=>{
        Number(page.event_version.split(":")[0])===page.events.length&&!page.events.some(e=>e.streaming)){
       const latest=book.rows.find(r=>r.session===row.session&&r.before===before);
       if(!latest||latest.seq<=seq){
-        const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||names[row.engine];
+        const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||unnamedTask;
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
         const hints=before===null?{pinned:current.pinned,updated:page.updated||current.updated,
           thread_origin:threadOrigin(current)??old?.thread_origin}:{};
@@ -764,28 +764,18 @@ const historyCache=(()=>{
   }
   function sourceLabels(items){
     // Group collisions once, even when all 1024 pages are different tasks.
-    const groups=new Map(),labels=new Map(),ambiguous=new Set();
+    // Leave date and short-code disambiguation to the shared task list.
+    const first=new Map(),labels=new Map();
     for(const row of items){
       for(const [kind,value] of [["title",visibleTaskName(row.title)],["thread",row.thread]]){
         if(kind==="thread"&&!value)continue;
         const key=json([row.project,row.engine,kind,value]);
-        if(!groups.has(key))groups.set(key,[]);
-        groups.get(key).push(row);
+        const prior=first.get(key);
+        if(!prior){first.set(key,row);continue;}
+        labels.set(prior,sourceName(prior));
+        labels.set(row,sourceName(row));
       }
     }
-    for(const group of groups.values())if(group.length>1){
-      const seen=new Map();
-      for(const row of group){
-        const source=sourceName(row);
-        labels.set(row,source);
-        if(seen.has(source)&&!row.thread_origin&&!seen.get(source).thread_origin){
-          ambiguous.add(row);ambiguous.add(seen.get(source));
-        }
-        seen.set(source,row);
-      }
-    }
-    const markers=sessionMarkers([...ambiguous]);
-    for(const row of ambiguous)labels.set(row,labels.get(row)+" "+markers.get(row.session));
     return labels;
   }
   // Supply the same task panel with presentation rows, never RPC targets.
@@ -793,7 +783,7 @@ const historyCache=(()=>{
   function tasks(preview=false){
     const s=state,items=preview&&s?.indexed?[]:heads(),labels=sourceLabels(items);
     function display(r){
-      return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,thread_origin:r.thread_origin,title:r.title||names[r.engine],
+      return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,thread_origin:r.thread_origin,title:r.title||unnamedTask,
         updated:r.updated||r.time,pinned:r.pinned,local:true,source:labels.get(r)||""};
     }
     const rows=items.map(display);

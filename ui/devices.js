@@ -897,7 +897,9 @@ const phoneAccess=(()=>{
   async function start(machine,back){
     const session=!machine&&current&&!["offline","history"].includes(current.state)?current.session:undefined;
     const project=current?.project||railFilter.project||catalog?.project;
-    const label=machine?"整台电脑 · 所有项目与历史":session?"当前任务 · "+taskTitle(current):"扫码后在电脑上选择授权范围";
+    // The approval page has no neighbouring rows to distinguish unnamed tasks.
+    const label=machine?"整台电脑 · 所有项目与历史":session?
+      "当前任务 · "+(knownTaskTitle(current)||unnamedTask+" · #"+short(session)):"扫码后在电脑上选择授权范围";
     const loading=el("p","正在生成一次性二维码…");
     pairingPage(back,"配对手机",loading);
     let q,redraw,clock;
