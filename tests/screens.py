@@ -1577,6 +1577,20 @@ async def check_late_roster(b,link,browser):
         }""")
         await expect(page.locator("#send")).to_be_enabled()
         await expect(page.locator("#text")).to_have_value("下一条草稿")
+        # The old task disappears and the chosen one changes before its
+        # first watch arrives. Keep the explicit selection and new actions.
+        other=(await b.call("create","--harness","codex","--id","late-choice"))["session"]
+        await page.evaluate("refresh({afterMutation:true})")
+        await page.locator(f'#roster [data-session="{other}"]').evaluate("""async button=>{
+          const call=rpc,updated={...button.task,title:"另一端已改名",actions:["history"]};
+          rpc=(op,...args)=>op==="list"?[updated]:call(op,...args);
+          try{
+            button.click();
+            await refresh({afterMutation:true});
+            if(current?.session!==updated.session||$("sessionTitle").textContent!==updated.title||
+                has("send")||$("text").value)throw Error("roster displaced the selected task or kept stale actions");
+          }finally{rpc=call;}
+        }""")
     finally:
         await page.close()
 

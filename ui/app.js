@@ -3435,6 +3435,8 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       for(const r of attempts.values())if(r.resumeTarget)matchResume(r);
       redrawTaskLists();
     }
+    // An explicit selection takes precedence over switching readers automatically.
+    if(openingTask?.reconcile(list,next))return;
     if(current&&!next&&(current.state==="history"||terminal(current))){
       const live=connected(current);
       if(terminal(live)&&(terminal(current)||live.project===current.project)&&
@@ -7968,7 +7970,23 @@ function stageTask(row,trigger,open){
   const opening=openingTask={row,controller,
     view(){
       if(selectedVersion!==undefined)return selectedVersion===version?current:null;
-      return openingTask===opening&&!document.hidden&&valid()?row:null;
+      return openingTask===opening&&!document.hidden&&valid()?opening.row:null;
+    },
+    reconcile(list,source){
+      if(!opening.view())return false;
+      // A roster can overtake the first read. Only the same binding may
+      // supply a new title or action list. History has its own index.
+      if(!history){
+        const live=list.find(r=>r.session===row.session&&r.engine===row.engine&&
+          r.project===row.project&&sameDraftThread(opening.row.thread_ref||null,r));
+        if(!live){opening.cancel();flash(errors.STALE_BINDING);return false;}
+        opening.row=live;
+      }
+      if(source)return false;
+      // Retire a vanished live source now. Do not let an automatic first
+      // row or another binding replace the reader chosen by the user.
+      if(current&&current.state!=="history")opening.show({waiting:true});
+      return true;
     },
     cancel(){
       if(openingTask!==opening)return;
@@ -8040,8 +8058,9 @@ async function openTask(row,{afterClose=false,trigger}={}){
     if(!afterClose&&$("modal").open)dismiss();
     if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
     if(next.state!=="history"){
-      select(next,{closedHistory,firstRead});
-      return recoverHistoryDraft(next);
+      const binding=firstRead?.row||next;
+      select(binding,{closedHistory,firstRead});
+      return recoverHistoryDraft(binding);
     }
     select({...next,actions:["transcript"]},{closedHistory});
     if(firstRead?.controller)viewReader=firstRead.controller;
