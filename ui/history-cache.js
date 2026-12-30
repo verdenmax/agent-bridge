@@ -813,7 +813,7 @@ const historyCache=(()=>{
       grant:state.book?.grant||state.directory};
     if(events){
       const thread=offlineThread(row);
-      $("messages").replaceChildren(...messageNodes(events,{},{thread}));
+      $("messages").replaceChildren(...messageNodes(events,{},{thread,reader:local}));
       if(!events.length)$("messages").append(el("p","暂无消息","center welcomePrompt"));
       updateCursor(row);
     }else{
@@ -941,14 +941,16 @@ const historyCache=(()=>{
     if(local.prompt)return;
     const offset=tail.findIndex(e=>e.position!=null&&e.position===events[0]?.position);
     const overlap=local.row.version===view.event_version||offset>=0&&continuesPage(tail,offset,events);
-    if(!overlap||view.before==null||view.grant_revision!==local.book.grant||!same(identity(current),local.row)){
+    const verified=overlap&&view.grant_revision===local.book.grant&&same(identity(current),local.row);
+    if(verified)pages.rows=local.rows;
+    if(!verified||view.before==null){
       $("previous").replaceChildren();$("previous").hidden=true;
       return;
     }
     // Never pass cached events to frozenRows, whose callers own live tool
     // and file handles. A displaced prefix remains read-only and expires.
     if(offset>0){
-      const displaced=messageNodes(tail.slice(0,offset),{},{thread:offlineThread(local.row)});
+      const displaced=messageNodes(tail.slice(0,offset),{},{thread:offlineThread(local.row),prior:pages.rows});
       appendRows(displaced);
     }
     $("previous").hidden=!$("previous").childElementCount;

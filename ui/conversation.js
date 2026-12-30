@@ -1403,10 +1403,10 @@ function readingInteraction(container){
   const picked=selection&&!selection.isCollapsed&&(container.contains(anchorNode)||container.contains(focusNode));
   const refocus=container.contains(focused)?readingRef(focused):null;
   const expanded=container.querySelectorAll(".steps[open] > .activityLog > :last-child");
-  // Reparenting can also reset the nested scroll position of an open
-  // desktop tool. The phone reads its output in a separate sheet.
+  // Moving a note or an open desktop tool to a previous page can also
+  // reset the scroll position inside the block.
   const scrolled=[];
-  if(!mobile)for(const block of container.querySelectorAll(".record[open] pre")){
+  for(const block of container.querySelectorAll(".note[open] > pre,.record[open] pre")){
     const top=block.scrollTop;
     if(top)scrolled.push([block,top]);
   }
@@ -1791,7 +1791,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   // Scope reuse to one page and one binding. Use position when available.
   // Interactive question cards have their own request-based lifecycle.
   const rows=new Map();
-  const scope=reader||prior?json([thread.session,thread.engine]):null;
+  const scope=reader||prior?json([thread.session??thread.offline?.session,thread.engine]):null;
   function row(event,index,content,render){
     if(!scope){
       const node=render();
@@ -1802,7 +1802,9 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
     const node=render(prior?.get(key));
     if(mobile)node.readPosition=event.position??index;
     prior?.delete(key);
-    rows.set(key,node);
+    // Only plain notes can cross from a saved head into a verified live view.
+    // Rebuild messages, tools and their actions from the authorized snapshot.
+    if(!thread.offline||node.matches(".note"))rows.set(key,node);
     return node;
   }
   const expanded=new Set(Array.from(container.querySelectorAll("details[open]"),d=>d.dataset.id));

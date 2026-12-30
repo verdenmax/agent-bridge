@@ -1308,10 +1308,14 @@ async def check_composer(page):
             const block=$("messages").querySelector(".note pre"),position=mark(block);
             if(!$("flow").hidden||!visibleWithin(position,block)||!visibleWithin(position,reader)||
                $("latest").hidden||pick&&selection.toString()!==needle)throw Error("lost the plan being read");
+            const top=block.scrollTop;
+            draw({before:4,events:[snapshot.events.at(-1)]});
+            if(!top||!$("previous").contains(block)||block.scrollTop!==top)
+              throw Error("moving the plan to an earlier page reset its scroll position");
             selection.removeAllRanges();$("latest").click();
             await tick(stream,{parts:[{...output,text:plain}]});
             if(!atTail(reader))throw Error("a plan prevented returning to the latest output");
-            renderFlow([]);
+            renderFlow([]);resetPages();
           }
           const formula="$$"+"x+".repeat(60)+"1$$";
           const equation=lines.map((s,i)=>i%5?s:"### "+s).join("\\n")+"\\n"+formula;
@@ -2869,6 +2873,7 @@ async def offline_history(b,link):
     def trace():
         for i in range(170):
             if i==169:
+                yield json.dumps(dict(type="response_item",payload=dict(type="reasoning",summary=[dict(text="Notes for review")])))
                 for part in [dict(type="function_call",name="exec_command",arguments='{"cmd":"pwd"}'),
                              dict(type="function_call_output",output="local tool result")]:
                     yield json.dumps(dict(type="response_item",payload=dict(part,call_id="local")))
@@ -3110,6 +3115,9 @@ async def offline_history(b,link):
             await expect(app.locator("#scroll")).to_be_focused()
             await expect(app.locator("#live")).to_have_text("离线只读")
             await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            summary=app.locator("#messages .note")
+            await summary.locator("summary").click()
+            await expect(summary.locator("pre")).to_be_visible()
             tool=app.locator("#messages .savedTool")
             await tool.locator("summary").click()
             await expect(tool.locator(".callBox")).to_contain_text("local tool result")
@@ -3141,6 +3149,8 @@ async def offline_history(b,link):
             await app.locator("#fileClose").click()
             await app.wait_for_function("id=>online&&current?.session===id&&!!snapshot",arg=session)
             await expect(anchor).to_be_in_viewport()
+            await expect(summary.locator("pre")).to_be_visible()
+            await expect(tool).to_have_count(0)
             assert not writes
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
