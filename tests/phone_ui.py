@@ -739,6 +739,8 @@ class Device:
             await page.get_by_role("switch",name="后台审批提醒",checked=True).click()
             await expect(page.locator(".noticeSettings .settingsAccess")).to_have_text("后台审批提醒已关闭。")
             assert not store["enabled"]
+            # The host has not answered yet. Don't tell the user to change permissions.
+            await expect(page.locator(".noticeHelp")).to_be_hidden()
         finally:
             self.scope_gate.set()
             self.scope_gate=None
@@ -1260,9 +1262,13 @@ class Device:
             # An offline host must not hide a failed local read or its retry.
             retry=page.get_by_role("button",name="重试读取后台提醒")
             await expect(retry).to_be_visible()
+            quota=page.locator("#quotaSettings")
+            position=await quota.evaluate("row=>row.offsetTop")
             self.notice_read_failure=False
             await retry.click()
             await expect(page.locator(".noticeSettings .settingsAccess")).to_have_text("后台审批提醒已关闭。")
+            await expect(page.locator(".noticeHelp [role=status]")).to_contain_text("连接电脑")
+            assert abs(await quota.evaluate("row=>row.offsetTop")-position)<=1
             # An offline settings read must not delay the next roster check.
             reads=self.scope_reads
             await page.get_by_text("连接详情",exact=True).click()

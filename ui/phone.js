@@ -979,7 +979,7 @@ const phone=(()=>{
           isConnecting()?"正在核对电脑权限…":"暂时无法核对电脑权限。";
         if(!access.isConnected)replaceSetting(options.firstElementChild,access);
       }
-      allowAlerts?.(!!(value?.write&&value.decide));
+      allowAlerts?.(value?!!(value.write&&value.decide):null);
     }
     let result;
     // A scope read started offline could hold up the next successful roster.
@@ -995,8 +995,18 @@ const phone=(()=>{
     const state=settingStatus("bell","正在检查后台提醒…"),panel=el("div");
     const help=el("div",null,"noticeHelp");
     const note="切换电脑后需重新开启。",hint=el("p",note);
-    const codex="已有 Codex 终端还需开启「接收审批与提问」。",detail=el("p",codex);
-    help.append(hint,detail);
+    const codex=el("p","已有 Codex 终端还需开启「接收审批与提问」。");
+    const grant=el("p","允许发送消息和处理审批后，可在这里开启提醒。");
+    const retry=el("p","重试只核对本机状态，不会开启或关闭提醒。");
+    // Android can answer before or after the grant. Reserve the help
+    // space, but do not infer a rejected permission from a pending read.
+    help.style.visibility="hidden";
+    help.append(hint,codex,grant,retry);
+    function explain(action,reason){
+      syncPlainText(hint,action);
+      for(const line of [codex,grant,retry])line.style.visibility=line===reason?"":"hidden";
+      help.style.visibility="";
+    }
     let enabled,revision=0,changing=false,allowed;
     const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
     // Keep the resume listener attached while the grant is unavailable.
@@ -1011,9 +1021,10 @@ const phone=(()=>{
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
-      help.hidden=detail.hidden=false;
-      hint.textContent=enabled||allowed?note:"请在电脑上核对手机授权。";
-      detail.textContent=enabled||allowed?codex:"允许发送消息和处理审批后，可在这里开启提醒。";
+      help.hidden=false;
+      if(enabled||allowed)explain(note,codex);
+      else if(allowed===undefined)help.style.visibility="hidden";
+      else explain(allowed===false?"请在电脑上核对手机授权。":"连接电脑后可核对权限。",grant);
       if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
       if(!enabled&&!allowed)return present("后台审批提醒已关闭。");
       toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
@@ -1038,10 +1049,9 @@ const phone=(()=>{
         if(!active()||id!==revision)return;
         enabled=undefined;
         help.hidden=e.message==="APP_UNSUPPORTED";
-        detail.hidden=true;
         toggle.removeAttribute("role");toggle.removeAttribute("aria-checked");
         toggle.replaceChildren(icon("bell"),"重试读取后台提醒");
-        hint.textContent="暂时无法读取后台提醒状态。";
+        explain("暂时无法读取后台提醒状态。",retry);
         present(help.hidden?"请更新应用以使用后台提醒。":null);
       }finally{if(id===revision)toggle.removeAttribute("aria-disabled");}
     }

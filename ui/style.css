@@ -1238,7 +1238,9 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 .noticeSwitch:after{content:"";height:17px;width:17px;border-radius:50%;background:var(--surface)}
 [aria-checked=true] .noticeSwitch{background:var(--green);justify-content:flex-end}
 .mobile .settingsPage #dialogBody .noticeHelp p{margin:0 18px 4px 53px;font-size:13px}
-.mobile .noticeHelp{padding-bottom:10px}
+.mobile .noticeHelp{display:grid;grid-template-columns:minmax(0,1fr);padding-bottom:10px}
+/* Reserve the longest wrapped explanation without measuring on every check. */
+.mobile .noticeHelp p:not(:first-child){grid-area:2/1}
 .mobile .wide{min-height:48px;border-radius:24px}
 .mobile .quiet:active,.mobile .entry:active,.mobile .drawerFiles:active{background:var(--hot)}
 @media(prefers-reduced-motion:reduce){#modal.navDrawer[open],#modal.navDrawer .drawerHint,.taskLoading{animation:none}}
