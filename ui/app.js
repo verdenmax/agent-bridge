@@ -712,6 +712,12 @@ function settingsModal(...args){
   modal(...args);
   $("modal").classList.add("settingsPage");
 }
+// Keep the title and navigation available while a desktop report changes size.
+function settingsReport(title,back,...children){
+  settingsModal(title,...children);
+  $("modal").classList.add("settingsReport");
+  parentPage(back);
+}
 // A nested settings page can be taller than the keyboard viewport on return.
 function restoreSetting(item,top){
   $("dialogBody").scrollTop=top;
@@ -738,7 +744,7 @@ function modal(title,...children) {
   parentPage(null);
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet","liveTool","taskEditor","navDrawer","settingsPage","quotaPage","fileBrowser");
+  $("modal").classList.remove("toolSheet","liveTool","taskEditor","navDrawer","settingsPage","settingsReport","quotaPage","fileBrowser");
   // A new page clears transient feedback. Live updates on this page keep it.
   $("modal").querySelectorAll(":scope > .toast").forEach(tip=>tip.remove());
   // The phone drawer owns a header action outside the replaceable body.
@@ -4579,7 +4585,7 @@ function installationText(name,info,standalone=true){
 // the same reads. Only an explicit WSL request may start a distribution.
 let checkingInstallations,checkingWsl;
 function engineSettings(){
-  const list=el("div"),wsl=el("div");
+  const list=el("div",null,"cliReport"),wsl=el("div");
   const active=()=>$("modal").open&&list.isConnected;
   async function inspect(){
     checkingInstallations??=rpc("engine_check").then(result=>{
@@ -4650,9 +4656,8 @@ function engineSettings(){
     try{await inspect();}catch(e){if(active())list.textContent=failure(e);}
   });
   retry.id="recheckEngines";scan.id="checkWsl";
-  modal("引擎检测",el("p","仅检查这台电脑上的 CLI 安装位置。登录状态和模型可用性在使用时确认。"),list,retry,
+  settingsReport("引擎检测",desktopSettings,el("p","仅检查这台电脑上的 CLI 安装位置。登录状态和模型可用性在使用时确认。"),list,retry,
     ...(about?.windows?[el("p","也可检查 WSL 中的 CLI。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
-  parentPage(desktopSettings);
   retry.click();
   if(checkingWsl&&about?.windows)scan.click();
 }
@@ -4859,8 +4864,7 @@ const desktopUpdates=(()=>{
     const visit=githubLink("GitHub 发布页",releases);
     const foot=el("div",null,"releaseFoot");foot.append(visit,again);
     card.append(mark,heading,el("p","当前版本 · "+buildLabel()),status,details);
-    settingsModal("应用更新",card,foot);
-    parentPage(desktopSettings);
+    settingsReport("应用更新",desktopSettings,card,foot);
     function show(result){
       const {available,latest,download,release,size,checksums}=result;
       heading.textContent=available?"发现新版本 "+latest:latest===result.version?"已是最新版本":"当前版本高于已发布版本";

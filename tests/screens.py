@@ -214,6 +214,12 @@ async def check_web_settings(pc, capture):
         await expect(entry).to_be_focused()
         await entry.click()
         await expect(retry).to_be_disabled()
+        # A short status and a full result share one set of navigation targets.
+        async def targets():
+            return await pc.evaluate("""()=>["close","recheckUpdate"].map(id=>{
+              const r=$(id).getBoundingClientRect();return [r.x,r.y];
+            })""")
+        checking=await targets()
         releases_link=pc.locator(".releaseFoot a")
         await releases_link.focus()
         finish.set()
@@ -228,6 +234,7 @@ async def check_web_settings(pc, capture):
         await expect(link).to_have_attribute("href",root+package)
         await expect(link).to_have_attribute("rel","noopener noreferrer")
         await expect(status.locator("a").last).to_have_attribute("href",root+"SHA256SUMS.txt")
+        assert await targets()==checking
         await capture(pc,"web-update")
         await retry.click()
         await expect(status).to_contain_text("已是最新版本")

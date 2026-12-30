@@ -723,8 +723,7 @@ const phoneAccess=(()=>{
     const pending=changing;
     const loading=el("p",pending?.label||(confirming.size?"正在确认配对…":"正在读取设备…"));
     loading.setAttribute("role","status");
-    modal("已配对设备",loading);
-    parentPage(desktopSettings);
+    settingsReport("已配对设备",desktopSettings,loading);
     try{
       if(pending){
         pending.reader=loading;

@@ -2170,7 +2170,19 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
 @media(hover:hover){
   body:not(.mobile) .settingsPage :is(a.settingsItem,button.settingsItem:enabled):hover{background:var(--chip-hover)}
 }
-#modal.settingsPage #dialogBody:has(.desktopRelease){display:flex;flex-direction:column}
+/* Anchor reports by their top edge. Device and relay lists can grow downward
+   without moving Back or Close. The two retry pages also reserve their footer. */
+#modal.settingsReport{
+  --report-size:min(35rem,90dvh);
+  inset-block:calc((100dvh - var(--report-size)) / 2) auto;
+  margin-block:0;min-height:min(15rem,var(--report-size));max-height:calc((90dvh + var(--report-size)) / 2)
+}
+#modal.settingsReport:has(.desktopRelease,#recheckEngines){height:var(--report-size)}
+#modal.settingsReport #dialogBody:has(.desktopRelease,#recheckEngines){
+  flex:auto;display:flex;flex-direction:column
+}
+#modal.settingsReport #dialogBody:has(#recheckEngines)>*{flex-shrink:0}
+#modal.settingsReport :is(.cliReport,.desktopRelease){flex-grow:1}
 .desktopRelease{min-height:4em;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:25px 18px 19px;text-align:center;border-radius:17px;background:var(--bg);overflow-wrap:anywhere}
 .desktopRelease i{display:inline-grid;place-items:center;width:46px;height:46px;background:var(--pale);color:var(--accent);border-radius:50%}
 .desktopRelease i svg{width:23px;height:23px}

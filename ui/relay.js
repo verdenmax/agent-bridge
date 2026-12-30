@@ -181,7 +181,7 @@ const relayUI=(()=>{
     memberPages=[];selectedMember=null;
     const panel=el("div",null,"relayPanel");
     panel.append(loading(pendingMode?"正在更新中继连接…":"正在读取中继连接…"));
-    page("网络与中继",desktopSettings,panel);
+    settingsReport("网络与中继",desktopSettings,panel);
     try{
       if(pendingMode){
         await pendingMode.catch(()=>{});
@@ -225,7 +225,7 @@ const relayUI=(()=>{
     memberPages=pages;
     const after=pages.at(-1);
     const list=el("div",null,"relayPanel");
-    page("中继管理",settings,list);
+    settingsReport("中继管理",settings,list);
     try{
       if(pendingChange){
         list.textContent="正在等待上一次操作完成…";
