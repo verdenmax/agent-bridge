@@ -80,7 +80,6 @@ Object.assign(errors,{
   CODEX_EXITED:"Codex 进程提前退出，消息未发送。请在电脑上检查 Codex 能否正常启动。",
   CODEX_OPEN_TIMEOUT:"Codex 在 18 秒内未能建立会话，消息未发送。请检查电脑上的 Codex 能否正常启动。",
   CODEX_OUTPUT_CLOSED:"Codex 在启动时关闭了输出，消息未发送。",
-  BAD_PERMISSION:"当前会话没有这种权限模式，请重新选择。",
   CLAUDE_INIT_FAILED:"Claude Code 初始化失败，消息未发送。请检查电脑上的 CLI 和连接。",
   CLAUDE_AUTH_REQUIRED:"Claude Code 需要登录，消息未发送。请在电脑上登录后重试。",
   CLAUDE_INIT_TIMEOUT:"Claude Code 初始化超时，消息未发送。请稍后重试。",
@@ -1634,9 +1633,10 @@ function outgoingReview(){
 }
 function historyDraftFree(session){
   const r=attempts.get(session);
-  // A refused resume never acquired a binding. A pending status check,
-  // by contrast, still owns the original draft.
-  return !busy.has(session)&&(!r||r.session===session&&r.rejection&&!r.check&&!r.accepted&&
+  // A pending resume owns the original draft. A fork (even one awaiting
+  // a status check) and a refused resume never acquire that binding.
+  return (!busy.has(session)||branching.has(session))&&
+    (!r||r.session===session&&(r.fork||r.rejection&&!r.check&&!r.accepted)&&
     !r.resumeTarget&&!r.draftSource&&!r.outgoing&&!r.missingAttachments&&!r.unsent?.length);
 }
 function historyDraftProof(session){
@@ -1875,7 +1875,7 @@ function controls(){
     $("forkWriter").hidden=!canBranch(current);
     $("forkWriter").disabled=!ready||branchBlocked(current);
     const pending=pendingBranch(current);
-    syncPlainText($("forkWriter"),branching===version?"正在创建…":pending?"核对分支":"分支对话");
+    syncPlainText($("forkWriter"),branching.has(current.session)?"正在创建…":pending?"核对分支":"分支对话");
     $("forkWriter").title=pending?"核对上一次创建分支的结果":"复制已保存的对话，原会话保持不变";
   }else if(!writerBusy(current,snapshot))rechecked=null;
   $("reviewer").hidden=!has("reviewer")||active;
@@ -2524,15 +2524,25 @@ function mainDraftBusy(session){
   const pending=attempts.get(session);
   return !(dispatching.has(pending)&&(pending.followup||pending.op==="interrupt"));
 }
-function keepDraftModel(row,text){
+// A fork locks edits while we wait, but never submits the source draft.
+function submittingDraft(session){
+  return mainDraftBusy(session)&&!branching.has(session);
+}
+function draftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
-  draftModels.delete(row.session);
-  if(!text||!model||catalog?.write===false||mainDraftBusy(row.session))return;
-  draftModels.set(row.session,{text,model,effort,rejectedSelection,ref:row.thread_ref||null,engine:row.engine,project:row.project});
+  if(text&&model&&catalog?.write!==false)
+    return {text,model,effort,rejectedSelection,ref:row.thread_ref||null,engine:row.engine,project:row.project};
+}
+function keepDraftModel(row,text){
+  saveDraftModel(row.session,!submittingDraft(row.session)&&draftModel(row,text));
+}
+function saveDraftModel(session,choice){
+  draftModels.delete(session);
+  if(!choice)return;
+  draftModels.set(session,choice);
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
-function restoreDraftModel(row,text){
-  const choice=draftModels.get(row.session);
+function restoreDraftModel(row,text,choice=draftModels.get(row.session)){
   draftModels.delete(row.session);
   if(!choice||choice.text!==text||choice.engine!==row.engine||choice.project!==row.project||
      !sameDraftThread(choice.ref,row)||catalog?.write===false)return;
@@ -2548,7 +2558,7 @@ function showDraftChoice(choice){
   efforts(level,modelOptions,model,effort);
   if(effort&&!level.value)level.add(new Option(effort,effort,false,true));
 }
-function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false}={}){
+function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false,forked=false}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
@@ -2568,12 +2578,12 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   messageFiles.reset({keepFiles:!!row});
   retireReaders();
   const id=++version;
+  const forkFiles=forked&&row.actions.includes("upload")&&selected.length?selected:null;
   if(current){
     if((row||browsing)&&catalog?.write!==false)keepAnswers();
     const draft=firstDraft||$("text").value;
     if((row||browsing)&&!resuming)keepDraftModel(current,draft);
-    // A pending upload or fork owns its files until that operation settles.
-    if((row||browsing)&&row?.session!==current.session&&selected.length&&!mainDraftBusy(current.session))
+    if((row||browsing)&&row?.session!==current.session&&selected.length&&!forkFiles&&!submittingDraft(current.session))
       flash("返回时请重选附件",$("shell"));
     saveEditorDraft(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
@@ -2614,6 +2624,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   withdrawnReview=saved?.warning||"";
   $("model").replaceChildren(new Option("默认模型",""));
   if(row&&!initialText&&!resuming)restoreDraftModel(row,$("text").value);
+  if(forkFiles){selected=forkFiles;renderFiles();}
   syncOutgoing();
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
@@ -3515,7 +3526,7 @@ function retireOfferedModels(offered){
   installModels([]);modelReadFailed=version;
   return true;
 }
-function finishOutgoing(r,late=false){
+function finishOutgoing(r,late=false,lockedChoice){
   const draft=r.outgoing;
   if(!draft||r.generation!==cycle)return;
   const here=attempts.get(current?.session)===r;
@@ -3551,6 +3562,7 @@ function finishOutgoing(r,late=false){
       keepUnsent(attempts.get(r.session)||r,draft.text,r.followup);
     }else if(here&&!editing){
       if(refused)showDraftChoice({...choice,rejectedSelection:true});
+      else if(lockedChoice)restoreDraftModel(current,draft.text,lockedChoice);
       if(draft.warning&&(draft.text||selected.length))withdrawnReview=draft.warning;
       $("text").value=draft.text;resize();
       // An archive can still list the model the resumed engine refused.
@@ -3571,6 +3583,7 @@ function finishOutgoing(r,late=false){
       keepUnsentForSession(r.session,draft.text,undefined,missing);
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session)){
       saveDraft(r.session,draft.text,draft.warning);
+      if(lockedChoice)saveDraftModel(r.session,lockedChoice);
       // A definite refusal may arrive after leaving the original editor.
       if(draft.proof?.session===r.session&&historyDraftFree(r.session))
         drafts.get(r.session).history=draft.proof;
@@ -3714,6 +3727,7 @@ async function submit(op,reply){
     args[key]=$("reviewer").value;
   }
   if(args.model&&$("effort").value)args.effort=$("effort").value;
+  const sentChoice=args.model&&draftModel(source,text);
   // Desktop Enter temporarily disables this editor. Keep keyboard focus on
   // the reader unless the user moves elsewhere before the watch or rejection.
   const returnToDraft=!mobile&&source.state==="history"&&document.activeElement===$("text");
@@ -3742,7 +3756,12 @@ async function submit(op,reply){
       if(args.permission||args.reviewer){$("reviewer").value="";withdrawnReview="";}
       if(args.model===$("model").value)clearModelChoice();
     }
-    finishOutgoing(r,guard!==version);
+    // A late writer refusal leaves the original message unsent. Never move
+    // its model onto a resumed binding or a draft under a different grant.
+    const late=guard!==version;
+    const lockedChoice=late&&r.rejection==="WRITER_BUSY"&&source.session===r.session&&
+      writeAtStart===writeRevision&&grant===catalog?.grant_revision&&sentChoice;
+    finishOutgoing(r,late,lockedChoice);
     if(r.accepted&&currentFollowup(r))draw(snapshot);
     if(returnToDraft&&guard===version)keyboardTask=version;
     controls();
@@ -4397,7 +4416,7 @@ if(!mobile)$("disconnect").onclick=desktopSettings;
 // previous binding's drafts, prompts or unconfirmed command identities.
 function clearWorkspaceMemory(){
   messageActions.stop();
-  dispatching.clear();
+  dispatching.clear();branching.clear();
   singleSession=null;
   railFilter.depth=0;
   closedDrafts.clear();unlistedCreations.clear();$("taskCheck").hidden=true;
@@ -6589,7 +6608,8 @@ async function readTranscript(row,stale){
 }
 // The account index may lag a completed watch by one cache interval. Use the
 // newer observation for both the promoted row and its ordinary history entry.
-let rechecked=null,checkingWriter=null,branching=null;
+let rechecked=null,checkingWriter=null;
+const branching=new Set();
 function writerBusy(row,page){
   if(!["codex","antigravity"].includes(row?.engine)||!page||mobile&&!catalog?.write)return false;
   if(row.state!=="history")return row.readonly_reason==="WRITER_BUSY";
@@ -6661,7 +6681,7 @@ async function branchChat(confirmed){
     return;
   }
   const session=row.session;
-  busy.add(session);branching=id;controls();
+  busy.add(session);branching.add(session);controls();
   try{
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
       r=>{
@@ -6671,14 +6691,12 @@ async function branchChat(confirmed){
     if(!child||id!==version)return;
     if(!child.session||!child.actions)throw Error(child.detail||"STALE_BINDING");
     // A fork carries only an editable local draft.
-    const files=selected.slice();
     saveEditorDraft(child.session,$("text").value);
-    select(child);
-    if(files.length&&child.actions.includes("upload")){selected=files;renderFiles();}
+    select(child,{forked:true});
     resize();
   }catch(err){if(id===version)banner(failure(err));}
   finally{
-    if(generation===cycle){busy.delete(session);branching=null;controls();refresh();}
+    if(generation===cycle){busy.delete(session);branching.delete(session);controls();refresh();}
   }
 }
 $("forkWriter").onclick=()=>branchChat();

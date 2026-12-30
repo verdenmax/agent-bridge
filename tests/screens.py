@@ -960,17 +960,38 @@ async def check_project_models(b,link,browser):
         await page.evaluate("refresh()")
         assert await page.evaluate("modelOptions.map(m=>m.id)")==["gpt-5.7"]
         assert requests==[{"op":"catalog","project":str(other)}]
-        await page.locator("#roster .entry,#recent .entry").filter(has_not_text="跨项目续聊").first.click()
-        await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
-        await expect(page.locator("#draftError")).to_have_attribute("role","status")
-        await expect(page.locator("#send")).to_be_disabled()
-        assert requests==[{"op":"catalog","project":str(other)}]
-        await picker.click()
-        await expect(page.locator("#effortRange")).to_be_visible()
-        await page.keyboard.press("Escape")
-        await expect(page.locator("#effort")).to_have_value("xhigh")
-        await expect(page.locator("#send")).to_be_enabled()
-        await expect(page.locator("#text")).to_have_value("保留草稿")
+        # Neither a pending fork nor a refused resume consumes the original
+        # draft. Hold just that command until a different task is visible.
+        for action in ("fork","resume"):
+            requests.clear()
+            await page.evaluate("""action=>{
+              if(action==="fork")addFiles([new File(["note"],"draft.txt")]);
+              const call=rpc;
+              try{
+                rpc=(op,args)=>new Promise(resolve=>{
+                  if(op!=="create"||args[action]!==current.session)throw Error("unexpected write");
+                  window.refuseCreate=()=>resolve({state:"rejected",detail:"WRITER_BUSY"});
+                });
+                window.pendingCreate=action==="fork"?branchChat():submit("send");
+                if(action==="fork"&&!historyDraftProof(current.session))throw Error("fork blocked draft recovery");
+              }finally{rpc=call;}
+            }""",action)
+            if action=="fork":await expect(page.get_by_label("移除 draft.txt")).to_be_disabled()
+            await page.locator("#roster .entry,#recent .entry").filter(has_not_text="跨项目续聊").first.click()
+            if action=="fork":await expect(page.locator("#shell>.toast")).to_have_text("返回时请重选附件")
+            await page.evaluate("()=>{refuseCreate();return pendingCreate;}")
+            await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
+            if action=="resume":await expect(page.locator("#receipt")).to_contain_text("消息未发送")
+            await expect(page.locator("#attachments")).to_be_hidden()
+            await expect(page.locator("#draftError")).to_have_attribute("role","status")
+            await expect(page.locator("#send")).to_be_disabled()
+            assert not requests
+            await picker.click()
+            await expect(page.locator("#effortRange")).to_be_visible()
+            await page.keyboard.press("Escape")
+            await expect(page.locator("#effort")).to_have_value("xhigh")
+            await expect(page.locator("#send")).to_be_enabled()
+            await expect(page.locator("#text")).to_have_value("保留草稿")
         await page.evaluate('catalog.installations.antigravity={status:"not_found",sources:[],platform:"unix"}')
         await page.locator("#new").click()
         project,model,go=map(page.locator,("#taskProject","#taskModel","#startTask"))
@@ -2719,6 +2740,16 @@ async def check_composer(page):
           // the original create unresolved. A held check must not create again.
           const fork=$("forkWriter"),branchCalls=[],call=rpc;
           try{
+            // A late response from another task must leave this fork pending.
+            const source=current,held=[],refused={state:"rejected",detail:"BUSY"};
+            rpc=()=>new Promise(resolve=>held.push(resolve));
+            current={...task,session:"also-occupied",readonly_reason:"WRITER_BUSY",actions:["history","fork"]};
+            const other=branchChat();
+            current=source;
+            const pending=branchChat();
+            held[0](refused);await other;
+            if(!fork.disabled||fork.textContent!=="正在创建…")throw Error("unrelated fork cleared progress");
+            held[1](refused);await pending;banner("");
             rpc=async(op,{id})=>{
               branchCalls.push({op,id});
               return op==="create"?{session:"partial"}:{state:"accepted",detail:branchCalls.length===3?"child":null};
