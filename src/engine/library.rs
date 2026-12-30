@@ -1099,13 +1099,12 @@ impl Verifying {
     }
 }
 type CachedIndex = Option<(Instant, Arc<Index>)>;
-type SavedIndex = Arc<Vec<agy::saved::Saved>>;
 #[derive(Clone, Default)]
 pub struct Library {
     files: Arc<Mutex<CachedIndex>>,
     // The single writer owns the snapshot only while checking prefixes.
     verifying: tokio::sync::watch::Sender<Weak<Verifying>>,
-    saved: Arc<Mutex<Option<(Instant, SavedIndex)>>>,
+    saved: agy::saved::Directory,
 }
 #[derive(Default)]
 pub struct Pins {
@@ -1113,29 +1112,6 @@ pub struct Pins {
     pub writable: bool,
 }
 impl Library {
-    // The ACP account directory is independent of local transcript indexing.
-    // Coalesce polls and bound discovery failure, including missing credentials.
-    async fn saved_rows(&self, cfg: &Config, refresh: bool) -> Result<SavedIndex> {
-        let mut cache = self.saved.lock().await;
-        if !refresh
-            && let Some((at, rows)) = &*cache
-            && at.elapsed() < Duration::from_secs(45)
-        {
-            return Ok(rows.clone());
-        }
-        let result = tokio::time::timeout(
-            Duration::from_secs(if refresh { 6 } else { 2 }),
-            agy::saved::directory(cfg),
-        )
-        .await
-        .context("TIMEOUT")
-        .and_then(|v| v)
-        .map(Arc::new);
-        if result.is_ok() || !refresh {
-            *cache = Some((Instant::now(), result.as_ref().cloned().unwrap_or_default()));
-        }
-        result
-    }
     pub async fn saved_record(
         &self,
         cfg: &Config,
@@ -1143,7 +1119,7 @@ impl Library {
         machine: bool,
         refresh: bool,
     ) -> Result<agy::saved::Saved> {
-        let rows = self.saved_rows(cfg, refresh).await?;
+        let rows = self.saved.verified(cfg, refresh).await?;
         let row = rows.iter().find(|r| r.key == key).context("NO_HISTORY")?;
         row.config(cfg, machine)?;
         Ok(row.clone())
@@ -1357,7 +1333,7 @@ impl Library {
         engine: &str,
     ) -> Option<Value> {
         if engine == "antigravity" {
-            let rows = self.saved_rows(cfg, true).await.ok()?;
+            let rows = self.saved.verified(cfg, true).await.ok()?;
             let entry = rows
                 .iter()
                 .find(|r| r.project == project && binding("ref", engine, &r.id) == reference)?;
@@ -1589,11 +1565,7 @@ impl Library {
             .map(|e| PathBuf::from(&e.project))
             .filter(|p| p.is_absolute())
             .collect();
-        if let Ok(cache) = self.saved.try_lock()
-            && let Some((_, rows)) = &*cache
-        {
-            projects.extend(rows.iter().map(|r| r.project.clone()));
-        }
+        projects.extend(self.saved.cached().iter().map(|r| r.project.clone()));
         Ok(projects)
     }
     pub async fn run(
@@ -1612,8 +1584,16 @@ impl Library {
                 query,
                 sort,
                 offset,
+                defer_acp,
             } => {
-                let data = self.entries(cfg, false).await?;
+                let (data, (saved, issue)) = tokio::join!(self.entries(cfg, false), async {
+                    if parent.is_none() {
+                        self.saved.list(cfg, *defer_acp).await
+                    } else {
+                        Default::default()
+                    }
+                });
+                let data = data?;
                 let parents = data
                     .values()
                     .filter(|e| {
@@ -1623,11 +1603,6 @@ impl Library {
                     })
                     .map(|e| (e.reference.as_str(), e.project.as_str()))
                     .collect::<BTreeSet<_>>();
-                let saved = if parent.is_none() {
-                    self.saved_rows(cfg, false).await.unwrap_or_default()
-                } else {
-                    Default::default()
-                };
                 let acp: Vec<_> = saved
                     .iter()
                     .filter(|r| limit.is_none_or(|p| p == r.project))
@@ -1732,7 +1707,10 @@ impl Library {
                         .map(|e| (&e.key, e.stamp, e.known_title(), e.archived))
                         .collect::<Vec<_>>();
                     items.sort_unstable();
-                    result["items_revision"] = json!(digest(serde_json::to_vec(&items)?));
+                    result["items_revision"] = json!(digest(serde_json::to_vec(&(&items, issue))?));
+                    if let Some(issue) = issue {
+                        result["antigravity_history"] = json!(issue);
+                    }
                 }
                 if parent.is_some() {
                     result["agent_running"] = json!(

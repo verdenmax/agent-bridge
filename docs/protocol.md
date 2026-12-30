@@ -38,7 +38,7 @@
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort、if_revision | 保存当前授权范围的默认选项，需工作区写权限。编辑已有值时传入 `catalog.defaults.revision`，如已变化则返回 `STALE_DEFAULTS` 并保留新值。旧主机未返回修订号时省略该字段 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
-| `library` | project、query、sort、offset、parent 可选 | 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
+| `library` | project、query、sort、offset、parent、defer_acp 可选 | `catalog` 返回 `defer_acp=true` 时，列表可传同名参数在后台更新 ACP。`antigravity_history` 的 pending 表示读取中，stale 表示保留上次快照，retrying 表示暂时没有可用快照，unavailable 表示缺少引擎、登录或协议支持。完成后省略此字段。 需工作区，按目录筛选，全量排序后每页 60 条。sort 支持 recent、oldest、title、project。query 按浏览器上限接受 256 个 UTF-16 码元，可匹配标题、项目、引擎名称和可见会话 ID |
 | `transcript` | session，before、event_base 和 tail_messages 可选 | 单会话可读该运行绑定的历史页。读取 log 需工作区授权。before 取上次返回值 |
 | `outline` | session，可选 --before、--query | 按 transcript 授权读取一页用户输入的短摘要。返回 items、before。query 匹配本页可见正文，忽略大小写。 |
 | `around` | session、target，可选 --before | 在原页再次核实授权和消息，返回 events、index、before。target 从 outline 取得。 |

@@ -1358,12 +1358,30 @@ async def acp_history(root):
     env={"HOME":str(root),"PATH":str(fixture_path(root)),"TMPDIR":str(root),"LANG":"C.UTF-8","USER":"tester"}
     (root/"acp-startup").write_text("archive")
     async with Bridge(env,root,root/"state",("--network","direct")) as b:
+        slow=root/"slow-directory"
+        slow.touch()
+        partial=await b.call("library","--defer-acp")
+        assert not partial["items"] and partial["antigravity_history"]=="pending",partial
         row,=(await b.call("library","--project",str(root),"--query","Archived"))["items"]
+        slow.unlink()
         key=row["session"]
         assert row["can_resume"] and row["can_fork"] and row["engine"]=="antigravity"
         assert row["title"]=="Archived CLI "+"档"*110+"🌷上海末尾"
         hit,=(await b.call("library","--query","上海末尾"))["items"]
         assert hit["session"]==key
+        # A failed verification cannot authorize a pin or retire the old listing.
+        broken=root/"broken-directory"
+        broken.touch()
+        await b.call("pin",key,"--pinned","true",error="BAD_ACP")
+        stale=await b.call("library")
+        assert stale["antigravity_history"]=="stale" and stale["items"]==[hit],stale
+        broken.unlink()
+        empty=root/"empty-directory"
+        empty.touch()
+        await b.call("transcript",key,error="NO_HISTORY")
+        cleared=await b.call("library")
+        assert not cleared["items"] and "antigravity_history" not in cleared,cleared
+        empty.unlink()
         assert (await b.call("pin",key,"--pinned","true"))["pinned"]
         page=await b.call("transcript",key)
         assert "timestamp" not in page["events"][0]

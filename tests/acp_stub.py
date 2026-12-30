@@ -86,6 +86,15 @@ for line in sys.stdin:
     elif method=="session/list":
         assert mode=="archive"
         if not p:
+            if (home/"slow-directory").exists():
+                import time
+                time.sleep(2.4)
+            if (home/"broken-directory").exists():
+                output(id=key,result={})
+                continue
+            if (home/"empty-directory").exists():
+                output(id=key,result=dict(sessions=[]))
+                continue
             output(id=key,result=dict(sessions=[],nextCursor="page2"))
             continue
         assert p=={"cursor":"page2"}
