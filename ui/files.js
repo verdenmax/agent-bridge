@@ -880,15 +880,24 @@ const messageFiles=(()=>{
     }
     const found=line&&number===line;
     const next=found?text.indexOf("\n",start):-1,end=next<0?text.length:next;
-    const focus=found&&el("mark",text.slice(start,end));
+    // A minified file may be one giant glyph run. Adjacent text nodes
+    // keep native find and selection across boundaries. Never break tabs
+    // or complex scripts, and keep a marked line inside one element.
+    function write(node,from,to){
+      if(from===to)return;
+      const value=text.slice(from,to);
+      if(value.length<=65536||/[^ -~\n]/.test(value))return node.append(value);
+      for(let i=0;i<value.length;i+=8192)node.append(value.slice(i,i+8192));
+    }
+    const focus=found&&el("mark");
+    if(focus)write(focus,start,end);
     function append(node,from,to){
-      if(focus&&from<=start&&(start<to||start===text.length&&to===start))
-        node.append(text.slice(from,start),focus,text.slice(end,to));
-      else node.textContent=text.slice(from,to);
+      if(focus&&from<=start&&(start<to||start===text.length&&to===start)){
+        write(node,from,start);node.append(focus);write(node,end,to);
+      }else write(node,from,to);
     }
     // Keep complete, selectable source text, but only lay out nearby lines.
-    // Bound the node count even for a newline-heavy file. A single line is
-    // never split, so tabs, blank lines and the target mark stay intact.
+    // Group only on line boundaries, retaining blank lines and the target mark.
     if(text.length>65536&&CSS.supports("contain-intrinsic-block-size","auto 1lh")){
       const group=Math.max(128,Math.ceil(text.length/4096));
       for(let from=0,to=0;from<text.length;from=to){

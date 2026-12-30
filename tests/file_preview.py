@@ -751,6 +751,20 @@ async def preview_contract(pc,app,device,capture):
         await expect(source.locator("mark")).to_be_in_viewport()
         assert await source.text_content()=="\n".join(lines)
         await close.click()
+        # Native selection must cross paint boundaries in minified data.
+        compact="0"*8189+"BridgeFindValue"+"1"*65536
+        await show("单行.txt",compact.encode())
+        await expect(source).to_be_visible()
+        assert await source.text_content()==compact
+        assert await source.evaluate("""pre=>{
+          const selection=getSelection();
+          selection.removeAllRanges();
+          selection.collapse(pre,0);
+          const found=window.find("BridgeFindValue")&&selection.toString()==="BridgeFindValue";
+          selection.removeAllRanges();
+          return found;
+        }""")
+        await close.click()
         # A long preview can be a single unwrapped line in source view.
         for name,body in [("折行.html","<p>"+"内容"*900+"</p>"),("折行.md","内容"*900)]:
             await show(name,body.encode())
