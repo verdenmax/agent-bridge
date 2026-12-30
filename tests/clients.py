@@ -482,6 +482,7 @@ async def codex_receipts(b, _link):
     folder = b.project/".codex"/"app-server-control"
     folder.mkdir(parents=True,exist_ok=True)
     thread = dict(id="20000000-0000-4000-8000-000000000001",cwd=str(b.project),source="cli",
+                  createdAt=1767312000,forkedFromId="20000000-0000-4000-8000-000000000002",
                   historyMode="paginated",preview="long",status={"type":"idle"})
     entries = [dict(turnId="old",startedAtMs=1720000000000,
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
@@ -593,6 +594,7 @@ async def codex_receipts(b, _link):
         report=await b.call("quota","codex")
         assert report["source"]=="shared" and report["windows"][0]["remaining"]==64 and not (b.project/"quota-reads").exists()
         row, = await b.call("list")
+        assert row["thread_origin"]==dict(forked=True,created_at=1767312000000)
         latest="completed"
         # A shared daemon has its own cwd. Resolve the target provider without
         # disclosing project settings or changing an existing session.

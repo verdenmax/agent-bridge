@@ -782,6 +782,13 @@ function syncTaskTitle(field,text,cut){
   else if(field.firstElementChild)field.textContent=text;
   else syncPlainText(field,text);
 }
+// This hint is never an identity. A live binding can arrive before the
+// corresponding history page, or a legacy host may lack creation metadata.
+function threadOrigin(row){
+  const origin=row.thread_origin??(!row.local&&row.thread_ref&&namesByThread.get(threadKey(row))?.thread_origin);
+  if(typeof origin?.forked==="boolean"&&Number.isSafeInteger(origin.created_at)&&
+    origin.created_at>0&&origin.created_at<=8640000000000000)return origin;
+}
 function taskMarkers(rows){
   function duplicates(items,key){
     const groups=new Map();
@@ -792,17 +799,33 @@ function taskMarkers(rows){
     }
     return [...groups.values()].filter(group=>group.length>1);
   }
-  // Only format the clock labels of names that would otherwise collide.
   const markers=new Map();
   const name=r=>json([visibleTaskName(taskTitle(r)),r.engine]);
+  const year=new Date().getFullYear();
   for(const group of duplicates(rows,name)){
-    for(const peers of duplicates(group,r=>clockLabel(taskTime(r)))){
-      // Status and time can consume the entire subtitle on a narrow screen.
-      const paths=new Set(peers.map(r=>r.project).filter(Boolean));
-      const places=paths.size>1?projectLabels(paths):null,codes=new Map();
-      for(const same of duplicates(peers,r=>r.project))sessionMarkers(same,codes);
-      for(const r of peers)markers.set(r.session,{place:places?.get(r.project),code:codes.get(r.session)});
+    const paths=new Set(group.map(r=>r.project).filter(Boolean));
+    const places=paths.size>1?projectLabels(paths):null;
+    const hints=new Map(),codes=new Map();
+    for(const peers of duplicates(group,r=>r.project)){
+      // Creation dates don't change with a tool event, a rename or a resume.
+      const days=new Map(),known=[];
+      for(const r of peers){
+        const origin=threadOrigin(r);
+        if(!origin)continue;
+        const date=new Date(origin.created_at);
+        const day=(date.getFullYear()===year?"":date.getFullYear()+"年")+(date.getMonth()+1)+"月"+date.getDate()+"日";
+        days.set(day,(days.get(day)||0)+1);
+        known.push({r,date,day,kind:origin.forked?"分支":"原会话"});
+      }
+      for(const {r,date,day,kind} of known){
+        const time=days.get(day)>1?" "+clocks.time.format(date)+" ":"";
+        hints.set(r,kind+" · "+day+time+"创建");
+      }
+      // Legacy rows may still be distinguishable by their visible timestamp.
+      for(const same of duplicates(peers,r=>hints.get(r)??clockLabel(taskTime(r))))
+        sessionMarkers(same,codes);
     }
+    for(const r of group)markers.set(r.session,{place:places?.get(r.project),code:codes.get(r.session),origin:hints.get(r)});
   }
   const cuts=titleBreaks(rows.map(taskTitle));
   if(cuts.size)for(const r of rows){
@@ -827,8 +850,9 @@ function taskEntries(list,markers,panel){
     const source=r.local?r.source:log?"":connectionSource(r),pinned=r.pinned;
     const shared=panel?.marker(r.session),local=markers.get(r.session);
     const marker=shared?.code||local?.code,place=shared?.place||local?.place;
+    const origin=shared?.origin||local?.origin;
     const cut=local?.cut||shared?.cut;
-    const label=json([marker,place,cut,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
+    const label=json([marker,place,origin,cut,title,state,source,r.project,project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
       // Collision hints share the metadata line. Live updates can add or
@@ -849,15 +873,16 @@ function taskEntries(list,markers,panel){
         syncPlainText(b.taskPlace,place);
       }else if(b.taskPlace){b.taskPlace.remove();b.taskPlace=null;}
       // WebKit also keeps the hit-tested text node during a press.
-      const info=[state,source,!place&&(project||(!log&&names[r.engine]))].filter(Boolean).join(" · ");
+      const info=(origin?[origin,state,r.local&&source]:[state,source,!place&&(project||(!log&&names[r.engine]))]).filter(Boolean).join(" · ");
+      meta.classList.toggle("hasOrigin",!!origin);
       const stamp=clockLabel(time);
       syncTaskTitle(b.querySelector("b"),title,cut);
-      for(const [tag,text] of [[".taskInfo",info],[".taskWhen",stamp&&info?" · "+stamp:stamp]]){
+      for(const [tag,text] of [[".taskInfo",info],[".taskWhen",stamp&&info&&!origin?" · "+stamp:stamp]]){
         const field=b.querySelector(tag);
         if(!field.firstChild)field.textContent=text;
         else if(field.firstChild.data!==text)field.firstChild.data=text;
       }
-      b.title=(log?[title,marker,r.project]:[title,marker,names[r.engine],source,r.project,clockLabel(time,true)]).filter(Boolean).join(" · ");
+      b.title=[title,origin,marker,!log&&names[r.engine],source,r.project,clockLabel(time,true)].filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){
         const pin=el("i",null,"pinMark");

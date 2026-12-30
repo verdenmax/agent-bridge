@@ -24,6 +24,8 @@
 
 ## 命令清单
 
+`list` 和 `library` 的会话项可含 `thread_origin`，其中 `created_at` 为 Unix 毫秒，`forked` 表示是否为分支。它仅供重名提示，不包含父线程标识，不参与会话绑定、授权和排序。缺失时来源未知。
+
 第一列对应 CLI 命令。serve、identity、agy-active、agy-join 和 claude-join 在客户端本地执行。actions 和 action 经本机控制台处理。其他命令的 JSON op 把命令名中的连字符换成下划线。可选字段可省略。服务拒绝不认识的操作与字段。
 
 | 命令 | 参数 | 可用范围及语义 |

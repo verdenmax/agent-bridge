@@ -80,6 +80,7 @@ struct Summary {
     engine: &'static str,
     title: String,
     native_name: Option<NativeName>,
+    thread_origin: Option<ThreadOrigin>,
     stamp: u64,
     can_fork: bool,
     archived: bool,
@@ -132,6 +133,7 @@ impl Summary {
             project: row.project.to_string_lossy().into_owned(),
             title: row.title.clone(),
             native_name: None,
+            thread_origin: None,
             turn: ObservedTurn::Unknown,
             parent: None,
             subagent: false,
@@ -164,6 +166,9 @@ impl Summary {
             "can_resume": self.resumable(), "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         });
+        if let Some(origin) = self.thread_origin {
+            row["thread_origin"] = json!(origin);
+        }
         if self.archived {
             row["archived"] = json!(true);
         }
@@ -440,6 +445,7 @@ fn indexed(
     let mut title = None;
     let mut native = None;
     let mut forked = false;
+    let mut thread_origin = None;
     let mut fork_time = None;
     let mut subagent = false;
     let mut observe = false;
@@ -473,8 +479,18 @@ fn indexed(
                 let spawn = &p["source"]["subagent"]["thread_spawn"];
                 // Internal approval reviews can also carry a parent_thread_id.
                 subagent = p["thread_source"] == "subagent" || spawn.is_object();
+                let created = event_time(&p["timestamp"]).or_else(|| event_time(&v["timestamp"]));
                 if forked || subagent {
-                    fork_time = event_time(&p["timestamp"]).or_else(|| event_time(&v["timestamp"]));
+                    fork_time = created;
+                }
+                // Forks can replay ancestor headers. Use only this rollout's first header.
+                if !subagent && (forked || p["forked_from_id"].is_null()) {
+                    thread_origin = created.and_then(|at| {
+                        Some(ThreadOrigin {
+                            created_at: at.try_into().ok()?,
+                            forked,
+                        })
+                    });
                 }
                 if matches!(
                     p["thread_source"].as_str(),
@@ -622,6 +638,7 @@ fn indexed(
             can_fork: true,
             archived,
             native_name: None,
+            thread_origin,
             title: if subagent {
                 format!(
                     "子 Agent · {}",
@@ -662,6 +679,9 @@ pub struct Origin {
     config: Config,
 }
 impl Origin {
+    pub(super) fn thread_origin(&self) -> Option<ThreadOrigin> {
+        self.entry.thread_origin
+    }
     pub(super) fn title(&self) -> &str {
         self.entry.title()
     }

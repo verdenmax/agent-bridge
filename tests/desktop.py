@@ -664,7 +664,7 @@ async def workspace(b,root,session,other,peer,remote):
     # Codex forks can contain inherited session_meta headers before any user text.
     parent="10000000-0000-4000-8000-000000000002"
     child ="10000000-0000-4000-8000-000000000003"
-    original=log("session_meta",id=parent,cwd=str(root))+log("event_msg",type="user_message",message="parent")
+    original=log("session_meta",id=parent,cwd=str(root),timestamp="2026-01-01T00:00:00Z")+log("event_msg",type="user_message",message="parent")
     (records/"parent.jsonl").write_text(original)
     agent="10000000-0000-4000-8000-000000000004"
     header=log("session_meta",id=agent,cwd=str(root),thread_source="subagent",agent_path="/root/audit",parent_thread_id=parent,forked_from_id=parent,subagent_history_start_ordinal=3)
@@ -680,17 +680,21 @@ async def workspace(b,root,session,other,peer,remote):
         for name in ("spawn_agent","other"):
             f.write(log("response_item",type="function_call",name=name,call_id=name,arguments="{}"))
             f.write(log("response_item",type="function_call_output",call_id=name,output=json.dumps({"agent_id":agent})))
-    (records/"child.jsonl").write_text(log("session_meta",id=child,cwd=str(elsewhere),forked_from_id=parent)+original)
+    (records/"child.jsonl").write_text(log("session_meta",id=child,cwd=str(elsewhere),
+        timestamp="2026-01-02T00:00:00Z",forked_from_id=parent)+original)
     # A resume attempt explicitly refreshes the index.
     await b.call("create","--resume","log-absent","--id","invalidate")
     rows=(await b.call("library","--query","parent"))["items"]
     assert len(rows)==2 and len({r["thread_ref"] for r in rows})==2
     for row in rows:
-        assert row["title"].startswith("分支") == (row["project"]==str(elsewhere))
+        forked=row["project"]==str(elsewhere)
+        assert row["title"].startswith("分支") == forked
+        assert row["thread_origin"]==dict(forked=forked,created_at=1767312000000 if forked else 1767225600000)
         assert not (await b.call("transcript",row["session"])).get("resume_error")
     main=next(r for r in rows if r["project"]==str(root))
     child,=(await b.call("library","--parent",main["thread_ref"]))["items"]
     assert child["subagent"] and not child["can_resume"] and "audit" in child["title"]
+    assert "thread_origin" not in child
     assert child["agent_status"]=="unknown"
     tools=[e for e in (await b.call("transcript",main["session"]))["events"] if e["kind"]=="tool"]
     assert [(e["name"],e["agent_ref"]) for e in tools if "agent_ref" in e]==[("spawn_agent",child["thread_ref"])]
@@ -771,7 +775,7 @@ async def workspace(b,root,session,other,peer,remote):
     desktop=root/".codex"/"sessions"/"desktop.jsonl"
     desktop.parent.mkdir(exist_ok=True)
     desktop_id="10000000-0000-4000-8000-000000000006"
-    data=log("session_meta",id=desktop_id,cwd=str(root),
+    data=log("session_meta",id=desktop_id,cwd=str(root),timestamp="2025-12-31T12:00:00Z",
              source="vscode",originator="Codex Desktop",thread_source="user")
     data+=log("event_msg",type="user_message",message="desktop-active")
     started=log("event_msg",type="task_started",turn_id="first")
@@ -833,7 +837,9 @@ async def workspace(b,root,session,other,peer,remote):
     assert await receipt(answer+marker("turn_aborted","first"))==(None,None)
     # Late native refusal is a rejected write. Neither a fake user turn nor the
     # raw native error belongs in the timeline.
-    binding=(await b.call("create","--resume",row["session"],"--id","late-writer"))["session"]
+    resumed=await b.call("create","--resume",row["session"],"--id","late-writer")
+    binding=resumed["session"]
+    assert resumed["thread_origin"]==row["thread_origin"]==dict(forked=False,created_at=1767182400000)
     prior=await b.call("history",binding)
     message=("send",binding,"unsent draft","--id","writer-race")
     refused=await b.call(*message)

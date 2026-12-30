@@ -122,8 +122,16 @@ pub(super) struct EngineSettings {
 fn setting(value: &Value) -> Option<String> {
     value.as_str().filter(|s| identifier(s)).map(String::from)
 }
+// Display evidence only. Never expose the parent ID or use a hint to route a request.
+#[derive(Clone, Copy, Serialize)]
+struct ThreadOrigin {
+    created_at: u64,
+    forked: bool,
+}
 #[derive(Serialize)]
 pub struct Info {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_origin: Option<ThreadOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -165,6 +173,7 @@ impl Info {
         Self {
             project: None,
             title: None,
+            thread_origin: None,
             updated: None,
             turn_started_at: None,
             reply_at: None,

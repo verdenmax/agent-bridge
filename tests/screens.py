@@ -598,6 +598,31 @@ async def check_running_order(page):
           throw Error("duplicate rows changed task height");
         draw({...left,title:long},ordinary);
         if(tags()||height(left.session)!==expected)throw Error("list jumped when collision cleared");
+        // Identical native titles can survive a fork. Use the creation day,
+        // never a changing activity time, to distinguish these threads.
+        const created=(day,minute=0)=>new Date(new Date().getFullYear(),11,day,14,minute).valueOf();
+        const original={...left,managed:true,actions:["send"],thread_origin:{forked:false,created_at:created(22)}};
+        const branch={...right,managed:true,actions:["send"],thread_origin:{forked:true,created_at:created(26,15)}};
+        const hint=r=>list.querySelector('[data-session="'+r.session+'"] .taskInfo').textContent;
+        draw(original,branch);
+        if(tags()||hint(original)!=="原会话 · 12月22日创建"||hint(branch)!=="分支 · 12月26日创建")
+          throw Error("missing thread origin "+JSON.stringify([tags(),hint(original),hint(branch)]));
+        draw(original,{...branch,updated:Date.now()});
+        if(tags()||hint(branch)!=="分支 · 12月26日创建"||height(branch.session)!==expected)
+          throw Error("activity displaced origin");
+        const sibling={...branch,session:"task-12345678d",thread_origin:{forked:true,created_at:created(26,20)}};
+        draw(original,branch,sibling);
+        if(tags()||!hint(branch).includes("14:15")||!hint(sibling).includes("14:20"))
+          throw Error("same-day forks lost their time");
+        draw(original,branch,{...sibling,thread_origin:branch.thread_origin});
+        if(tags()!=="#12345678b #12345678d"||height(branch.session)!==expected)
+          throw Error("same-minute forks need a stable fallback");
+        const year=new Date().getFullYear()-1;
+        draw(branch,{...sibling,thread_origin:{forked:true,created_at:new Date(year,11,26).valueOf()}});
+        if(tags()||!hint(sibling).includes(year+"年12月26日")||hint(branch).includes("14:15"))
+          throw Error("local date lost the year or retained a redundant clock");
+        draw(original);
+        if(tags()||hint(original).includes("创建"))throw Error("stale creation hint");
         draw(left,{...right,title:"已改名"},other);
         if(tags())throw Error("obsolete task label");
         for(const common of ["同一个项目中多个相似任务的长标题","客户订单导"]){
@@ -2507,6 +2532,7 @@ async def offline_history(b,link):
                     yield json.dumps(dict(type="response_item",payload=dict(part,call_id="local")))
             yield message(i)
     log.write_text(json.dumps({"type":"session_meta","payload":{
+        "timestamp":"2026-01-02T00:00:00Z",
         "cwd":str(b.project),"id":"00000000-0000-4000-8000-000000001111"}})+"\n"+
         "\n".join(trace())+"\n")
     extra=folder/"second.jsonl"
@@ -2630,6 +2656,8 @@ async def offline_history(b,link):
             async with asyncio.timeout(8):
                 while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
             assert not any('"pending"' in data or '"actions"' in data for data in files.values())
+            head=next(r for r in json.loads(files[-1])["rows"] if r["before"] is None)
+            assert head["thread_origin"]==dict(created_at=1767312000000,forked=False)
             # Age just the older page without changing the host or phone clock.
             def age_older(days):
                 book=json.loads(files[-1])
