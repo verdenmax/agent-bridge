@@ -51,10 +51,18 @@ class FileStore:
 
 async def touch_targets(page,selector):
     """Check actual hit boxes, independently of the size of their glyphs."""
-    sizes=await page.locator(selector).evaluate_all("""nodes=>nodes.map(n=>{
+    # A sliding dialog translates both edges independently at fractional
+    # pixels. Measure its final target, keeping the full 48px minimum.
+    sizes=await page.locator(selector).evaluate_all("""async nodes=>{
+      const dialogs=new Set(nodes.map(n=>n.closest("dialog")).filter(Boolean));
+      const moves=[...dialogs].flatMap(d=>d.getAnimations()).filter(a=>
+        a.playState==="running"&&Number.isFinite(a.effect.getComputedTiming().endTime));
+      await Promise.allSettled(moves.map(a=>a.finished));
+      return nodes.map(n=>{
         const r=n.getBoundingClientRect();
         return [n.ariaLabel||n.textContent.slice(0,16),r.width,r.height];
-    })""")
+      });
+    }""")
     assert sizes and all(w>=48 and h>=48 for _,w,h in sizes),sizes
 
 
