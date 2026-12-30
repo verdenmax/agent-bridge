@@ -809,7 +809,18 @@ async def check_project_models(b,link,browser):
         await path.fill(str(other))
         await page.locator("#prompt").fill("first turn")
         assert not requests
+        # Expanding the picker while disconnected defers the project probe.
+        # The recovered roster should release exactly the one read below.
+        async def offline(route):
+            if route.request.post_data_json["op"] in ("list","catalog"):return await route.abort()
+            await route.fallback()
+        await page.route("**/rpc",offline)
+        await page.evaluate("refresh({writerCheck:true})")
         await page.locator(".taskOptions summary").click()
+        await expect(page.locator(".installHint")).to_contain_text("连接恢复")
+        assert not requests
+        await page.unroute("**/rpc",offline)
+        await page.evaluate("refresh({writerCheck:true})")
         await page.locator("#taskPicker").click()
         await page.locator('[data-model="gpt-5.7"]').click()
         await page.locator("#effortRange").press("End")
@@ -7646,7 +7657,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator(".drawerTools button").click()
         await app.locator("#prompt").fill("保留项目和内容")
         await app.locator("#prompt").evaluate("e=>e.setSelectionRange(2,4)")
-        await app.get_by_role("button",name="重新读取任务选项").click()
+        retry_options=app.get_by_role("button",name="重新读取任务选项")
+        await expect(retry_options).to_be_visible()
+        # If a manual retry also loses its connection, resume only the read.
+        store["fail_discovery"]=True
+        await retry_options.click()
+        await expect(retry_options).to_be_visible()
+        device_ui.list_offline=True
+        try:await app.evaluate("refresh({writerCheck:true})")
+        finally:device_ui.list_offline=False
+        await app.evaluate("refresh({writerCheck:true})")
         await expect(app.locator("#taskProject")).to_have_value(other_project)
         await check_editor_reconnect(app)
         assert await app.locator("#prompt").evaluate("e=>e.selectionStart===2&&e.selectionEnd===4")

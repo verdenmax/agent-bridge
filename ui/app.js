@@ -2758,7 +2758,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(reconnect){
       quota.reconnect();
       messageFiles.reconnect();
-      document.querySelector("#modal[open] .filePane .readRetry")?.dispatchEvent(new Event("reconnect"));
+      document.querySelector("#modal[open] :is(.filePane .readRetry,.taskSetup,.taskDefaults)")?.dispatchEvent(new Event("reconnect"));
       if(!mobile&&$("modal").open){
         const error=$("dialogError");
         if(error.textContent===$("refresh")?.dataset.interrupted)error.textContent="";
@@ -4644,13 +4644,13 @@ async function saveDefaults(spec){
 }
 // A form owns a snapshot. Only refresh future forms in the background,
 // never replace this draft or a user-selected project while they type.
-async function taskCatalog(){
+async function taskCatalog(verified=false){
   const cold=catalogAt===null||!catalog?.workspace||!catalog.write||!catalog.harnesses||!catalog.defaults;
   if(cold&&!reusableCatalog())return loadCatalog();
   // Reuse model discovery, but a scope read started before this editor
   // opened may predate a save on another client. Read both in parallel.
   const generation=cycle;
-  await Promise.all([cold&&catalogRequest.promise,queryScope()]);
+  await Promise.all([cold&&catalogRequest.promise,!verified&&queryScope()]);
   if(generation!==cycle||!catalog?.workspace||!catalog.write)throw Error("DENIED");
   if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   if(catalog.acp_revision!==catalogAcp)return loadCatalog(false);
@@ -4925,6 +4925,16 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
   const pending=el("button",settings?"保存默认设置":"创建任务","primary wide");
   pending.disabled=true;
   const open=()=>form.isConnected&&$("modal").open;
+  // Only reuse a phone's reconnect check if it began after this form opened.
+  const openingScope=scopeRead;
+  const resumeOptions=()=>readOptions(mobile&&appliedScope>openingScope);
+  // Each read replaces the last retry. A failure arriving after reconnect
+  // can use the new connection once without waiting for another outage.
+  let resumeRead,connection=0;
+  fields.addEventListener("reconnect",()=>{
+    ++connection;
+    if(!form.disabled)resumeRead?.();
+  });
   // A long project path arriving above a focused prompt could push it
   // behind the keyboard. Keep discovery and retries below the same editor.
   if(!settings)form.append(prompt);
@@ -4944,7 +4954,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     prompt.focus();
   }
   return readOptions();
-  async function readOptions(){
+  async function readOptions(verified=false){
+    const started=connection;
+    resumeRead=null;
     fields.replaceChildren(loading);
     try{
       if(defaultsWrite?.generation===cycle){
@@ -4959,8 +4971,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         await checkingInstallations.catch(()=>{});
         if(!open())return;
       }
+      if(!online&&!isConnecting()){
+        loading.textContent="等待连接后读取任务选项…";
+        resumeRead=resumeOptions;
+        return;
+      }
       loading.textContent="正在读取任务选项…";
-      const data=await taskCatalog();
+      const data=await taskCatalog(verified);
       if(!open())return;
       const update=populate(data);
       // Display warm options immediately. If a background check discovers
@@ -4970,6 +4987,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
     }catch(err){
       if(!open())return;
+      if(connectionInterrupted(err)){
+        if(online&&started!==connection)return resumeOptions();
+        resumeRead=resumeOptions;
+      }
       const error=el("div",failure(err),"problem");
       error.setAttribute("role","alert");
       fields.replaceChildren(error,button("重新读取任务选项","border wide",()=>{
@@ -4997,7 +5018,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const modelLabel=()=>names[h.value]+" · "+trigger.title;
     const summary=()=>{
       trigger.disabled=m.disabled;
-      pickers.label(trigger,options[h.value]||[],m,e);
+      const checking=probe&&preferred().model?preferred():null;
+      pickers.label(trigger,options[h.value]||[],m,e,checking,!!checking);
       title.textContent=section.open?"引擎与模型":modelLabel();
     };
     // A summary is not disabled by its enclosing fieldset.
@@ -5019,11 +5041,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       missing.hidden=!unavailable;
       // Blurring the manual path starts discovery just before a tap lands.
       // The engine default can be submitted while its catalog is loading.
-      const checking=probe==="loading"||probe==="editing";
+      const checking=probe==="loading"||probe==="editing"||probe==="offline";
       go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||!!rejectedChoice()||
         (checking||probeError===projectError)&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
-      const label=checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
+      const label=online&&checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
       if(!form.disabled)syncPlainText(go,label+(online?"":"（等待连接）"));
       const detect=installHint.querySelector("button");
       if(detect)detect.disabled=!online;
@@ -5070,6 +5092,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(probe){
         installHint.hidden=probe==="deferred";
         installHint.textContent=probe==="loading"?"正在读取项目的 Codex 模型…":
+          probe==="offline"?"连接恢复后将核对该项目的 Codex 模型。":
           probe==="editing"?"填好目录后，移出输入框即可读取模型。":"";
         updateAction();return;
       }
@@ -5135,7 +5158,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(unavailable){
         section.open=true;
         const old=[saved.model,pickers.strength(saved.effort)].filter(Boolean).join(" · ");
-        missing.replaceChildren(el("span",old+" 暂不可用，请重新选择。"),
+        missing.replaceChildren(el("span",old+(resumeRead?" 尚未核对，请重新检测。":" 暂不可用，请重新选择。")),
           button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
       }
       explainOptions(rows);trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
@@ -5152,6 +5175,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     // options as the computer's defaults or reuse the previous path's models.
     async function syncModels(editing=false,force=false){
       const request=++read,saved=preferred();
+      resumeRead=null;
       options=data.harnesses;probe=probeError="";
       if(!differentProject())return setModels(saved);
       const path=project.value();
@@ -5169,7 +5193,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           probeError="电脑端暂不支持按项目读取模型，可使用引擎默认值。";
           return setModels(saved);
         }
+        const retry=()=>syncModels(false,force);
+        if(!online){resumeRead=retry;probe="offline";return setModels({});}
         probe="loading";setModels({});
+        const started=connection;
         const generation=cycle;
         const active=()=>request===read&&generation===cycle&&open();
         try{
@@ -5192,6 +5219,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         }catch(err){
           if(!active())return;
           scoped=null;probe="";probeError=failure(err);
+          if(connectionInterrupted(err)){
+            if(online&&started!==connection)return retry();
+            resumeRead=retry;
+            if(!online){probe="offline";return setModels({});}
+          }
           if(err.message==="PROJECT_UNAVAILABLE"){
             probeError=projectError;
             if(!invalid||invalid===projectInput())rejectedOption(err.message);
