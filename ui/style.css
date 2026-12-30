@@ -1024,7 +1024,7 @@ body:not(.mobile) #agents[open]{
   max-width:100%;min-width:48px;min-height:48px;padding:0 4px 0 8px;gap:4px;color:inherit;
   font:inherit;line-height:1.25;outline-offset:-2px
 }
-#drawerComputer span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#drawerComputer>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #drawerComputer svg{width:18px;height:18px;color:var(--muted)}
 #drawerComputer[aria-expanded="true"] svg{transform:rotate(180deg)}
 #modal.navDrawer #dialogBody{
@@ -2083,7 +2083,8 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .cacheRows .settingsItem span{flex:1;min-width:0}
 .cacheRows .settingsItem :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cacheRows .settingsItem b{font-size:16px;font-weight:550}
-:is(.cacheRows .settingsItem,.entry) b.splitTitle,.agentRow>span.splitTitle,#agentTitle.splitTitle{display:grid;grid-template-columns:auto auto;justify-content:start}
+:is(.cacheRows .settingsItem,.entry) b.splitTitle,.agentRow>span.splitTitle,#agentTitle.splitTitle,
+#drawerComputer>.splitTitle{display:grid;grid-template-columns:auto auto;justify-content:start}
 .splitTitle>span{min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:pre}
 .agentRow:has(>.agentCode){padding-block:5px}
 .agentRow>span.agentCode,#agentTitle.agentCode{display:flex;align-items:center;flex-wrap:wrap;column-gap:.35em}

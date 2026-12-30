@@ -53,10 +53,15 @@ const computers=(()=>{
     let tag=button.querySelector("small");
     if(!full){tag?.remove();return;}
     if(!tag)button.append(tag=el("small"));
+    syncComputerName(tag,entry,true);
+  }
+  // The drawer covers the compact hint. Keep the distinguishing part
+  // of a shared prefix visible in both places, including after a rename.
+  function syncComputerName(node,entry,compact=false){
     const code=labelCode(entry)||(!entry.name&&idOf(entry).slice(0,6));
-    const text=code||visibleName(entry);
-    const cut=code?(code.length>6?code.length-2:0):titleBreaks(book.entries.map(visibleName),true).get(text);
-    syncTaskTitle(tag,text,cut);
+    const text=code?(compact?code:label(entry,true)):visibleName(entry);
+    const cut=code?(code.length>6?code.length-2:0):titleBreaks(book.entries.map(visibleName),{narrow:true}).get(text);
+    syncTaskTitle(node,text,cut);
   }
   // A rename may finish after the editor closed. Keep the destination
   // fixed by public ID while refreshing its name in the visible sheet.
@@ -491,7 +496,7 @@ const computers=(()=>{
     trigger.setAttribute("aria-controls","choicePanel");
     trigger.append(caption,icon("chevron"));
     trigger.syncName=()=>{
-      caption.textContent=title(true);
+      syncComputerName(caption,find(book.active));
       trigger.setAttribute("aria-label","切换电脑 · "+caption.textContent);
     };
     trigger.syncName();

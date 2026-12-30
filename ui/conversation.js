@@ -832,20 +832,20 @@ function sessionMarkers(rows,markers){
 }
 // Preserve the distinguishing part of a long name. A shared prefix
 // is contiguous in lexical order, so only adjacent titles need comparing.
-function titleBreaks(titles,paths=false){
+function titleBreaks(titles,{narrow=false,serials=true}={}){
   const cuts=new Map();
-  const names=[...new Set(titles.filter(t=>t?.length>(paths?1:3)))].sort();
+  const names=[...new Set(titles.filter(t=>t?.length>(narrow?1:3)))].sort();
   for(let i=1;i<names.length;i++){
     const a=names[i-1],b=names[i];
     let n=0;
     while(n<a.length&&a[n]===b[n])n++;
-    // A folder competes for space with the clock and can be even narrower.
-    if(!n||!paths&&(n<3||n<10&&!/[\u3000-\u9fff\uac00-\ud7af\uff01-\uff60]/.test(a.slice(0,n))))continue;
+    // Computer names and folders can be narrower than a task title.
+    if(!n||!narrow&&(n<3||n<10&&!/[\u3000-\u9fff\uac00-\ud7af\uff01-\uff60]/.test(a.slice(0,n))))continue;
     for(const text of [a,b])if(n<text.length)cuts.set(text,Math.max(n,cuts.get(text)||0));
   }
   // Keep short serials intact. A cut between the digits makes
   // “Report 14” and “Report 4” both end in “…4” on narrow screens.
-  if(!paths)for(const [text,cut] of cuts){
+  if(serials)for(const [text,cut] of cuts){
     if(text.length-cut>=4)continue;
     const serial=text.slice(-5).match(/[0-9]+$/)?.[0];
     if(serial&&serial.length<=4)cuts.set(text,Math.min(cut,text.length-serial.length));
@@ -889,7 +889,7 @@ function taskMarkers(rows){
   for(const group of duplicates(rows,name)){
     const paths=new Set(group.map(r=>r.project).filter(Boolean));
     const places=paths.size>1?projectLabels(paths):null;
-    const placeCuts=places&&titleBreaks([...places.values()],true);
+    const placeCuts=places&&titleBreaks([...places.values()],{narrow:true,serials:false});
     const hints=new Map(),codes=new Map();
     for(const peers of duplicates(group,r=>r.project)){
       // Creation dates don't change with a tool event, a rename or a resume.

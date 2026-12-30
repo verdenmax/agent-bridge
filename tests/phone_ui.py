@@ -1004,11 +1004,23 @@ class Device:
         assert len(store["target"]["entries"])==2 and store["target"]["preferred"]==second
         del store["notice"]
         # Pre-inbox shells should still open the preferred device.
+        prefix="研发中心日常办公工作站 · "
+        for entry,number in zip(store["target"]["entries"],["01","02"]):
+            entry["name"]=prefix+number
         self.unsupported.add("noticeTarget")
         await page.reload()
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==second
         self.unsupported.clear()
+        # Opening the drawer hides the compact hint. The computer names
+        # share a longer prefix than fits beside the close button.
+        await page.locator("#switcher").click()
+        await expect(switch).to_have_accessible_name("切换电脑 · "+prefix+"02")
+        for label in (hint,switch.locator(".splitTitle")):
+            suffix=label.locator(":scope>span:last-child")
+            await expect(suffix).to_have_text("02")
+            assert await suffix.evaluate("n=>n.clientWidth>0&&n.scrollWidth<=n.clientWidth")
+        await page.locator("#close").click()
         # A stale preference must neither choose a host nor hide valid entries.
         # Explicitly choosing the last active computer repairs the default too.
         for entry in store["target"]["entries"]:
