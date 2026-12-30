@@ -59,6 +59,7 @@ const htmlPreview=(()=>{
   function pictures(reader,slots,load,signal,changed){
     const pending=[],seen=new Map(),urls=[],interrupted=new Set();
     let running=false,remaining=12*1024*1024;
+    const identity=raw=>load?.key&&!/^data:/i.test(raw)?load.key(raw):raw;
     const observer=new IntersectionObserver(entries=>{
       for(const item of entries)if(item.isIntersecting){
         observer.unobserve(item.target);pending.push(item.target);
@@ -68,7 +69,7 @@ const htmlPreview=(()=>{
     // Only interrupted references rejoin the visibility queue. Rechecking a
     // repeated image still uses a single authorized read in this document.
     function reconnect(){
-      for(const [slot,raw] of slots)if(interrupted.has(raw))observer.observe(slot);
+      for(const [slot,raw] of slots)if(interrupted.has(identity(raw)))observer.observe(slot);
       interrupted.clear();
     }
     signal.addEventListener("abort",()=>{
@@ -103,19 +104,20 @@ const htmlPreview=(()=>{
           const slot=pending.shift(),raw=slots.get(slot);
           // Switching to source can detach the reader while a sibling loads.
           if(!slot.isConnected){observer.observe(slot);continue;}
-          if(interrupted.has(raw)||!slot.getClientRects().length||getComputedStyle(slot).visibility==="hidden")continue;
-          if(!seen.has(raw)){
+          const key=identity(raw);
+          if(!key||interrupted.has(key)||!slot.getClientRects().length||getComputedStyle(slot).visibility==="hidden")continue;
+          if(!seen.has(key)){
             const started=fileConnection;
-            try{seen.set(raw,await resolve(raw));}
+            try{seen.set(key,await resolve(raw));}
             catch(e){
               if(!signal.aborted&&connectionInterrupted(e)){
-                interrupted.add(raw);
+                interrupted.add(key);
                 if(online&&started!==fileConnection)reconnect();
-              }else seen.set(raw,null);
+              }else seen.set(key,null);
               continue;
             }
           }
-          const url=seen.get(raw);
+          const url=seen.get(key);
           if(!url||signal.aborted)continue;
           const img=el("img");img.decoding="async";img.alt=slot.textContent;
           img.style.cssText="max-width:100%;height:auto;vertical-align:middle";

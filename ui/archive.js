@@ -176,6 +176,10 @@ const archivePreview=(()=>{
     for(let i=0;i<8;i++)x=(x>>>1)^(x&1?0xedb88320:0);
     return x;
   });
+  // A selected ZIP member and each related image are independent reads.
+  function selected(input,file,signal){
+    return extract(file.entry||file.blob?input:input.group?.()||input,file,signal);
+  }
   async function extract(input,file,signal){
     if(file.entry||file.blob){
       if(file.size>filePreview.fileLimit)throw Error("FILE_TOO_LARGE");
@@ -249,12 +253,13 @@ const archivePreview=(()=>{
     const index=await directory(input,signal);
     if(index.skipped)throw invalid();
     const lookup=path=>path.split("/").reduce((part,key)=>part?.children?.get(key),index.root);
-    function reader(signal){
+    function reader(signal,initial=false){
+      const parts=initial?input:input.group?.()||input;
       let remaining=1024*1024;
       async function xml(path,tag){
         const member=lookup(path);
         if(!member?.size||member.size>512*1024||(remaining-=member.size)<0)throw invalid();
-        const data=await extract(input,member,signal),text=utf8.decode(await data.arrayBuffer());
+        const data=await extract(parts,member,signal),text=utf8.decode(await data.arrayBuffer());
         // No DTD, entity declarations or stylesheet instructions. Keep the
         // parsed tree bounded even for archives with many tiny, empty cells.
         if(signal.aborted||!text.trimEnd().endsWith(">")||/<\?|<!(?:DOCTYPE|ENTITY)/i.test(text.replace(/^<\?xml\s[^?]*\?>/,""))||
@@ -263,9 +268,9 @@ const archivePreview=(()=>{
         if(doc.documentElement.localName!==tag||doc.querySelector("parsererror"))throw invalid();
         return doc;
       }
-      return {xml,lookup,read:member=>extract(input,member,signal)};
+      return {xml,lookup,read:member=>extract(parts,member,signal)};
     }
-    return {index,reader,...reader(signal)};
+    return {index,reader,...reader(signal,true)};
   }
 
   // Resolve the first visible sheet through its relationship, never a URL or another host path.
@@ -344,7 +349,7 @@ const archivePreview=(()=>{
     const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
     view.append(list);list.append(hint);
     let index=archive.index;
-    try{index??=await (archive.stream?streams(archive,signal):directory(archive.source,signal));}
+    try{index??=await (archive.stream?streams(archive,signal):directory(archive.opening||archive.source,signal));}
     catch(e){
       if(signal.aborted)return;
       hint.textContent=failure(e)+(connectionInterrupted(e)?"":openHint);
@@ -424,7 +429,7 @@ const archivePreview=(()=>{
             // Keep the directory and Back action available until even the
             // member's type is known. Avoid an intermediate loading dialog.
             async function prepare(){
-              const member=await extract(archive.source,entry,request.signal);
+              const member=await selected(archive.source,entry,request.signal);
               if(!request.signal.aborted)return {member,kind:await archive.inspect(member)};
             }
             const ready=await Promise.race([prepare(),cancelled]);
@@ -465,7 +470,7 @@ const archivePreview=(()=>{
   }
   function related(source,index,parts,limit,signal){
     const member=parts.reduce((folder,name)=>folder?.children?.get(name),index.root);
-    if(member?.size&&member.size<=limit)return extract(source,member,signal);
+    if(member?.size&&member.size<=limit)return selected(source,member,signal);
   }
   return {mount,worksheet,sheetLimit,office,streamName,related};
 })();

@@ -1118,10 +1118,11 @@ const messageFiles=(()=>{
   function relatedImage(f,parent,live){
     const base=parent?.memberPath||f.path;
     if(!base||f.local&&!parent||f.saved)return;
-    return async(raw,limit,signal)=>{
+    function resolve(raw){
       const path=raw.split(/[?#]/,1)[0];
       if(!path||path.length>4096)return;
-      const decoded=decodeURIComponent(path);
+      let decoded;
+      try{decoded=decodeURIComponent(path);}catch{return;}
       if(!validHint(decoded)||/^\/|[:\\]/.test(decoded)||!/\.(?:png|jpe?g|gif|webp)$/i.test(decoded))return;
       const parts=base.split("/").slice(0,-1);
       for(const piece of decoded.split("/")){
@@ -1132,7 +1133,11 @@ const messageFiles=(()=>{
           parts.pop();
         }else parts.push(piece);
       }
-      if(!parts.length||!live()||signal.aborted)return;
+      if(parts.length)return parts;
+    }
+    async function load(raw,limit,signal){
+      const parts=resolve(raw);
+      if(!parts||!live()||signal.aborted)return;
       if(parent)return parent.readMember(parts,limit,signal);
       // Reuse the task/global selector, but never a sibling's inline bytes,
       // cached size or implicit permission.
@@ -1140,7 +1145,10 @@ const messageFiles=(()=>{
       const target={project,fileSession,root,path:parts.join("/"),name:parts.at(-1)};
       if(!inScope(target)||!catalog?.file_policy?.ranges||!fitsBytes(target.path,2048))return;
       return byteSource(target).smallFile(limit,()=>live()&&!signal.aborted);
-    };
+    }
+    // Alias only references resolved by this document's path rules.
+    load.key=raw=>resolve(raw)?.join("/");
+    return load;
   }
   function open(f,intent="preview",parent=null,folder=null){
     // A fallback always opens a labelled preview. Exporting an older version
@@ -1300,7 +1308,7 @@ const messageFiles=(()=>{
       const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
       const direct=!mobile&&canExport&&intent==="save";
       const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
-      let blob,kind;
+      let blob,kind,opening;
       if(parent){
         blob=f.local;kind=parent.kind;
       }else if(!folder&&office&&!parts&&!fullExport&&source.smallFile){
@@ -1311,7 +1319,10 @@ const messageFiles=(()=>{
       }else if(folder||(isZip||stream||parts)&&!fullExport){
         // No speculative file payload. Resolve the exact size and version even
         // when a listing supplied an earlier size for this path.
-        if(!folder)await source.read(0,0,live);
+        if(!folder){
+          if(f.path&&!stream&&(isZip&&!office||parts&&!source.pages))opening=source.group?.();
+          await (opening||source).read(0,0,live);
+        }
         kind={mime:"application/zip"};
       }else{
         blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
@@ -1332,7 +1343,7 @@ const messageFiles=(()=>{
       let archive;
       if(!parent&&mime==="application/zip"){
         const input=blob?byteSource({local:blob,name:f.name}):source;
-        archive={...folder,source:input,stream:stream&&f.name,inspect,size:listedSize,offerCopy,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
+        archive={...folder,source:input,opening,stream:stream&&f.name,inspect,size:listedSize,offerCopy,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
           if(!live())return;
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.

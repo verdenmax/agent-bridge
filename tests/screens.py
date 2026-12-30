@@ -6351,6 +6351,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
         # Back reuses the pinned directory. No reads of the large sibling or the index.
         assert all(first_selected<=pos<pos+length<=central for pos,length in reads[3:]),reads
+        # Reopening the same ZIP and choosing a member are separate
+        # actions. Each checks the host once, even with every range cached.
+        await app.locator("#fileClose").click()
+        reads.clear()
+        await entry.click()
+        await expect(viewer.get_by_text("摘要.html",exact=True)).to_be_visible()
+        assert reads==[(0,0)],reads
+        await viewer.get_by_text("摘要.html",exact=True).click()
+        await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
+        assert reads==[(0,0),(0,0)],reads
         del store["zip_reads"]
         await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
         await change_scope(True)
