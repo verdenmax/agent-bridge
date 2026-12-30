@@ -250,7 +250,7 @@ const phone=(()=>{
     // button even without a focus ring. Enter still activates it after
     // rotation. A subsequent pan or wheel scroll takes precedence.
     panel.addEventListener("focusin",({target})=>{
-      followButton=target.matches(".settingsRows button,.deviceEdit,#taskPicker,#startTask");
+      followButton=target.matches(".settingsRows button,.deviceEdit,.taskDestination button,#taskPicker,#startTask");
     });
     for(const event of ["pointerdown","wheel"])
       panel.addEventListener(event,()=>{followButton=false;},{passive:true});

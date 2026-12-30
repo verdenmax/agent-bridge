@@ -1347,6 +1347,18 @@ async def check_project_browser(page,home,change_scope,store):
     await page.locator("#close").click()
     await expect(project).to_have_value(original)
     await expect(browse).to_be_focused()
+    # The keyboard can resize the sheet after returning from the picker.
+    portrait=page.viewport_size
+    try:
+        await page.set_viewport_size({"width":680,"height":172})
+        await expect(browse).to_be_in_viewport(ratio=.95)
+        await change_scope(True)
+        await page.evaluate("readScope()")
+        await expect(page.locator("#taskProjectButton")).to_be_focused()
+    finally:
+        await page.set_viewport_size(portrait)
+    await change_scope(True,file_mode="machine")
+    await page.evaluate("readScope()")
     await browse.click()
     store["offline_directory"]=True
     await page.locator('.fileEntry[title="文档"]').click()
@@ -1356,7 +1368,6 @@ async def check_project_browser(page,home,change_scope,store):
     confirm=page.get_by_role("button",name="选择此文件夹")
     await expect(confirm).to_be_enabled()
     await expect(page.locator(".fileEntry")).to_have_count(0)
-    portrait=page.viewport_size
     try:
         await page.set_viewport_size({"width":680,"height":172})
         await confirm.click()
@@ -1365,6 +1376,12 @@ async def check_project_browser(page,home,change_scope,store):
         await page.set_viewport_size(portrait)
     await expect(project).to_have_value(str(folder))
     await expect(page.locator("#selectedProject")).to_have_text(str(folder))
+    # Only this form knows the browsed directory, even with no first message.
+    await page.locator("#prompt").fill("")
+    assert await page.evaluate("bridgeBack()")
+    await page.get_by_role("button",name="继续编辑").click()
+    await expect(project).to_have_value(str(folder))
+    await page.locator("#prompt").fill(draft)
     await browse.click()
     await page.locator('.fileEntry[title="文档"]').click()
     await change_scope(True)

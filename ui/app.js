@@ -5732,14 +5732,17 @@ function projectField(data,preferred,manual=false,visible=[]){
     browse.append(icon("folder"));
     destination.append(row,browse);
   }
-  return {nodes:[destination,path,other],value:()=>control.value||other.value,manual:()=>!control.value,
+  const value=()=>control.value||other.value;
+  return {nodes:[destination,path,other],value,manual:()=>!control.value,
     syncAccess(){
       if(!browse)return;
-      browse.hidden=!(catalog?.machine&&catalog.workspace&&catalog.write&&computerFiles());
+      const hidden=!(catalog?.machine&&catalog.workspace&&catalog.write&&computerFiles());
+      if((hidden||!online)&&document.activeElement===browse)picker.trigger.focus({preventScroll:true});
+      browse.hidden=hidden;
       browse.disabled=!online;
     },
     // A listed destination or the original failed draft can be reopened.
-    changed:saved=>!control.value&&other.value.trim()&&other.value!==saved&&!paths.includes(other.value),
+    changed:saved=>value().trim()&&value()!==saved&&!paths.includes(value()),
     watch(update){
       control.addEventListener("change",()=>update({settle:true}));
       let editing=false;
