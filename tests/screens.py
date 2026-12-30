@@ -3553,16 +3553,18 @@ async def offline_history(b,link):
                 await app.wait_for_function("()=>drawer?.local")
                 await expect(batch).to_have_count(121)
                 await expect(reading).to_be_in_viewport()
-                # Searching by log ID must survive a merge with a managed
-                # binding, but a different project's log is not an alias.
+                # A merged task follows its log's pin and search ID.
+                # A different project's log supplies neither.
                 log_row=first_page[0]
-                await app.evaluate("""row=>historyCache.titles([
-                    {...row,session:"task-sample",managed:true,state:"idle"},
-                    {...row,session:"log-other",project:"/other"}])""",log_row)
+                await app.evaluate("""row=>{
+                    historyCache.titles([{...row,session:"task-sample",managed:true,state:"idle",pinned:false}]);
+                    historyCache.titles([{...row,pinned:true},{...row,session:"log-other",project:"/other",pinned:false}]);
+                }""",log_row)
                 await search.fill("log-other")
                 await expect(batch).to_have_count(0)
                 await search.fill(log_row["session"])
                 await expect(batch).to_have_attribute("data-session","task-sample")
+                await expect(batch.locator(".pinMark")).to_be_visible()
             finally:
                 release.set()
                 index_gate=None

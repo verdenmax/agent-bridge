@@ -5796,10 +5796,10 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
 // the same project. A missing reference cannot link two different sessions.
 let rosterRead=0;
 const pinBinding=row=>json([row.project,row.engine,row.thread_ref||null,row.thread_ref?null:row.session]);
-function applyRosterPins(list,pins){
+function applyRosterPins(list,pins,binding=pinBinding){
   let changed=false;
   for(const row of list){
-    const value=pins.get(pinBinding(row));
+    const value=pins.get(binding(row));
     if(typeof value!=="boolean"||row.pinned===value)continue;
     row.pinned=value;changed=true;
   }
@@ -6527,8 +6527,10 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
     }
   }
   if(mobile){
+    // An older index must not undo a pin already confirmed by the live list.
+    const pins=read<rosterRead?new Map(roster.map(r=>[pinBinding(r),r.pinned])):null;
     const complete=!filtered&&!page.mixed&&page.next==null&&page.total===fetched.length;
-    historyCache.titles(fetched,complete?"history":null);
+    historyCache.titles(fetched,complete?"history":null,{pins});
   }
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
@@ -6599,7 +6601,13 @@ async function refreshDesktop(){
       if(tasks){
         syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
         const pins=recentPins(page,read);
-        if(row?.state==="history")selectedHistoryPin(pins.value(row.session),read);
+        if(row?.state==="history"){
+          const wasPinned=row.pinned;
+          selectedHistoryPin(pins.value(row.session),read);
+          // The unpinned reader can fall outside this page of the index.
+          if(mobile&&wasPinned&&!row.pinned&&!page.items.some(item=>item.session===row.session))
+            historyCache.titles([row]);
+        }
         for(const panel of historyPanels())panel.activity(page,tasks,pins);
       }
     }

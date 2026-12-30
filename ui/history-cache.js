@@ -155,7 +155,7 @@ const historyCache=(()=>{
   }
   // Unopened titles belong only to this verified visit. Persist display
   // hints for viewed pages only. Never copy a roster, grants or actions.
-  function titles(list,complete,{visibleOnly=false}={}){
+  function titles(list,complete,{visibleOnly=false,pins}={}){
     const s=state;
     if(!s?.directory||s.clearingDirectory||!validTime(s.until))return;
     const held=retained(s);
@@ -170,16 +170,17 @@ const historyCache=(()=>{
           if((row.origin==="history")===history&&!ids.has(id))rows.delete(id);
       }
     }
-    const updates=s.book?new Map():null;
+    const updates=new Map();
     for(const item of list){
       if(item.grant_revision&&item.grant_revision!==s.directory)continue;
       s.directoryRows.add(item);
       if(visibleOnly)continue;
-      const key=summary(item);
+      const key=summary(item),pin=pins?.get(pinBinding(item));
+      if(typeof pin==="boolean")key.pinned=pin;
       s.known.delete(key.session);
       s.known.set(key.session,key);
       if(held?.has(key.session))held.set(key.session,key);
-      updates?.set(key.session,key);
+      updates.set(key.session,key);
     }
     // A long history page should not evict the current task, pins or
     // live sessions before ordinary logs of the same visit.
@@ -195,17 +196,22 @@ const historyCache=(()=>{
   // The OS can finish reading the saved pages after the host has
   // already supplied a newer title or pin for this same grant.
   function syncSavedTitles(s,updates){
+    if(!updates.size)return;
+    // A roster and a log share the pin, never each other's title or reader.
+    const binding=({project,engine,session,thread})=>pinBinding({project,engine,session,thread_ref:thread});
+    const pins=new Map();
+    for(const row of updates.values())if(typeof row.pinned==="boolean")pins.set(binding(row),row.pinned);
+    for(const rows of [s.known,retained(s)])if(rows)applyRosterPins(rows.values(),pins,binding);
     const book=s.book;
-    if(!updates?.size||!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))return;
-    let changed=false;
+    if(!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))return;
+    let changed=applyRosterPins(book.rows.filter(r=>r.before===null),pins,binding);
     for(const row of book.rows){
       const key=updates.get(row.session);
       if(!key||!same(row,key))continue;
-      const {title,updated,pinned}=key;
+      const {title,updated}=key;
       if(title&&row.title!==title){row.title=title;changed=true;}
       if(row.before!==null)continue;
       if(key.thread_origin&&!row.thread_origin){row.thread_origin=key.thread_origin;changed=true;}
-      if(typeof pinned==="boolean"&&pinned!==!!row.pinned){row.pinned=pinned;changed=true;}
       if(updated&&updated!==row.updated){row.updated=updated;changed=true;}
     }
     if(changed){publish(s);if(!s.busy)refresh();}
