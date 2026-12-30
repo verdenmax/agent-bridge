@@ -142,7 +142,9 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .taskOptions{background:var(--bg);padding:13px;border-radius:12px;margin-top:14px}
 summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 .taskOptions select{max-width:65%;background:white;border:1px solid var(--line)}
-.harnessChoice{position:relative;max-width:65%}
+/* Let a large engine name take its own line before clipping it. */
+.taskOptions .row:has(.harnessChoice){flex-wrap:wrap;gap:5px}
+.harnessChoice{position:relative;max-width:100%;margin-left:auto}
 #harness{max-width:100%;padding-left:36px}
 .harnessChoice::before{content:"";position:absolute;inset:50% auto auto 8px;transform:translateY(-50%);width:21px;height:21px;pointer-events:none}
 .badge,.harnessChoice::before{background:var(--harness-icon) center/88% auto no-repeat}
@@ -1124,16 +1126,15 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 @media(min-width:660px) and (max-height:520px){
   .mobile .quotaList:has(section){grid-template-rows:1fr;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
   .mobile .quotaList section+section{border-top:0;border-inline-start:1px solid var(--line);padding-inline-start:12px}
-  .mobile .quotaList h3{flex-wrap:wrap}
 }
 .quotaPage h2{font-size:17px}
 .quotaList section{padding:14px 0}
 .quotaList section:last-child{padding-bottom:2px}
 .quotaList section+section{border-top:1px solid var(--line)}
-.quotaList h3,.quotaLine{display:flex;align-items:center;gap:9px;margin:0;font-size:15px}
+.quotaList h3,.quotaLine{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:0;font-size:15px}
 .quotaList h3 small{margin-left:auto;font-weight:400;color:var(--secondary)}
 .quotaList .badge{width:26px;height:26px}
-.quotaLine{justify-content:space-between;flex-wrap:wrap;gap:0 8px;margin-top:9px;font-size:14px}
+.quotaLine{justify-content:space-between;gap:0 8px;margin-top:9px;font-size:14px}
 .quotaLine b{font-weight:550;font-variant-numeric:tabular-nums}
 .quotaLine small{flex-basis:100%;color:var(--secondary)}
 .quotaList p{margin-top:8px;line-height:1.5;color:var(--secondary)}

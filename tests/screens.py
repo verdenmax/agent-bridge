@@ -5033,6 +5033,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#taskPicker")).to_be_focused()
         await expect(pc.locator("#taskPicker")).to_be_in_viewport(ratio=1)
+        # The native select sizes itself to the longest available engine.
+        assert await pc.locator("#harness").evaluate("""select=>{
+          const style=select.style.cssText;
+          try{
+            select.style.fontSize="24px";
+            const width=select.offsetWidth;
+            select.style.maxWidth="none";
+            return width>=select.offsetWidth-1;
+          }finally{select.style.cssText=style;}
+        }""")
         await pc.set_viewport_size(size)
         await pc.locator("#harness").select_option("codex")
         await expect(pc.locator("#taskModel")).to_have_value("")
@@ -7441,7 +7451,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await reader.focus()
             await expect(reader).to_be_focused()
             original=page.viewport_size
-            sizes=[(320,568),(640,360),(844,390)] if page is app else [(690,480),(640,156)]
+            sizes=[(320,568),(640,360),(844,390)] if page is app else [(320,568),(690,480),(640,156)]
             try:
                 for width,height in [(original["width"],original["height"]),*sizes]:
                     await page.set_viewport_size({"width":width,"height":height})
@@ -7453,6 +7463,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                       .filter(card=>card.scrollHeight>card.clientHeight+1||card.scrollWidth>card.clientWidth+1)
                       .map(card=>card.dataset.harness)""")
                     assert not overflow,(width,height,overflow)
+                    if width==320:
+                        assert await page.locator("#dialogBody").evaluate("""body=>{
+                          const title=body.querySelector('[data-harness="claude"] h3'),plan=title.querySelector("small");
+                          const label=plan.textContent;
+                          try{
+                            title.style.fontSize="28px";plan.textContent="Enterprise 套餐";
+                            return body.scrollWidth<=body.clientWidth+1;
+                          }finally{title.style.fontSize="";plan.textContent=label;}
+                        }""")
             finally:
                 await page.set_viewport_size(original)
                 await page.locator("#dialogBody").evaluate("body=>body.scrollTop=0")

@@ -16,7 +16,7 @@
 
 ## 引擎标识
 
-任务列表、助手消息、引擎检测、额度和新任务选择器共享 [harnesses.css](../../ui/harnesses.css)。Codex 按产品约定使用 [ChatGPT 网站图标](https://chatgpt.com/)，Claude Code 使用 [Claude 图标](https://claude.com/product/claude-code)，Antigravity 使用 [官方彩色图标](https://antigravity.google/press/)。标志只帮助辨认，名称、连接方式和权限仍由引擎标识决定。任务行的读屏名称包含引擎名，副标题已有名称时不重复。重选或离线重建列表不请求外部站点。
+任务列表、助手消息、引擎检测、额度和新任务选择器共享 [harnesses.css](../../ui/harnesses.css)。Codex 按产品约定使用 [ChatGPT 网站图标](https://chatgpt.com/)，Claude Code 使用 [Claude 图标](https://claude.com/product/claude-code)，Antigravity 使用 [官方彩色图标](https://antigravity.google/press/)。标志只帮助辨认，名称、连接方式和权限仍由引擎标识决定。任务行的读屏名称包含引擎名，副标题已有名称时不重复。窄窗大字号下，引擎选择框和额度卡的套餐名可换到下一行。重选或离线重建列表不请求外部站点。
 
 样式表内每段来源链接下是原文件字节的 Base64 编码。换图时一起更换来源和内容，不把用户电脑上的程序路径放进资源。网页和两种手机安装包加载同一份样式表，沿用原有浅色和深色外观。
 
