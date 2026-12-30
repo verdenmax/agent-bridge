@@ -631,7 +631,17 @@ async def check_tool_expand(page):
           // A scrollbar can trigger resize before the toggle event retires
           // the previous follow state. Exercise that ordering on overlays too.
           reflowReader(view,{...pages,following:true});
-          return summary.parentElement.open&&visibleWithin(summary,view)&&!atTail(view);
+          if(!summary.parentElement.open||!visibleWithin(summary,view)||atTail(view))return false;
+          if(!mobile)return true;
+          // Back from a sheet in a shorter viewport must leave the original
+          // step tappable above the floating return-to-latest button.
+          const row=summary.parentElement.querySelectorAll(".activity")[24];
+          row.focus({preventScroll:true});
+          view.scrollTop+=row.getBoundingClientRect().bottom-view.getBoundingClientRect().bottom;
+          trackTranscript();
+          row.click();dismiss();
+          const rect=row.getBoundingClientRect();
+          return document.activeElement===row&&row.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
         }""")
     finally:
         await page.evaluate("draw(snapshot)")
