@@ -777,7 +777,19 @@ async def check_live_pages(pc,append):
     # Reading above the tail protects the whole visible page, even before
     # the first lazy load has moved a message into the older region.
     first=await pc.locator("#messages .bubble").first.text_content()
+    await pc.locator("#outlineButton").click()
+    search=menu.get_by_role("searchbox")
+    await search.fill("History line")
+    chosen=menu.locator(".outlineEntry").filter(has_text="line 136")
+    await expect(chosen).to_be_visible()
+    pinned=await chosen.element_handle()
+    y=(await chosen.bounding_box())["y"]
     await read_during_append("History line 216")
+    await expect(search).to_have_value("History line")
+    assert await pinned.evaluate("e=>e.isConnected")
+    assert abs((await chosen.bounding_box())["y"]-y)<2
+    await search.press("Escape")
+    await expect(menu).to_be_hidden()
     await expect(scroll.locator(".bubble").first).to_have_text(first)
 
     # The live window advances both during the failed request and before retry.
