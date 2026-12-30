@@ -1049,7 +1049,7 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .drawerTools .primary{flex:none;min-width:48px;min-height:48px;border-radius:24px;padding-inline:12px}
 #modal.navDrawer :is(#dialogBody,.historyPanel)>p:not(:empty){margin:10px 10px 6px}
 #modal.navDrawer .historyPanel>.wide{margin:4px 0 8px;min-height:48px;border-radius:26px}
-#modal.navDrawer .entry{min-height:56px;border-radius:18px;gap:12px;padding:8px 10px}
+#modal.navDrawer .entry{scroll-margin-block:2px;min-height:56px;border-radius:18px;gap:12px;padding:8px 10px}
 #modal.navDrawer .entry b{font-size:15px;font-weight:500}
 #modal.navDrawer .entry small{font-size:12px;margin-top:3px}
 @supports (contain-intrinsic-block-size:auto 1lh){
