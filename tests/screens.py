@@ -3734,10 +3734,24 @@ async def offline_history(b,link):
             # A live stream may still be waiting on the host. A reload
             # would strand its native callback in the old document.
             await app.wait_for_function("()=>!pending.size&&!refreshing",timeout=15000)
+            # An older client could save the same managed task twice, before
+            # and after its first native thread ID. Keep the separate log.
+            book=json.loads(files[-1])
+            logged=next(r for r in book["rows"] if r["session"]==session and r["before"] is None)
+            task=dict(logged,session="task-first",slot=1022,origin="managed",next=None)
+            blank=dict(task,slot=1023,version="0:"+"0"*64)
+            del blank["thread"]
+            files[1022]=files[logged["slot"]]
+            files[1023]=json.dumps(dict(version=blank["version"],events=[]))
+            book["rows"].extend([blank,task])
+            files[-1]=json.dumps(book)
             # Read the original log from local storage during revocation.
             # No stale transcript or controls survive the first verified denial.
             await app.reload()
             await app.locator("#switcher").click()
+            managed=app.locator('#dialogBody .entry[data-session="task-first"]')
+            await expect(managed).to_have_count(1)
+            assert await managed.evaluate("b=>b.task.thread_ref")==task["thread"]
             await saved_task.click()
             await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
             await message_menu.press("Enter")

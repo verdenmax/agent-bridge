@@ -332,12 +332,17 @@ const historyCache=(()=>{
   function prune(s,stale=[]){
     const book=s.book;
     const expired=new Set(stale),rows=book.rows.filter(r=>!expired.has(r)),keep=new Set();
-    const byCursor=new Map(),retained=new Set(rows);
+    const byCursor=new Map(),retained=new Set(rows),bound=new Map();
     for(const row of rows)if(row.before!=null){
       if(!byCursor.has(row.session))byCursor.set(row.session,new Map());
       byCursor.get(row.session).set(row.before,row);
-    }
+    }else if(row.before===null&&row.origin==="managed"&&row.thread)bound.set(row.session,row);
     for(const head of rows)if(head.before===null){
+      // A new managed session can save its first page before the engine
+      // publishes a thread. Retire that provisional chain only once this
+      // exact binding has a saved replacement. Never use it as a read base.
+      const next=!head.thread&&head.origin==="managed"&&bound.get(head.session);
+      if(next&&next.engine===head.engine&&next.project===head.project)continue;
       let row=head;
       while(row&&!keep.has(row)){
         keep.add(row);
