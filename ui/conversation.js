@@ -459,7 +459,7 @@ function childView(row,listTop,source){
     if(reflowing(scroll,position))return;
     const up=scroll.scrollTop<position.top;
     rememberReading(scroll,position,atTail(scroll));
-    if(up&&position.top<90&&cursor!=null&&!failed)load();
+    if(up&&position.top<90&&cursor!=null&&!failed&&document.activeElement!==more)load();
   };
   // Use the parent's ordinary list poll. A nested reader only needs its own
   // entry from its immediate parent, never the transcripts of hidden layers.
@@ -1323,7 +1323,12 @@ function pageControl(){
 // Prepending a page moves the loading button off screen. Carry keyboard
 // focus to the adjacent record, without moving a pointer reader's viewport.
 function pagingFocus(trigger,view){
-  return trigger.matches(":focus-visible")&&visibleWithin(trigger,view);
+  if(document.activeElement!==trigger)return false;
+  if(trigger.matches(":focus-visible")&&visibleWithin(trigger,view))return true;
+  // A pointer click must not keep blocking automatic paging after the
+  // button moves off screen.
+  trigger.blur();
+  return false;
 }
 function focusRecord(row){
   if(!row)return;
