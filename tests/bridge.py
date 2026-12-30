@@ -92,6 +92,9 @@ for line in sys.stdin:
             sys.exit(1)
         def notify(method,**payload):
             print(json.dumps({"method":method,"params":{"threadId":thread["id"],**payload}}),flush=True)
+        if case=="live-controls":
+            notify("item/started",turnId="current",item={"type":"plan","id":"step","text":""})
+            notify("item/plan/delta",turnId="current",itemId="step",delta="draft")
         # Old output and an old completion may precede the start receipt.
         for turn in ("previous","current"):
             notify("item/completed",turnId=turn,item={"type":"agentMessage","text":turn})
@@ -104,6 +107,7 @@ for line in sys.stdin:
         continue
     elif req["method"] == "turn/steer":
         assert case=="live-controls" and req["params"]["expectedTurnId"]=="current"
+        notify("item/completed",turnId="current",item={"type":"plan","id":"step","text":"final"})
         refused={"id":req["id"],"error":{"code":-32601,"message":"unsupported"}}
         for _ in range(2):print(json.dumps(refused),flush=True)
         continue

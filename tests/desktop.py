@@ -588,8 +588,12 @@ async def workspace(b,root,session,other,peer,remote):
     key=(await b.call("create","--harness","codex","--id","live-controls"))["session"]
     start=await b.call("send",key,"begin","--id","live-start")
     await b.until(key,lambda s:any(e.get("text")=="current" for e in s["events"]))
+    plan,=(await b.call("stream",key))["parts"]
+    assert plan["turn"]==start["detail"] and plan["role"]=="plan" and plan["text"]=="draft"
     refused=await b.call("steer",key,start["detail"],"withheld","--id","live-refused")
     assert refused["detail"]=="UNSUPPORTED" and refused==await b.call("status","live-refused")
+    recorded,=[e for e in (await b.call("history",key))["events"] if e.get("role")=="plan"]
+    assert recorded["id"]==plan["id"] and recorded["text"]=="final"
     actions=next(r for r in await b.call("list") if r["session"]==key)["actions"]
     assert "steer" not in actions and {"rename","interrupt"}<=set(actions)
     conflict=await b.call("control",key,"rename","--argument","unconfirmed","--id","live-conflict")

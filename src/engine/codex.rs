@@ -627,9 +627,9 @@ fn followup(item: &Value) -> Option<Value> {
     event["followup"] = json!({"id":id,"questions":questions});
     Some(event)
 }
-// A turn may stream several independent assistant items.
-pub(super) fn message_ref(turn: &str, id: &str) -> Option<String> {
-    (identifier(turn) && !id.is_empty() && id.len() <= 256).then(|| binding("message", turn, id))
+// A turn may stream several independent messages and plans.
+pub(super) fn item_ref(family: &str, turn: &str, id: &str) -> Option<String> {
+    (identifier(turn) && !id.is_empty() && id.len() <= 256).then(|| binding(family, turn, id))
 }
 pub(super) fn item(rows: &mut Vec<Value>, i: &Value, turn: Option<&str>) {
     let name = i["type"].as_str().unwrap_or_default();
@@ -657,7 +657,7 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value, turn: Option<&str>) {
                 return;
             };
             if let (Some(turn), Some(id)) = (turn, i["id"].as_str())
-                && let Some(key) = message_ref(turn, id)
+                && let Some(key) = item_ref("message", turn, id)
             {
                 event["message_ref"] = json!(key);
             }
@@ -698,10 +698,14 @@ pub(super) fn item(rows: &mut Vec<Value>, i: &Value, turn: Option<&str>) {
         }
         "plan" | "reasoning" | "contextCompaction" | "enteredReviewMode" | "exitedReviewMode" => {
             if let Some(s) = i["text"].as_str() {
-                push(
-                    rows,
-                    text_event(if name == "plan" { "plan" } else { "system" }, s),
-                );
+                let mut event = text_event(if name == "plan" { "plan" } else { "system" }, s);
+                if name == "plan"
+                    && let (Some(turn), Some(id)) = (turn, i["id"].as_str())
+                    && let Some(key) = item_ref("plan", turn, id)
+                {
+                    event["id"] = json!(key);
+                }
+                push(rows, event);
             }
             if name == "contextCompaction" && i["text"] != "已压缩上下文" {
                 push(rows, text_event("system", "已压缩上下文"))

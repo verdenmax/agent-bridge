@@ -1528,7 +1528,7 @@ impl Task {
                         || (v["method"] == "item/started"
                             && matches!(
                                 item["type"].as_str(),
-                                Some("agentMessage" | "contextCompaction")
+                                Some("agentMessage" | "plan" | "contextCompaction")
                             ))
                     {
                         continue;

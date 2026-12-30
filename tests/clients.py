@@ -832,6 +832,14 @@ async def codex_receipts(b, _link):
         await observer.send_json(dict(method="item/completed",params=dict(params,item=dict(item,status="completed"))))
         finished=await b.call("stream",key,"--since",streamed["cursor"])
         assert [p["id"] for p in finished["parts"]]==["153"]
+        # Proposed text can change on completion and item IDs recur in later turns.
+        for turn in ("prior","old"):
+            entries.insert(0,dict(turnId=turn,item=dict(type="plan",id="154",text="final")))
+        await observer.send_json(dict(method="item/plan/delta",params=dict(params,itemId="154",delta="draft")))
+        feed=await b.call("stream",key,"--since",finished["cursor"])
+        earlier,plan=(await b.call("history",key))["events"][-2:]
+        assert feed["parts"][-1]["role"]==plan["role"]=="plan"
+        assert earlier["id"]!=plan["id"]==feed["parts"][-1]["id"]
         other=b.project/"moved"
         other.mkdir()
         thread.update(cwd=str(other),name="Current title")

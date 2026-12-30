@@ -790,6 +790,7 @@ async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
     let more = feed.poll(start["cursor"].as_str(), false).await;
     let step = &more["parts"][0];
     assert_eq!(step["turn"], "first");
+    assert_eq!(step["id"], start["parts"][0]["id"]);
     assert!(step.get("message_ref").is_none());
     assert_eq!(step["append"], true);
     assert_eq!(step["text"], "b");
@@ -797,6 +798,7 @@ async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
     plan("second", "c");
     let next = feed.poll(more["cursor"].as_str(), false).await;
     assert_eq!(next["parts"][0]["turn"], "second");
+    assert_ne!(step["id"], next["parts"][0]["id"]);
     assert_eq!(next["parts"][0]["append"], false);
 }
 

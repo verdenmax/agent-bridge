@@ -64,7 +64,7 @@ Windows 只有在显式选择「由我审批」或「Approve for me」时调用 
 
 受管任务先比对 Bridge 的 active_turn，再由本轮 stdio 连接向原生轮次发送一次 turn/interrupt。收到对应的 turn/completed 后按原生状态记录 stop_reason，让 Codex 完成日志收尾。仅在明确中断时，按正常消息顺序把中断记进受管时间线。没有用户消息的控制操作单独标记轮次边界，后续发言不覆盖上轮结果。三秒内未能核实结果时只清理该任务的受管子进程，状态为 unknown。后续发言仍须通过原有的日志占用和写入锁检查。
 
-受管内联审查的执行轮次和结束轮次可能不同。中断使用 turn/started 给出的活动轮次，结束匹配 review/start 回执中的 turn.id，并核对 reviewThreadId。受管上下文压缩只在 item/completed 时显示完成一次。
+受管内联审查的执行轮次和结束轮次可能不同。中断使用 turn/started 给出的活动轮次，结束匹配 review/start 回执中的 turn.id，并核对 reviewThreadId。受管上下文压缩和计划只在 item/completed 时写入历史，避免把计划开始时的空占位也记一遍。计划增量与最终记录的条目编号相同，最终正文可以改写。
 
 ## 最容易误改的三个位置
 
