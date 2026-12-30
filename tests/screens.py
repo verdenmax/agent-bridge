@@ -815,6 +815,7 @@ async def check_editor_reconnect(page):
         return original(op,args);
       };
       try{
+        if(!disabled)go.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
         await refresh({writerCheck:true});
         if(online||!go.disabled||!go.textContent.includes("等待连接")||harness.matches(":disabled")||
            $("prompt")?.matches(":disabled"))throw Error("offline editor");
@@ -828,6 +829,8 @@ async def check_editor_reconnect(page):
         await refresh({writerCheck:true});
         if(!online||go.disabled!==disabled||go.textContent!==textContent||writes.length)
           throw Error("editor reconnect");
+        if(!disabled&&go.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+          throw Error("held task submission survived a roster outage");
       }finally{rpc=original;}
     }""")
 

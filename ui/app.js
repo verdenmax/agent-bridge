@@ -369,6 +369,9 @@ function attachmentId(file){
 function pressCommand(button){
   // One button serves both manual pairing and cancelling the current request.
   if(button?.id==="paste")return json([button.id,pairGeneration,!!pairingRequest]);
+  // Both creating a task and saving defaults can outlive a list outage
+  // during contact, even before any conversation has been selected.
+  if(button?.id==="startTask")return json([button.id,firstSendKey()]);
   // A status lookup can turn Check Branch into a fresh create under a held press.
   if(button?.id==="forkWriter")return json([version,composerRevision,button.id,current&&pendingBranch(current)?.id]);
   // The same plus button can switch between a picker and direct browsing.
