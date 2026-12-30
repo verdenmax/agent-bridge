@@ -3943,6 +3943,9 @@ function finishOutgoing(r,late=false,lockedChoice){
   if(!draft||r.generation!==cycle)return;
   const here=attempts.get(current?.session)===r;
   if(!draft.dispatched||!r.accepted&&!r.check){
+    // A receipt can remain while a valid replacement is already selected.
+    if(rejectsChoice(r.rejection))r.message=r.rejection==="BAD_EFFORT"?
+      "上次消息未发送，当时的模型不支持所选推理强度。":"上次消息未发送，当时所选的模型不可用。";
     // A failed resume or upload never dispatched the text. A later draft wins.
     if((late||!here)&&draft.reviewLabel)draft.warning=draft.reviewLabel;
     delete r.outgoing;

@@ -1424,6 +1424,7 @@ async def check_lost_close(b,link,browser,*,revisit=None):
             await expect(page.locator("#model")).to_have_value("gpt-5.5")
             await expect(page.locator("#effort")).to_have_value("xhigh")
             await expect(page.locator("#send")).to_be_disabled()
+            await expect(page.locator("#receipt")).to_contain_text("上次消息未发送")
             await expect(page.locator("#receipt")).to_contain_text("原消息的 1 个附件未保留")
             assert len(writes)==1 and writes[0]["attachments"] and writes[0]["effort"]=="xhigh"
             return
