@@ -61,7 +61,7 @@ let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null, si
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
-const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_CONNECT:"无法建立可信的中继连接，请检查网络并从电脑重新扫码",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
+const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_CONNECT:"无法建立可信的中继连接，请检查网络并从电脑重新扫码",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，请尝试同一 Wi-Fi 或更换网络",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后点「重新检测」。",
   HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
   HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
@@ -144,7 +144,9 @@ function resumeFailure(reason){
   if(reason==="NO_HISTORY")return "找不到原会话，请刷新列表";
   return "接续失败 · "+(errors[reason]||reason||"消息未发送");
 }
+const verifyBeforeRetry="操作可能已执行，请先核对，避免重复提交。";
 function checkReason(e){
+  if(e.message==="OFFLINE")return "提交时连接中断。"+verifyBeforeRetry;
   if(e.message==="RECEIPT_WITHHELD")return "未能核实当前授权，操作可能已执行。请先查询状态，避免重复提交。";
   return e.message==="FRAME_TOO_LARGE"?"响应过大，请先核对操作状态":failure(e)+" · 请先核对";
 }
@@ -2266,8 +2268,12 @@ async function checkReceipt(r,onSettled){
       // A different draft can keep its text while losing the offered menu.
       if(current&&attempts.get(current.session)===r)controls();
     }
-  }catch(e){if(generation!==cycle)return;status=e.message;r.message=failure(e);}
-  finally{r.checking=null;}
+  }catch(e){
+    if(generation!==cycle)return;
+    status=e.message;
+    // A failed lookup says nothing about delivery of the original command.
+    r.message=missingReceipt(e)?"查询状态失败 · "+failure(e).replace(/。$/,"")+"。"+verifyBeforeRetry:failure(e);
+  }finally{r.checking=null;}
   if(r.request)finishDecision(r);
   if(r.fork)controls();
   if(currentFollowup(r)){
@@ -2421,7 +2427,7 @@ function record(r,res,queried=false){
   }
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
-    r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
+    r.message=(queried?"尚无新回执。":"")+why+"。"+verifyBeforeRetry;
   }
   if(r.op==="create"&&res.state==="accepted")r.message=r.fork?
     "分支已创建，请在任务列表查看。":"任务已连接，消息尚未发送。请在任务列表核对。";
@@ -4441,8 +4447,7 @@ async function connect(data){
     const claim=rpc("pair_claim",{token,...(hostedVersion(v)?{entry:data.entry}:{})}).catch(e=>{
       if(!connectionInterrupted(e))throw e;
       // Keep the claim's failure distinct from the later withdrawal result.
-      reason=e.message==="DIRECT_FAILED"?"未能建立 P2P 直连，请尝试同一 Wi-Fi 或更换网络。":
-        e.message==="RELAY_OFFLINE"?"暂时无法通过中继配对，请检查网络。":failure(e)+"。";
+      reason=e.message==="RELAY_OFFLINE"?"暂时无法通过中继配对，请检查网络。":failure(e)+"。";
       return null;
     });
     pairingRequest={token,claim};

@@ -1576,13 +1576,18 @@ async def check_composer(page):
         {
           const start=calls.length;
           write("保留原编号");response={};await submit("steer");
-          for(const result of [{state:"active"},null,{state:"rejected",detail:"STALE_TURN"}]){
+          const outage=Error(mobile?"DIRECT_FAILED":"OFFLINE");
+          for(const result of [{state:"active"},null,outage,{state:"rejected",detail:"STALE_TURN"}]){
             const query=$("receipt").querySelector("button");
             if(!query||$("text").value||!$("send").disabled)throw Error("malformed receipt allowed a replay");
             response=result;await query.onclick();
             if(calls.at(-1).op!=="status"||calls.at(-1).id!==calls[start].id)throw Error("lost original receipt ID");
+            if(result===outage){
+              const hint=$("receipt").textContent;
+              if(!hint.includes("可能已执行")||hint.includes("未转发消息"))throw Error("query failure implied non-delivery");
+            }
           }
-          if(calls.length!==start+4||$("text").value!=="保留原编号"||$("receipt").querySelector("button"))
+          if(calls.length!==start+5||$("text").value!=="保留原编号"||$("receipt").querySelector("button"))
             throw Error("definite refusal did not retire the lookup");
         }
         // The file menu and the preview can start a new draft directly
