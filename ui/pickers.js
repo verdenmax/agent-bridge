@@ -71,6 +71,10 @@ const pickers=(()=>{
         const action=Array.from(box.querySelectorAll("button[data-key]")).find(b=>b.dataset.key===e.key.toUpperCase());
         if(action){e.preventDefault();action.click();return;}
       }
+      if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&e.target.matches(".actionRow")){
+        if(e.key==="ArrowLeft"&&back){e.preventDefault();cancel();return;}
+        if(e.key==="ArrowRight"&&e.target.hasAttribute("aria-haspopup")){e.preventDefault();e.target.click();return;}
+      }
       if(!["ArrowUp","ArrowDown","Home","End"].includes(e.key)||e.target.tagName==="INPUT")return;
       const choices=Array.from(box.querySelectorAll("button:enabled"));
       const i=choices.indexOf(document.activeElement);
@@ -295,7 +299,7 @@ const pickers=(()=>{
       },{anchor:trigger});
       node.disabled=!run;
       node.append(icon(symbol),el("span",label));
-      if(key==="›")node.append(icon("chevron"));
+      if(key==="›"){node.setAttribute("aria-haspopup","dialog");node.append(icon("chevron"));}
       else if(key){node.dataset.key=key;node.append(el("kbd",key));}
       if(symbol==="stop")node.classList.add("danger");
       return node;
@@ -315,7 +319,10 @@ const pickers=(()=>{
         });
       }
     }
-    draw(title,items,previous);
+    draw(title,items,previous&&(()=>{
+      previous();
+      if(anchor===trigger)panel().querySelector(".actionRow[aria-haspopup]")?.focus();
+    }));
     // Preserve focus and the original text snapshot when a live action ends.
     return ()=>{
       if(anchor!==trigger||!items[0]?.isConnected)return;

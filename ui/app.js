@@ -457,7 +457,8 @@ document.addEventListener("mousedown",event=>{
   // A second press must not put keyboard focus on the replacement Stop or
   // Remove button. Pressing Enter there would bypass the click guard.
   if(!tour.active()&&last&&(last.held||repeatTap(last,event))&&
-      (repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)))
+      (repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)||
+       last.submenu&&button?.matches(".actionRow")))
     event.preventDefault();
   if(!mobile&&document.activeElement===$("text")&&button?.matches("#send,#stop,#attachments .chip button.quiet"))
     event.preventDefault();
@@ -525,7 +526,8 @@ document.addEventListener("click",event=>{
   const back=control?.id==="dialogBack";
   // Desktop forms often replace a button with the next step at identical
   // coordinates. Confirmations have their own guard, even for mouse input.
-  const navigate=(layer==="modal"||layer==="choicePanel")&&pressed?.mouse||back&&last?.back||control?.matches(".cancel");
+  const navigate=(layer==="modal"||layer==="choicePanel"&&!last?.submenu)&&pressed?.mouse||
+    back&&last?.back||control?.matches(".cancel");
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";
@@ -550,7 +552,7 @@ document.addEventListener("click",event=>{
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,touch:pressed?.touch,adding:control?.classList.contains("addComputer"),
-    checkingEngines:control?.id==="recheckEngines",
+    submenu:control?.matches(".actionRow[aria-haspopup]"),checkingEngines:control?.id==="recheckEngines",
     checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate,#phoneRecheck"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
     composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
@@ -2165,7 +2167,7 @@ function keepFirstDraft(session,text){
 }
 // Only the client that closed a binding receives the verified history
 // destination. Offer a copy, never guess from a title.
-const closedDrafts=new Map(),unlistedCreations=new Map();
+const closedDrafts=new Map(),pendingBindings=new Map();
 function unviewedDrafts(record,includeReplies=true){
   const items=new Map();
   // Two file batches may both have empty text. Their notices identify
@@ -2210,17 +2212,18 @@ function rememberManagedDrafts(saved,remaining,read){
   }
   // A running binding can become idle and close between two reads.
   for(const row of roster)if(row.managed)remember(row);
-  // A creation receipt can arrive after the binding has already closed.
-  // Only a roster started after that receipt can confirm its absence.
-  for(const [session,row] of unlistedCreations){
+  // A create can be acknowledged after close, and a close can disappear
+  // from the roster before its receipt is lost. In either case only a list
+  // started after that outcome can independently confirm absence.
+  for(const [session,row] of pendingBindings){
     if(remaining&&row.after>=rosterRead&&!remaining.has(session))continue;
     remember(row);
-    if(remaining)unlistedCreations.delete(session);
+    if(remaining)pendingBindings.delete(session);
   }
 }
 function observeClosedDrafts(list){
   if(mobile&&(!catalog?.workspace||!catalog.write||computers.sealed()))return;
-  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size&&!unlistedCreations.size)return;
+  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size&&!pendingBindings.size)return;
   const remaining=new Set(list.map(row=>row.session));
   const before=closedDrafts.size;
   for(const [key,item] of closedDrafts)if(remaining.has(item.session||key))closedDrafts.delete(key);
@@ -3697,7 +3700,7 @@ function finishOutgoing(r,late=false){
 function confirmCreation(session,{origin,spec,text}){
   // Keep only draft provenance. This receipt never supplies a writable row.
   if(text&&!roster.some(row=>row.session===session))
-    unlistedCreations.set(session,{session,engine:spec.harness,title:"新任务",after:activityRead});
+    pendingBindings.set(session,{session,engine:spec.harness,title:"新任务",after:activityRead});
   // The next form checks the ACP revision via scope. Older hosts lack
   // that signal, so they still need full discovery after a new connection.
   if(spec?.harness==="antigravity"&&!catalog?.acp_revision)invalidateTaskCatalog();
@@ -4516,7 +4519,7 @@ function clearWorkspaceMemory(){
   dispatching.clear();
   singleSession=null;
   railFilter.depth=0;
-  closedDrafts.clear();unlistedCreations.clear();$("taskCheck").hidden=true;
+  closedDrafts.clear();pendingBindings.clear();$("taskCheck").hidden=true;
   drafts.clear();draftModels.clear();questionDrafts.clear();refusedAnswers.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
@@ -7152,7 +7155,7 @@ async function setPin(row,pinned){
   const generation=cycle,session=row.session,key=pinKey(session);
   if(pinning.has(key))return;
   const binding=pinBinding(row),matches=item=>item?.session===session&&pinBinding(item)===binding;
-  const activity=appliedActivity,listed=rosterRead;
+  const activity=appliedActivity,listed=rosterRead,pane=$("sessionPane"),top=pane.scrollTop;
   pinning.add(key);
   try{
     const result=await rpc("pin",{session,pinned});
@@ -7179,7 +7182,9 @@ async function setPin(row,pinned){
     }
     await reloadTaskLists();
     if(generation===cycle&&matches(current)&&current.pinned===pinned){
-      if(pinned&&sidebar)$("sessionPane").scrollTop=0;
+      // While the host was replying the reader may have moved on. Never
+      // leave the keyboard focus on a task scrolled out of sight.
+      if(pinned&&sidebar&&!pane.contains(document.activeElement)&&pane.scrollTop===top)pane.scrollTop=0;
       flash(pinned?"已置顶":"已取消置顶");
     }
   }catch(e){
@@ -7213,14 +7218,16 @@ function confirmDisconnect(row,valid){
     const source=current.session,linked=attempts.get(source),generation=cycle;
     // Close may start in a log while its separate live row is still selectable.
     closing=session;busy.add(source);busy.add(session);controls();
+    let confirmed=false;
     try{
       const result=await rpc("close",{session});
       if(!result.closed)throw Error("STALE_BINDING");
+      confirmed=true;
       if(generation!==cycle)return;
       if(linked?.session===session)delete linked.draftSource;
       const history=result.history;
       const matched=history&&history.project===row.project&&threadKey(history)===threadKey(row);
-      unlistedCreations.delete(session);
+      pendingBindings.delete(session);
       preserveClosedDrafts(row,matched&&history);
       if(!matched)updateTaskChecks();
       // A different editor may have replaced the confirmation while we waited.
@@ -7238,6 +7245,10 @@ function confirmDisconnect(row,valid){
       sidebar?.redraw();
       sidebar?.load();
     }finally{
+      // Polls skip the closing row until we know whether its draft
+      // belongs to a confirmed history. An absent receipt cannot move it.
+      if(!confirmed&&generation===cycle)
+        pendingBindings.set(session,{session,engine:row.engine,title:row.title,after:activityRead});
       closing=null;busy.delete(source);busy.delete(session);controls();refresh();
     }
   }));

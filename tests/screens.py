@@ -858,6 +858,48 @@ async def check_editor_reconnect(page):
     }""")
 
 
+async def check_lost_close(b,link,browser):
+    # A poll can remove the original row before the response is lost. A new
+    # roster must recover the draft once, without guessing a history binding.
+    session=(await b.call("new"))["session"]
+    page=await browser.new_page()
+    closed,release=asyncio.Event(),asyncio.Event()
+    async def delay(route):
+        if route.request.post_data_json["op"]!="close":
+            return await route.continue_()
+        result=await (await route.fetch()).json()
+        assert result["data"]["closed"]
+        closed.set()
+        await release.wait()
+        await route.abort()
+    try:
+        await page.goto(link)
+        await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
+        await page.locator("#text").fill("断开期间的草稿")
+        await page.locator("#commands").click()
+        menu=page.locator("#choicePanel")
+        copy=menu.locator(".actionRow[aria-haspopup]")
+        await copy.press("ArrowRight")
+        await expect(menu.get_by_text("项目路径",exact=True)).to_be_visible()
+        await page.keyboard.press("Escape")
+        await expect(copy).to_be_focused()
+        await menu.get_by_text("断开 Bridge 连接",exact=True).click()
+        await page.route("**/rpc",delay)
+        await page.get_by_role("button",name="确认断开").click()
+        await asyncio.wait_for(closed.wait(),8)
+        await page.evaluate("refresh()")
+        await page.wait_for_function("()=>closing&&!roster.length")
+        release.set()
+        await page.wait_for_function("()=>!closing&&!current?.managed")
+        if await page.locator("#modal").is_visible():await page.keyboard.press("Escape")
+        await page.get_by_role("button",name="查看已断开任务的草稿").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
+        assert not await b.call("list")
+    finally:
+        release.set()
+        await page.close()
+
+
 async def check_project_models(b,link,browser):
     # Two valid project directories expose disjoint Codex model lists.
     other=b.project/"other  project "
@@ -3953,6 +3995,7 @@ async def screens(b, link):
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         await main(lambda host,url:check_acp_history(host,url,browser))
         await main(lambda host,url:check_project_models(host,url,browser))
+        await main(lambda host,url:check_lost_close(host,url,browser))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))
