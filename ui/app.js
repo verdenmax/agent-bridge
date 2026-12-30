@@ -6770,13 +6770,14 @@ function commandMenu(chosen,arg="",draft=""){
     // A single-line input would silently join the lines of a pasted command.
     if(chosen==="rename"&&/[\r\n]/.test(arg))return banner("会话名称不能换行，请修改后再确认。");
     const same=r=>r.control===chosen&&(r.session===session||r.thread===threadKey(row));
-    if([...dispatching.keys()].some(same))return flash(name+"正在提交，请等待结果。");
+    const submitting=()=>[...dispatching.keys()].some(same);
+    if(submitting())return flash(name+"正在提交，请等待结果。");
     const prior=["review","compact"].includes(chosen)&&[...unconfirmed].find(r=>r.check&&same(r));
     let prefilled=chosen==="rename"&&!arg;
     input.value=arg||$("sessionTitle").textContent;input.className="rename";
     input.setAttribute("aria-label","会话名称");
     const confirm=button(prior?"仍要再次执行":"确认",prior?"border danger wide":"primary wide",async()=>{
-      if(current?.session!==session)throw Error("STALE_BINDING");
+      if(!inDialog(confirm)||current?.session!==session)throw Error("STALE_BINDING");
       if(prior?.checking)return;
       if(prior&&!prior.check)return resolved(prior);
       if(!canAct())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
@@ -6838,7 +6839,7 @@ function commandMenu(chosen,arg="",draft=""){
       dismiss();
       flash(record.message||(record.accepted?"上次操作已提交":"上次操作未完成"));
     }
-    const body=[el("p",hint)];
+    const notice=el("p",hint),body=[notice];
     if(prior){
       const report=el("div");
       body.push(el("p","上次操作可能已执行。请先查询状态，避免重复执行。","problem"),report);
@@ -6856,7 +6857,16 @@ function commandMenu(chosen,arg="",draft=""){
         if(!e.repeat&&!input.readOnly)confirm.click();
       };
       input.focus();input.select();
-    }else sessionModal(name,...body,guardRepeat(confirm));
+    }else{
+      // Require a fresh confirmation after an outage or a capability change.
+      // A dispatched command and its status query still own their receipt.
+      notice.className="sessionInfo";
+      notice.sync=()=>{
+        if(!confirm.isConnected||submitting()||prior?.checking)return;
+        if(!canAct()||!has(chosen)||chosen==="mode"&&!snapshot?.modes?.includes(arg))dismiss();
+      };
+      sessionModal(name,...body,guardRepeat(confirm));
+    }
     return;
   }
   if(!["status","help"].includes(chosen)){

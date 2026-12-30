@@ -317,8 +317,13 @@
     snapshot.waiting_on="approval";
     current.actions=["observe"];controls();
     if(!box.querySelector(".terminalWait button"))throw Error("missing terminal subscription");
+    box.querySelector(".terminalWait button").click();controls();
+    if(!$("modal").open)throw Error("poll dismissed subscription confirmation");
+    online=false;controls();online=true;controls();
+    if($("modal").open)throw Error("subscription confirmation survived an outage");
+    box.querySelector(".terminalWait button").click();
     current.actions=["detach"];controls();
-    if(!box.querySelector(".terminalWait")||box.querySelector("button"))throw Error("stale terminal subscription");
+    if($("modal").open||!box.querySelector(".terminalWait")||box.querySelector("button"))throw Error("stale terminal subscription");
     delete snapshot.waiting_on;
     decisions([],{id:"test-async",questions:[{question:"Pick one",options:[{label:"A"},{label:"B"},{label:"C"}]}]});
     if(box.querySelectorAll(".choice").length!==3||!box.textContent.includes("发送回答")||
