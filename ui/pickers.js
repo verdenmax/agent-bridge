@@ -10,6 +10,9 @@ const pickers=(()=>{
     anchor.setAttribute("aria-expanded","false");
     anchor=valid=back=point=null;
     panel().close();panel().replaceChildren();
+    // WebKit can spend the entire repeat window closing a native dialog.
+    // Protect the newly exposed form even when the selection didn't change.
+    if(lastSurfaceTap?.layer==="choicePanel")lastSurfaceTap.time=performance.now();
     // A resize can move the opener outside the editor or transcript.
     // Never steal focus from a follow-up dialog or editor.
     if(origin.matches(".fieldPicker,#taskPicker,.messageMore,.fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{

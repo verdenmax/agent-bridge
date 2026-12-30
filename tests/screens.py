@@ -1423,6 +1423,20 @@ async def check_project_browser(page,home,change_scope,store):
     await expect(page.locator("#taskProjectButton")).to_be_focused()
     await expect(page.locator("#prompt")).to_have_value(draft)
     await expect(project).to_have_value(str(folder))
+    # A project option can sit directly on top of Create in a short viewport.
+    # The change event must not turn a repeated tap into focus or submission.
+    await page.locator("#taskProjectButton").press("Enter")
+    await page.evaluate("""original=>{
+      const index=Array.from($("taskProject").options).findIndex(o=>o.value===original);
+      const option=$("choicePanel").querySelectorAll('[role="radio"]')[index];
+      const press=(node,type)=>node.dispatchEvent(new MouseEvent(type,
+        {detail:1,clientX:170,clientY:390,bubbles:true,cancelable:true}));
+      press(option,"click");
+      const create=$("startTask");
+      if(press(create,"mousedown")||press(create,"click"))throw Error("project tap reached Create");
+    }""",original)
+    await expect(project).to_have_value(original)
+    await expect(page.locator("#prompt")).to_have_value(draft)
 
 
 async def check_editor_reconnect(page):
@@ -9752,6 +9766,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if not retire:await app.touchscreen.tap(*point)
             await expect(panel).to_be_hidden()
             await expect(approval).to_be_enabled()
+            # A discarded tap must not aim the next Enter at Approve.
+            await expect(approval).not_to_be_focused()
         # Closing the drawer restores focus, without approving the request.
         await approval.focus()
         await app.keyboard.press("/")

@@ -406,7 +406,11 @@ function pressCommand(button){
       button.id==="stop"?null:[draftRevision,...selected.map(attachmentId)],options]);
   }
 }
-document.addEventListener("input",()=>{lastSurfaceTap=null;},true);
+// Updating a picker's hidden select belongs to the same tap. A real edit
+// in a visible field immediately starts a new interaction.
+document.addEventListener("input",event=>{
+  if(!event.target.matches?.("select[hidden]"))lastSurfaceTap=null;
+},true);
 document.addEventListener("keydown",e=>{
   if(e.key==="Escape")lastSurfaceTap=null;
   if(e.key===" "&&!e.repeat)spaceCommand=pressCommand(e.target);
@@ -471,10 +475,14 @@ function archiveStep(event,last,press,button){
 }
 document.addEventListener("mousedown",event=>{
   const button=event.target.closest?.("button"),last=lastSurfaceTap;
-  // A second press must not put keyboard focus on the replacement Stop or
-  // Remove button. Pressing Enter there would bypass the click guard.
+  // A sheet can close between pointerdown and the compatibility mouse
+  // event. Reject the focus change just as we reject its retargeted click.
+  if(event.isTrusted&&button&&pressedSurface&&pressedSurface.layer!==inputLayer(button))
+    event.preventDefault();
+  // A second press must not focus a newly uncovered button. Pressing
+  // Enter on it later would bypass the click guard.
   if(!tour.active()&&last&&(last.held||repeatTap(last,event))&&
-      (last.layer==="outlinePanel"&&button&&!button.closest("#outlinePanel")||
+      (button&&last.layer!==inputLayer(button)||
        repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)||
        last.submenu&&button?.matches(".actionRow")||
        last.layer==="fileViewer"&&last.page!==sheetPage&&button?.closest("#fileViewer")&&
