@@ -117,6 +117,7 @@ struct Continuation {
     stamp: Stamp,
     end: u64,
     skipping: bool,
+    newer: Option<u64>,
 }
 
 fn unchanged_prefix(old: Stamp, now: Stamp) -> bool {
@@ -124,17 +125,24 @@ fn unchanged_prefix(old: Stamp, now: Stamp) -> bool {
 }
 
 impl Cursors {
-    fn resume(&self, token: u64, scope: &str, stamp: Stamp) -> Result<(u64, bool)> {
+    fn resume(&self, token: u64, scope: &str, stamp: Stamp) -> Result<(u64, bool, Option<u64>)> {
         let entries = self.0.lock().unwrap();
         entries
             .iter()
             .rev()
             .find(|c| c.token == token && c.scope == scope && unchanged_prefix(c.stamp, stamp))
-            .map(|c| (c.end, c.skipping))
+            .map(|c| (c.end, c.skipping, c.newer))
             .context("BAD_CURSOR")
     }
 
-    fn issue(&self, scope: &str, stamp: Stamp, end: u64, skipping: bool) -> u64 {
+    fn issue(
+        &self,
+        scope: &str,
+        stamp: Stamp,
+        end: u64,
+        skipping: bool,
+        newer: Option<u64>,
+    ) -> u64 {
         // Stable, decreasing and exactly representable by a JS Number. The
         // number alone never authorizes a read, even on a prefix collision.
         let token = CURSOR_BASE
@@ -156,6 +164,7 @@ impl Cursors {
                 stamp,
                 end,
                 skipping,
+                newer,
             });
         }
         token
@@ -206,9 +215,9 @@ impl Mirror {
         cursors: &Cursors,
         scope: &str,
     ) -> Result<Value> {
-        let (end, skipping) = match before {
+        let (end, skipping, mut newer) = match before {
             Some(token) => cursors.resume(token, scope, self.stamp)?,
-            None => (self.stamp.len, false),
+            None => (self.stamp.len, false, None),
         };
         let start = end.saturating_sub(WINDOW);
         let begin = start.saturating_sub(1);
@@ -226,7 +235,6 @@ impl Mirror {
         let mut missing = skipping;
         let mut conflict = false;
         let mut next = None;
-        let mut newer = None;
         let mut previous = None;
         if skipping {
             // Consume only the remainder of the discarded line. An empty
@@ -291,6 +299,11 @@ impl Mirror {
             cost += weight;
             position = offset;
         }
+        // A window can align exactly with a record. There are still earlier
+        // bytes, and the next page must compare its first step with this one.
+        if next.is_none() && start > 0 {
+            next = Some((start, false));
+        }
         // Don't separate a result run from its planner at the page boundary.
         // Move the run into the older page only when this one still advances.
         if next.is_some()
@@ -305,10 +318,16 @@ impl Mirror {
             steps.truncate(last + 1);
             next = Some((steps[last].0, false));
         }
-        if next.is_none() && newer.is_some_and(|v| v > 0) {
+        if next.is_none()
+            && (newer.is_some_and(|v| v > 0)
+                || (before.is_none() && steps.is_empty() && self.expected > 0))
+        {
             missing = true;
         }
-        let next = next.map(|(at, skip)| cursors.issue(scope, self.stamp, at, skip));
+        let edge = steps
+            .last()
+            .and_then(|(_, step)| step["step_index"].as_u64());
+        let next = next.map(|(at, skip)| cursors.issue(scope, self.stamp, at, skip, edge));
         let mut history = History::default();
         for (offset, step) in steps.into_iter().rev() {
             if conflict {

@@ -1484,9 +1484,11 @@ async def busy_history(b,root,key,prior):
         got=await pages(lines(range(5))+suffix)
         assert texts(got)==["0","1","2","3","4"]+(["6"] if suffix.endswith("\n") else [])
         assert any(p["history_incomplete"] for p in got)
-    exact=step(0,"USER_INPUT",content="")
-    exact=step(0,"USER_INPUT",content="x"*((16<<20)-len(exact)))
-    assert len(texts(await pages(exact)))==1
+    exact=step(66,"USER_INPUT",content="66").rstrip("\n").ljust((16<<20)-1)+"\n"
+    aligned=await pages(lines(range(66))+exact)
+    assert texts(aligned)==list(map(str,range(67))) and not any(p["history_incomplete"] for p in aligned)
+    assert any(p["history_incomplete"] for p in await pages(lines(range(65))+exact))
+    assert (await pages(""))[0]["history_incomplete"]
     cursor=(await pages(lines(range(67))))[0]["before"]
     await b.call("grant",peer,"--machine")
     await b.call("transcript",key,"--before",str(cursor),to=addr,state=phone,error="BAD_CURSOR")
