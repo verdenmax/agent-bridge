@@ -208,7 +208,17 @@ async def check_history_reply(b,pc):
     session=await pc.evaluate("current.session")
     await pc.evaluate("library()")
     search=pc.locator("#modal input[type=search]")
-    await search.fill("Passive task")
+    # The index itself is unchanged. A healthy heartbeat still has to
+    # restore the interrupted query without clearing its text or focus.
+    await pc.route("**/rpc",unavailable)
+    try:
+        await search.fill("Passive task")
+        await expect(pc.locator("#modal .results")).to_contain_text("暂时连不上电脑")
+    finally:
+        await pc.unroute("**/rpc",unavailable)
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(search).to_be_focused()
+    await expect(pc.locator("#modal .results")).not_to_contain_text("暂时连不上电脑")
     match=pc.locator("#modal .entry")
     await expect(pc.locator("#modal .caption span")).to_have_text("1")
     await expect(match).to_have_count(1)

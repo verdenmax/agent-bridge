@@ -6214,6 +6214,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // Retire a slower request so its failure cannot cover the newer rows.
     const restored=firstRead&&latestPins.read>firstRead;
     if(restored){++seq;firstRead=0;loading=false;redraw=true;}
+    // A failed query may have the same index revision as the previous
+    // results. A healthy poll can retry the query, never an extra page.
+    else if(!loading&&retry?.preview&&!retry.offset)return load(0,retry.depth,true);
     // A CLI rename can change search membership and title order without
     // changing the rollout timestamp. Re-query retained or filtered pages.
     const titles=new Map(page.items.map(r=>[r.session,r.title]));
