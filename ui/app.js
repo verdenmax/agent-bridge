@@ -2183,8 +2183,8 @@ async function checkReceipt(r,onSettled){
   try{
     const result=await rpc("status",{id:r.id});
     if(generation!==cycle)return;
-    status=result.state;
     record(r,result,true);
+    status=result.state;
     if(!r.check){
       unconfirmed.delete(r);
       if(r.accepted&&r.commandDraft)consumeCommandDraft(r.session,r.commandDraft);
@@ -2312,11 +2312,15 @@ const uncertainReason={
   VERIFY_STATUS:"电脑端未能确认操作结果"
 };
 function record(r,res,queried=false){
+  // An unreadable receipt leaves the original ID unresolved. Do not
+  // unlock a draft or a decision until a recognized result arrives.
+  const check=["dispatching","unknown"].includes(res?.state);
+  const accepted=["accepted","recorded","submitted"].includes(res?.state);
+  if(!check&&!accepted&&res?.state!=="rejected")throw Error("INCOMPLETE_REPLY");
   r.failed=res.state==="rejected";
   r.rejection=r.failed?res.detail:null;
   retireRejectedCatalog(r.rejection);
-  r.check=["dispatching","unknown"].includes(res.state);
-  r.accepted=["accepted","recorded","submitted"].includes(res.state);
+  r.check=check;r.accepted=accepted;
   if(r.accepted&&r.followup&&!r.resume){
     answeredFollowups.add(r.followup);
     if(answeredFollowups.size>64)answeredFollowups.delete(answeredFollowups.values().next().value);

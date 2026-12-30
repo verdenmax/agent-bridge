@@ -1378,6 +1378,20 @@ async def check_composer(page):
         if($("text").value!=="保留在本机"||$("text").disabled||!$("send").disabled||!stop.disabled)
           throw Error("late refusal lost offline editing or restored writes");
         watchError="";recovered("watch");controls();
+        // A valid envelope with no recognized receipt cannot establish
+        // rejection. Only a later, conclusive lookup restores this text.
+        {
+          const start=calls.length;
+          write("保留原编号");response={};await submit("steer");
+          for(const result of [{state:"active"},null,{state:"rejected",detail:"STALE_TURN"}]){
+            const query=$("receipt").querySelector("button");
+            if(!query||$("text").value||!$("send").disabled)throw Error("malformed receipt allowed a replay");
+            response=result;await query.onclick();
+            if(calls.at(-1).op!=="status"||calls.at(-1).id!==calls[start].id)throw Error("lost original receipt ID");
+          }
+          if(calls.length!==start+4||$("text").value!=="保留原编号"||$("receipt").querySelector("button"))
+            throw Error("definite refusal did not retire the lookup");
+        }
         // The file menu and the preview can start a new draft directly
         // from a reply. Reject the preceding message before any file bytes arrive.
         const grant=catalog;
