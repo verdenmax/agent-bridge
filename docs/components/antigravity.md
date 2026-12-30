@@ -27,7 +27,7 @@
 
 ## 受管 ACP 进程和绑定
 
-受管 ACP 遵循[初始化协议](https://agentclientprotocol.com/protocol/initialization)。`probe` 和创建共用同一握手。匹配 JSON-RPC 2.0 回执、协议号 1 和能力对象是最低条件。版本字段可缺省。空能力对象仍可尝试普通新建和文本提示，不能推断支持历史、恢复、分支或图片。额度由独立的 `agy usage --json` 读取，不参与此判断。三个引擎共用有长度上限的逐行 JSON 读取器，容许空白行、CRLF 和 UTF-8 BOM。ACP 每条上限 8 MiB，其他两个引擎为 16 MiB。初始化阶段最多等 8 秒，失败时尚未请求新建或恢复会话。发送 session/new 后断线则保留待核对回执。
+受管 ACP 遵循[初始化协议](https://agentclientprotocol.com/protocol/initialization)。`probe` 和创建共用同一握手。匹配 JSON-RPC 2.0 回执、协议号 1 和能力对象是最低条件。版本字段可缺省。空能力对象仍可尝试普通新建和文本提示，不能推断支持历史、恢复、分支或图片。额度由独立的 `agy usage --json` 读取，不参与此判断。三个引擎共用有长度上限的逐行 JSON 读取器，容许空白行、CRLF 和 UTF-8 BOM。ACP 每条上限 8 MiB，其他两个引擎为 16 MiB。普通探测和新建的握手最多等 8 秒。历史回放、加载和分支会再次启动进程，第二次握手最多等 12 秒。打开、续接或创建分支的整次操作最多等 25 秒，包含目录复核和占用检查。初始化失败时尚未请求新建或恢复会话。发送 session/new 后断线则保留待核对回执。
 
 受管会话仅在代理声明 `promptCapabilities.image` 时提供[上传](files.md)。未声明或为 false 时，首片即返回 `UNSUPPORTED`，不分配临时引用。后续分片无需逐片查询引擎，发送前再核对一次。图片和文本按输入顺序发送，纯图片不追加空白文本块。[ACP 夹具](../../tests/acp_stub.py)校验传入块，REC01/antigravity 还核对恢复后再次发图的消息回显。该检查不涉及云端图像识别。
 

@@ -14,6 +14,8 @@ use tokio::{
 use uuid::Uuid;
 
 const MAX_STEERS: usize = 16;
+// Replaying an existing session starts another ACP process after directory verification.
+const HISTORY_HANDSHAKE: Duration = Duration::from_secs(12);
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 enum DeliveryFailure {
@@ -545,7 +547,12 @@ impl Managed {
         decisions: decision::Decisions,
         selection: &Value,
     ) -> Result<Self> {
-        let (mut p, init) = Pipe::start(cfg).await?;
+        let (mut p, init) = match start {
+            Start::Load(_) | Start::Fork(_) => {
+                Pipe::start_with_timeout(cfg, HISTORY_HANDSHAKE).await?
+            }
+            _ => Pipe::start(cfg).await?,
+        };
         let supports_fork = init.fork;
         let mut params = json!({"cwd":cfg.project,"mcpServers":[]});
         let method = match start {
