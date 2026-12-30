@@ -474,12 +474,12 @@ const phone=(()=>{
   }
   function updateSheet(event,approval){
     const body=$("dialogBody"),top=body.scrollTop;
-    // Output can grow above an expanded metadata section while it is being read.
-    const meta=body.querySelector(".callMeta[open]"),rect=meta?.getBoundingClientRect();
-    const held=rect&&rect.top<body.getBoundingClientRect().bottom&&rect.bottom>body.getBoundingClientRect().top;
+    // Input can arrive above the output, and output above expanded metadata.
+    // Keep the current block in view once the reader has scrolled into it.
+    const restore=readingAnchor(body.querySelectorAll(".callMeta[open]"),body)||
+      top&&readingAnchor(body.querySelectorAll(".part"),body);
     details(event,current.session,current,approval,activeSheet().source,body);
-    if(held&&meta.isConnected)body.scrollTop+=meta.getBoundingClientRect().top-rect.top;
-    else body.scrollTop=top;
+    if(restore)restore();else body.scrollTop=top;
   }
   function syncToolSheet(events,thread){
     const sheet=activeSheet();

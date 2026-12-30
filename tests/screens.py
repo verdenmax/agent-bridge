@@ -3313,19 +3313,23 @@ async def check_composer(page):
         }
         if(mobile){
           // Completion and the last projected fields may arrive separately.
-          const done={kind:"tool",id:"late",turn:"a",position:1,name:"Read",status:"done",output:"first"};
+          const done={kind:"tool",id:"late",turn:"a",position:1,name:"Read",status:"done",output:"first\\n".repeat(120)};
           const show=event=>draw({events:[event]});
           show(done);$("messages").querySelector(".activity").click();
           const copy=$("dialogBody").querySelector(".copyPart"),original=copyText;
           let copied;
           copy.focus();
-          show({...done,input:"details",output:"complete"});
+          const output=$("dialogBody").querySelector(".output");
+          $("dialogBody").scrollTop=200;
+          const y=output.getBoundingClientRect().top;
+          show({...done,input:"details",output:done.output+"complete"});
+          if(Math.abs(y-output.getBoundingClientRect().top)>1)throw Error("late input displaced tool output");
           if(document.activeElement!==copy||!$("dialogBody").textContent.includes("details"))
             throw Error("late tool fields lost copy focus or input");
           show({...done,position:2,output:"different call"});
           try{copyText=async text=>{copied=text;};await copy.onclick();}
           finally{copyText=original;dismiss();}
-          if(copied!=="complete")throw Error("stale or unrelated tool result copied");
+          if(copied!==done.output+"complete")throw Error("stale or unrelated tool result copied");
         }
         // A local math font can change a reply's height after the first layout.
         {
