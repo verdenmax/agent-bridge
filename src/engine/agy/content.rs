@@ -144,25 +144,56 @@ fn attach(row: &mut Value, part: Value) {
 }
 
 pub(super) fn media(row: &mut Value, blocks: &Value) {
-    for item in blocks.as_array().into_iter().flatten().take(64) {
+    collect(row, blocks, false);
+}
+
+pub(super) fn mirror_media(row: &mut Value, blocks: &Value) {
+    collect(row, blocks, true);
+}
+
+fn collect(row: &mut Value, blocks: &Value, mirror: bool) {
+    let Some(items) = blocks.as_array() else {
+        return;
+    };
+    if items.len() > 64 {
+        row["truncated"] = json!(true);
+    }
+    for item in items.iter().take(64) {
         let block = if item["type"] == "content" {
             &item["content"]
         } else {
             item
         };
-        if let Some(part) = attachment(block) {
+        // The CLI mirror also uses untyped {uri,mime_type} entries.
+        // A URI is evidence of an attachment only, never a read capability.
+        let link = mirror && block["uri"].as_str().is_some_and(|s| !s.trim().is_empty());
+        if let Some(part) = attachment(block).or_else(|| link.then(|| json!({"unavailable":true})))
+        {
             attach(row, part);
+            if row["truncated"] == true
+                && row["attachments"].as_array().is_some_and(|a| a.len() >= 12)
+            {
+                break;
+            }
         }
     }
 }
 
 impl Metadata {
-    // Keep the context gauge and the most recent prompt receipt separate.
+    // Only the main prompt has an attributable receipt. Notifications may
+    // arrive during replay, steering or after the producing turn has ended.
+    pub(super) fn begin_turn(&mut self, marker: &str) {
+        let usage = self.usage.get_or_insert_with(|| json!({}));
+        usage.as_object_mut().unwrap().remove("last_turn");
+        usage["turn_ref"] = json!(marker);
+        usage["turn_status"] = json!("pending");
+    }
     pub(super) fn account(&mut self, v: &Value, receipt: bool) {
         let mut fields = json!({});
         if !receipt && let (Some(used), Some(size)) = (v["used"].as_u64(), v["size"].as_u64()) {
             fields = json!({"used":used,"size":size});
         }
+        let mut tokens = json!({});
         for key in [
             "inputTokens",
             "outputTokens",
@@ -172,8 +203,13 @@ impl Metadata {
             "thoughtTokens",
         ] {
             if v[key].is_u64() {
-                fields[key] = v[key].clone();
+                tokens[key] = v[key].clone();
             }
+        }
+        if receipt {
+            fields = tokens;
+        } else if !tokens.as_object().unwrap().is_empty() {
+            fields["last_tokens"] = tokens;
         }
         if let (Some(amount), Some(currency)) =
             (v["cost"]["amount"].as_f64(), v["cost"]["currency"].as_str())
@@ -181,14 +217,22 @@ impl Metadata {
             && currency.len() == 3
             && currency.bytes().all(|b| b.is_ascii_alphabetic())
         {
-            fields["cost"] = json!({"amount":amount,"currency":currency});
+            fields[if receipt { "cost" } else { "last_cost" }] =
+                json!({"amount":amount,"currency":currency});
         }
-        if fields.as_object().unwrap().is_empty() {
+        let empty = fields.as_object().unwrap().is_empty();
+        if !receipt && empty {
             return;
         }
         let usage = self.usage.get_or_insert_with(|| json!({}));
         if receipt {
-            usage["last_turn"] = fields;
+            if empty {
+                usage.as_object_mut().unwrap().remove("last_turn");
+                usage["turn_status"] = json!("unreported");
+            } else {
+                usage["last_turn"] = fields;
+                usage["turn_status"] = json!("reported");
+            }
         } else {
             usage
                 .as_object_mut()

@@ -113,10 +113,10 @@ impl Quotas {
         {
             return Ok(view.clone());
         }
-        let budget = if engine == "codex" {
-            CODEX_BUDGET
-        } else {
-            Duration::from_secs(8)
+        let budget = match engine {
+            "codex" => CODEX_BUDGET,
+            "antigravity" => Duration::from_secs(12),
+            _ => Duration::from_secs(8),
         };
         let mut view = match timeout(budget, probe(cfg, library, engine)).await {
             Ok(Ok(view)) => view,

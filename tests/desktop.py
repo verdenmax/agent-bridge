@@ -1400,7 +1400,7 @@ async def busy_history(b,root,key,prior):
     assert user["text"]=="my question" and user["timestamp"]=="2026-10-09T12:23:01Z"
     assert answer["text"]=="checking" and answer["usage"]["input_tokens"]==15
     assert call["status"]=="done" and call["output"]=="ok" and call["exit_code"]==0
-    assert error["role"]=="system" and "engine failed" in error["text"]
+    assert error["role"]=="system" and "错误" in error["text"] and "engine failed" not in str(page)
     assert "secret" not in str(page) and "private binary" not in str(page)
     details=(await b.call("tool-detail",key,call["id"]))["text"]
     assert "echo ok" in details and "secret" not in details
@@ -1414,6 +1414,91 @@ async def busy_history(b,root,key,prior):
     head=await b.call("transcript",key,"--before",str(tail["before"]))
     tool,=[e for e in head["events"]+tail["events"] if e["kind"]=="tool"]
     assert tool["status"]=="done" and tool["name"]=="run_command" and tool["output"]=="ok"
+    # Untyped mirror links stay in place, but can never expose local paths.
+    link=dict(uri="file:///INTERNAL_TEST/photo",mime_type="image/png")
+    media=[link,dict(data="iVBORw0KGgo=",mime_type="image/png"),dict(uri=" "),link]
+    log.write_text(step(0,"USER_INPUT",content="C:/visible",media=media)+
+        step(1,"PLANNER_RESPONSE",media=media,tool_calls=[dict(name="chart",id="img")])+
+        step(2,"GENERIC",tool_call_id="img",media=media,status="DONE")+
+        step(3,"SYSTEM_MESSAGE",content="INTERNAL_TEST")+
+        step(4,"ERROR_MESSAGE",error={"message":"INTERNAL_TEST"})+
+        step(5,"CONTEXT_CHECKPOINT")+step(6,"PLANNER_RESPONSE",media=[link]*13))
+    page=await b.call("transcript",key)
+    assert page["mirror_format"]==2 and "INTERNAL_TEST" not in str(page)
+    user,model,tool,error,checkpoint,many=page["events"]
+    assert user["text"]=="C:/visible" and model["text"]==""
+    assert "错误" in error["text"] and "压缩" in checkpoint["text"]
+    for row in (user,model,tool):
+        left,image,right=row["attachments"]
+        assert left==right=={"unavailable":True} and image["mime"]=="image/png"
+    assert len(many["attachments"])==12 and many["truncated"]
+    assert "INTERNAL_TEST" not in str(await b.call("tool-detail",key,tool["id"]))
+    phone=root/"mirror-reader"
+    peer=await b.call("identity",state=phone)
+    addr=await b.call("address")
+    await b.call("grant",peer,"--machine")
+    remote=await b.call("transcript",key,to=addr,state=phone)
+    assert "INTERNAL_TEST" not in str(remote) and remote["events"][1]["attachments"][0]=={"unavailable":True}
+    await b.call("revoke",peer)
+    await b.call("transcript",key,to=addr,state=phone,error="DENIED")
+
+    async def pages(data):
+        log.write_bytes(data.encode())
+        result=[]
+        before=None
+        for _ in range(10):
+            args=["--before",str(before)] if before is not None else []
+            page=await b.call("transcript",key,*args)
+            result.append(page)
+            if page.get("before") is None:return result
+            assert before is None or page["before"]<before
+            before=page["before"]
+        raise AssertionError("mirror pagination did not finish")
+
+    def lines(numbers):
+        return "".join(step(i,"USER_INPUT",content=str(i)) for i in numbers)
+    def texts(result):
+        return [e["text"] for p in reversed(result) for e in p["events"]]
+    with sqlite3.connect(index) as db:
+        db.execute("UPDATE conversation_summaries SET step_count=67")
+    db.close()
+    for gap in [None,1,2,3,66]:
+        nums=[n for n in range(67) if n!=gap]
+        result=await pages(lines(nums))
+        assert texts(result)==list(map(str,nums))
+        assert any(p["history_incomplete"] for p in result)==(gap is not None)
+    dup=await pages(lines([0,1,2,3,3,*range(4,67)]))
+    assert texts(dup)==list(map(str,range(67))) and dup[0]["history_incomplete"]
+    for ids in ([0,1,3,2,*range(4,67)], [0,1,2,2,*range(3,67)]):
+        data="".join(step(i,"USER_INPUT",content=str(j)) for j,i in enumerate(ids))
+        got=await pages(data)
+        assert len(texts(got))==len(ids) and any(p["history_incomplete"] for p in got)
+    unknown=await pages(lines(range(66))+step(66,"FUTURE",content="INTERNAL_TEST"))
+    assert unknown[0]["history_unrecognized"] and "INTERNAL_TEST" not in str(unknown)
+    # The 128-event budget can cut before the row budget.
+    weighted=await pages(lines([0,1])+"".join(step(i,"PLANNER_RESPONSE",content=str(i),
+        tool_calls=[dict(name="check",args={})]) for i in range(3,67)))
+    assert weighted[0]["history_incomplete"] and len(weighted[0]["events"])==128
+    huge=step(5,"USER_INPUT",content="x"*(16<<20))
+    for suffix in (huge.rstrip(), huge+huge+lines([6])):
+        got=await pages(lines(range(5))+suffix)
+        assert texts(got)==["0","1","2","3","4"]+(["6"] if suffix.endswith("\n") else [])
+        assert any(p["history_incomplete"] for p in got)
+    exact=step(66,"USER_INPUT",content="66").rstrip("\n").ljust((16<<20)-1)+"\n"
+    aligned=await pages(lines(range(66))+exact)
+    assert texts(aligned)==list(map(str,range(67))) and not any(p["history_incomplete"] for p in aligned)
+    assert any(p["history_incomplete"] for p in await pages(lines(range(65))+exact))
+    assert (await pages(""))[0]["history_incomplete"]
+    cursor=(await pages(lines(range(67))))[0]["before"]
+    await b.call("grant",peer,"--machine")
+    await b.call("transcript",key,"--before",str(cursor),to=addr,state=phone,error="BAD_CURSOR")
+    remote=await b.call("transcript",key,to=addr,state=phone)
+    await b.call("transcript",key,"--before",str(remote["before"]),to=addr,state=phone)
+    await b.call("revoke",peer)
+    replacement=log.with_suffix(".new")
+    replacement.write_text(lines(range(67)))
+    replacement.replace(log)
+    await b.call("transcript",key,"--before",str(cursor),error="BAD_CURSOR")
     # The local mirror can outgrow the managed in-memory timeline.
     log.write_text("".join(step(i,"USER_INPUT",source="USER_EXPLICIT",content=str(i)) for i in range(1140)))
     found=[]
@@ -1439,7 +1524,7 @@ def check_content(view):
     assert [row["attachments"][0]["mime"] for row in [first,second,pdf,tool]]==[
         "image/png","audio/wav","application/pdf","image/png"]
     assert link["attachments"]==[dict(unavailable=True)] and "file:///private" not in str(view)
-    assert view["usage"]["cost"]==dict(amount=0.25,currency="USD")
+    assert view["usage"]["last_cost"]==dict(amount=0.25,currency="USD")
     assert "iVBORw0KGgo=" not in str(view)
     return second["attachments"][0]["id"]
 
@@ -1493,6 +1578,15 @@ async def acp_history(root):
         assert (await b.call("watch",key,"--since",taken["cursor"]))=={"cursor":taken["cursor"]}
         await busy_history(b,root,key,taken["cursor"])
         assert (await b.call("create","--resume",key,"--id","busy"))["detail"]=="WRITER_BUSY"
+        native_id="a0000000-0000-4000-8000-000000000001"
+        await b.call("new","--resume",native_id,error="WRITER_BUSY")
+        assert not (root/"resume-called").exists()
+        (root/"held").unlink()
+        (root/"resume-race").touch()
+        await b.call("new","--resume",native_id,error="WRITER_BUSY")
+        assert (root/"resume-called").exists()
+        (root/"resume-race").unlink()
+        (root/"held").touch()
         fork=await b.call("create","--fork",key,"--harness","antigravity","--id","child")
         assert fork["state"]=="idle",fork
         (root/"held").unlink()
@@ -1533,6 +1627,21 @@ async def acp_history(root):
         reply=await b.until(live,lambda s:not s["active_turn"])
         check_content(reply)
         assert reply["usage"]["last_turn"]["totalTokens"]==12
+        turn=reply["usage"]["turn_ref"]
+        for text in ("no-usage","failed-turn","zero-usage","wait"):
+            await b.call("send",live,text,"--id",text)
+            if text=="wait":
+                pending=(await b.call("history",live))["usage"]
+                assert pending["turn_status"]=="pending" and "last_turn" not in pending
+                await b.call("cancel",live)
+            usage=(await b.until(live,lambda s:not s["active_turn"]))["usage"]
+            assert usage["turn_ref"]!=turn and usage["used"]==12 and "cost" not in usage
+            assert usage["last_tokens"]==dict(totalTokens=17)
+            turn=usage["turn_ref"]
+            if text=="zero-usage":
+                assert usage["last_turn"]==dict(inputTokens=0) and usage["turn_status"]=="reported"
+            else:
+                assert "last_turn" not in usage and usage["turn_status"]=="unreported"
         await b.call("configure","antigravity","--model","b")
         closed=await b.call("close",live)
         assert closed["history"]["session"]==key and closed["history"]["pinned"]
@@ -1580,6 +1689,31 @@ async def quota_sources(root):
         (root/"quota-live").write_text(json.dumps(reply))
         async with Bridge(env,root,root/"svc",("--network","direct")) as b:
             return await b.call("quota","codex")
+
+    # Native startup is included in the deadline. Never serve stale windows
+    # for an unverified account after timeout, even during the retry interval.
+    async with Bridge(env,root,root/"svc",("--network","direct")) as b:
+        delay=root/"agy-quota-delay"
+        reads=delay.with_suffix(".reads")
+        delay.write_text("9")
+        fresh,again=await asyncio.gather(*(b.call("quota","antigravity","--refresh") for _ in range(2)))
+        assert fresh==again and fresh["status"]=="ok" and len(fresh["windows"])==2
+        assert len(reads.read_text().splitlines())==1
+        delay.write_text("30")
+        failed=await b.call("quota","antigravity","--refresh")
+        assert failed["live_error"]=="timeout" and failed["retry_after"]==5 and not failed.get("windows")
+        delay.write_text("0")
+        assert await b.call("quota","antigravity")==failed
+        await asyncio.sleep(5.1)
+        assert (await b.call("quota","antigravity"))["status"]=="ok"
+        pids=reads.read_text().splitlines()
+        assert len(pids)==3
+        try:os.kill(int(pids[1]),0)
+        except ProcessLookupError:pass
+        else:raise AssertionError("timed-out usage process survived")
+        delay.write_text("login")
+        signed_out=await b.call("quota","antigravity","--refresh")
+        assert signed_out["status"]=="sign_in" and not signed_out.get("windows")
 
     # The legacy single bucket can lack an ID. An explicit ID still wins
     # over the compatibility field name or even a contradictory map key.

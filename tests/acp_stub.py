@@ -38,6 +38,14 @@ def event(update_kind, **attrs):
 
 
 if sys.argv[1:] == ["usage","--json"]:
+    delay=Path(os.environ["HOME"])/"agy-quota-delay"
+    if delay.exists():
+        import time
+        with delay.with_suffix(".reads").open("a") as f: print(os.getpid(),file=f)
+        if delay.read_text()=="login":
+            print(json.dumps(dict(error=dict(code=401))))
+            sys.exit(1)
+        time.sleep(float(delay.read_text()))
     print("\r\n\ufeff",end="")
     print(json.dumps({"command":{"name":"usage","data":{"groups":[
         {"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.61}]},
@@ -151,6 +159,11 @@ for line in sys.stdin:
             if Path("bad-child").exists():
                 sid=p["sessionId"]
         elif "sessionId" in p:
+            if p["sessionId"]==saved:
+                (home/"resume-called").touch()
+                if (home/"resume-race").exists():
+                    output(id=key,error=dict(code=-32603,message="Session already in use"))
+                    continue
             sid=p["sessionId"]
         if mode=="invalid-resume":
             assert method=="session/resume"
@@ -319,6 +332,12 @@ for line in sys.stdin:
         if text == "rich-reply":
             rich_reply()
             output(id=prompt,result=dict(stopReason="end_turn",usage=dict(inputTokens=7,outputTokens=5,totalTokens=12)))
+            continue
+        if text in ("no-usage","zero-usage"):
+            result=dict(stopReason="end_turn")
+            if text=="no-usage":event("usage_update",totalTokens=17)
+            if text=="zero-usage":result["usage"]=dict(inputTokens=0)
+            output(id=prompt,result=result)
             continue
         if text == "failed-turn":
             output(id=prompt,error=dict(code=-32603,message="fixture failure"))

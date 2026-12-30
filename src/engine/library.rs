@@ -1106,9 +1106,11 @@ pub struct Library {
     // The single writer owns the snapshot only while checking prefixes.
     verifying: tokio::sync::watch::Sender<Weak<Verifying>>,
     saved: agy::saved::Directory,
+    mirror: agy::mirror::Cursors,
 }
 #[derive(Default)]
 pub struct Pins {
+    pub reader: String,
     pub identities: HashSet<String>,
     pub writable: bool,
 }
@@ -1130,7 +1132,7 @@ impl Library {
         cfg: &Config,
         session: &str,
         machine: bool,
-        writable: bool,
+        pins: &Pins,
         since: Option<&str>,
         before: Option<u64>,
     ) -> Result<Value> {
@@ -1142,7 +1144,7 @@ impl Library {
         let mut project = row.config(cfg, machine)?;
         let busy = !row.idle(&project).await?;
         let cursor = |row: &agy::saved::Saved| {
-            let fork = Summary::acp(row).forkable(cfg, machine, writable);
+            let fork = Summary::acp(row).forkable(cfg, machine, pins.writable);
             digest(format!("{}:{}:{busy}:{fork}", row.key, row.stamp))
         };
         if !busy && let Some(previous) = since {
@@ -1155,19 +1157,31 @@ impl Library {
             project = row.config(cfg, machine)?;
         }
         let mut page = if busy {
-            let page = agy::mirror::busy(&row, cursor(&row), since, before).await?;
+            let page = agy::mirror::busy(
+                &row,
+                cursor(&row),
+                since,
+                before,
+                self.mirror.clone(),
+                &pins.reader,
+            )
+            .await?;
             if page["cursor"].is_string() {
                 return Ok(page);
             }
             page
         } else {
+            ensure!(
+                before.is_none_or(|n| n < agy::mirror::CURSOR_BASE),
+                "BAD_CURSOR"
+            );
             let mut page = agy::saved::transcript(&project, &row, before).await?;
             page["observation"] = json!(cursor(&row));
             page
         };
         let summary = Summary::acp(&row);
         page["can_resume"] = json!(summary.resumable());
-        page["can_fork"] = json!(summary.forkable(cfg, machine, writable));
+        page["can_fork"] = json!(summary.forkable(cfg, machine, pins.writable));
         page["updated"] = json!(row.stamp);
         page["_media_scope"] = json!(summary.pin().scoped);
         Ok(page)
@@ -1738,7 +1752,7 @@ impl Library {
                 // to finish under the same ceiling as a managed continuation.
                 tokio::time::timeout(
                     Duration::from_secs(25),
-                    self.saved_page(cfg, session, machine, pins.writable, since, before),
+                    self.saved_page(cfg, session, machine, &pins, since, before),
                 )
                 .await
                 .context("TIMEOUT")?

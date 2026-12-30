@@ -53,17 +53,19 @@ async def touch_targets(page,selector):
     """Check actual hit boxes, independently of the size of their glyphs."""
     # A sliding dialog translates both edges independently at fractional
     # pixels. Measure its final target, keeping the full 48px minimum.
-    sizes=await page.locator(selector).evaluate_all("""async nodes=>{
+    await page.locator(selector).evaluate_all("""async nodes=>{
       const dialogs=new Set(nodes.map(n=>n.closest("dialog")).filter(Boolean));
       const moves=[...dialogs].flatMap(d=>d.getAnimations()).filter(a=>
         a.playState==="running"&&Number.isFinite(a.effect.getComputedTiming().endTime));
       await Promise.allSettled(moves.map(a=>a.finished));
-      return nodes.map(n=>{
-        const r=n.getBoundingClientRect();
-        return [n.ariaLabel||n.textContent.slice(0,16),r.width,r.height];
-      });
     }""")
-    assert sizes and all(w>=48 and h>=48 for _,w,h in sizes),sizes
+    # Re-resolve after the transition in case a host refresh replaced a row.
+    sizes=await page.locator(selector).evaluate_all("""nodes=>nodes.map(n=>{
+      const r=n.getBoundingClientRect(),s=getComputedStyle(n);
+      return [n.ariaLabel||n.textContent.slice(0,16),r.width,r.height,n.isConnected,
+              s.minWidth,s.minHeight,s.fontSize,n===document.activeElement];
+    })""")
+    assert sizes and all(w>=48 and h>=48 and live for _,w,h,live,*_ in sizes),(selector,sizes)
 
 
 class Device:
@@ -1276,10 +1278,11 @@ class Device:
         await expect(defaults).to_be_visible()
         await expect(enable).to_be_visible()
 
-    async def settings_grants(self,change_scope,visibility,phone_tag):
+    async def settings_conflict(self):
         page=self.page
         # An open form must follow the connection without losing edits.
         await page.get_by_text("新任务默认设置",exact=True).click()
+        original=await page.locator("#harness").input_value()
         await choose_field(page,"#harness","claude")
         self.list_offline=True
         try:
@@ -1298,12 +1301,29 @@ class Device:
             retry=page.locator(".taskReceipt button")
             await expect(retry).to_have_text("重新读取")
             await expect(retry).to_be_focused()
-            await touch_targets(page,".taskReceipt button")
+            size=page.viewport_size
+            try:
+                await touch_targets(page,".taskReceipt button")
+                await page.set_viewport_size({**size,"width":320})
+                await touch_targets(page,".taskReceipt button")
+                await expect(retry).to_be_focused()
+                await expect(retry).to_be_in_viewport()
+                await expect(page.locator("#harness")).to_have_value("claude")
+                await retry.tap()
+                await expect(retry).to_have_count(0)
+                await expect(page.locator("#harness")).to_have_value(original)
+                await expect(page.locator("#startTask")).to_be_disabled()
+            finally:
+                await page.set_viewport_size(size)
         finally:
             self.stale_defaults=False
-        await expect(page.locator("#harness")).to_have_value("claude")
+        await choose_field(page,"#harness","claude")
         await page.locator("#dialogBack").click()
         await page.get_by_role("button",name="放弃修改并退出").click()
+
+    async def settings_grants(self,change_scope,visibility,phone_tag):
+        page=self.page
+        await self.settings_conflict()
         await self.offline_settings()
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.

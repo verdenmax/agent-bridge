@@ -2140,7 +2140,7 @@ function controls(){
     const checking=checkingWriter===version;
     const message=current.engine==="antigravity"?
       (rechecked===version?"仍被占用。":"")+"请在原 Antigravity 客户端关闭此对话后重试。"+
-        (snapshot.history_source==="local"?(snapshot.history_incomplete?"本地只读记录可能不完整。":"正在显示本地只读记录。"):
+        (snapshot.history_source==="local"?(snapshot.history_unrecognized?"本地只读记录中有无法解析的步骤。":snapshot.history_incomplete?"本地只读记录可能不完整。":"正在显示本地只读记录。"):
           snapshot.events?.length?"当前显示上次读取的记录。":"暂时没有可核对的本地记录。"):
       "请在原客户端关闭此对话后重试。"+state;
     syncPlainText($("writerMessage"),checking?"正在核对原会话…":message);
@@ -7772,7 +7772,18 @@ function historyRow(row){
 // A verified local page supersedes the previous replay even while occupied.
 // Without a mirror, retain only an ACP replay in this same authorized reader.
 let historyContent,writerInterest=0;
+function mergeMirrorWarnings(target,source){
+  if(target?.history_source!=="local"||target.mirror_id!==source?.mirror_id||
+      target.observation!==source?.observation||target.grant_revision!==source?.grant_revision)return;
+  target.history_incomplete||=source.history_incomplete;
+  target.history_unrecognized||=source.history_unrecognized;
+}
 function publishHistory(row,page){
+  if(snapshot?.mirror_id||page.mirror_id){
+    if(historyContent?.session===row.session&&historyContent.scope===watchScopeRevision&&
+        snapshot?.mirror_id===page.mirror_id)mergeMirrorWarnings(page,snapshot);
+    else resetPages();
+  }
   if(row.engine==="antigravity"&&(!snapshot||snapshot.writer_busy&&!page.writer_busy))
     writerInterest=performance.now()+activityInterval;
   if(row.engine==="antigravity"&&page.writer_busy&&page.history_source!=="local"&&
@@ -8435,7 +8446,15 @@ function commandMenu(chosen,arg="",draft=""){
     syncPlainText(info,[snapshot?.name||taskTitle(row),labels.join(" · ")].filter(Boolean).join("\n"));
     syncPlainText(help,commandHelp(row));
     usage.toggleAttribute("hidden",!snapshot?.usage);
-    if(snapshot?.usage)syncPlainText(usage.lastChild,JSON.stringify(snapshot.usage,null,2));
+    if(snapshot?.usage){
+      const {turn_ref,turn_status,last_cost,last_tokens,last_turn,...rest}=snapshot.usage;
+      const value={...rest};
+      if(last_tokens)value["上次报告用量"]=last_tokens;
+      if(last_cost)value["上次报告费用"]=last_cost;
+      if(last_turn)value["本轮用量"]=last_turn;
+      else if(turn_status)value["本轮用量"]=turn_status==="pending"?"等待回执":"本轮未报告";
+      syncPlainText(usage.lastChild,JSON.stringify(value,null,2));
+    }
   };
   info.sync();
   sessionModal("会话详情",info,usage,

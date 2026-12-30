@@ -403,7 +403,7 @@ pub enum Op {
     Status {
         id: String,
     },
-    /// Start a private Antigravity ACP child. Only use resume with a stopped session.
+    /// Start a private Antigravity ACP child. Resume only stopped sessions. A known external writer returns WRITER_BUSY.
     New {
         #[arg(long)]
         resume: Option<String>,
