@@ -1205,9 +1205,11 @@ const messageFiles=(()=>{
   }
   function quote(f){
     if(!canQuote(f))throw Error("当前无法引用项目文件。");
-    const box=$("text"),draft=box.value+(box.value?" ":"")+"@"+f.path+" ";
+    const box=$("text"),draft=box.value+(/\S$/.test(box.value)?" ":"")+"@"+f.path+" ";
     if(!fitsMessage(draft))throw Error("引用后会超过 32 KiB，请先缩短草稿。");
     box.value=draft;returnToChat();
+    // Keyboard focus can restore the old scroll position over the new path.
+    revealDraft(box);watchDraft(box);
   }
   function bindMenu(row,f,live){
     const available=()=>live()&&row.isConnected&&!row.closest("[hidden]");

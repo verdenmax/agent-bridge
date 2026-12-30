@@ -288,6 +288,19 @@ async def reply_file_limits(page,project):
             await page.locator("#fileClose").click()
             await expect(cards.last.locator(".fileSave")).to_be_visible()
             await expect(cards.last.locator(".fileExcerpt")).to_contain_text("新版说明")
+            # A keyboard quote must show the inserted path even when it
+            # fits on the last blank line without growing the textarea.
+            editor=page.locator("#text")
+            prior=await editor.input_value()
+            draft="核对记录\n"*40
+            await editor.fill(draft)
+            await editor.press("Control+Home")
+            await row.locator(".fileLink").first.press("Shift+F10")
+            await menu.get_by_role("button",name="引用路径",exact=True).press("Enter")
+            await expect(editor).to_have_value(draft+"@plan.md ")
+            await expect(editor).to_be_focused()
+            assert await editor.evaluate("e=>e.scrollHeight-e.scrollTop-e.clientHeight<8")
+            await editor.fill(prior)
         finally:
             await row.evaluate("row=>row.remove()")
 
