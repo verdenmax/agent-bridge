@@ -7269,8 +7269,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await check_quota_layout(page)
             # A still-open card must advance when the cache expires. A slow
             # replacement must not clear the previous value or duplicate its plan.
-            await page.wait_for_function("()=>!refreshing")
-            await page.evaluate("""async ()=>{
+            # Check and start in one browser turn. A timer between two
+            # Playwright calls can otherwise coalesce the test's refresh.
+            await page.wait_for_function("""async ()=>{
+              if(refreshing)return false;
               const now=Date.now,call=rpc,body=$("dialogBody");
               let finish,offline=false,offlineReads=0,short=true;
               try{
@@ -7314,6 +7316,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if(!finish)throw Error("expired quota not queried on reconnect");
                 finish({...sample,windows:[weekly]});
               }finally{Date.now=now;rpc=call;}
+              return true;
             }""")
             await expect(page.locator('.quotaList [data-harness="claude"] .quotaLine')).to_have_count(6)
             assert await page.locator("#dialogBody").evaluate("""body=>{
