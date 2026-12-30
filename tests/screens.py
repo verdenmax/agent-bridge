@@ -936,6 +936,28 @@ async def check_lost_close(b,link,browser):
         await page.get_by_role("button",name="查看已断开任务的草稿").click()
         await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
         assert not await b.call("list")
+
+        # The opposite race: lose the send receipt, then close an empty
+        # task elsewhere. Only a confirmed refusal may restore that text.
+        session=(await b.call("create","--harness","codex","--id","empty-binding"))["session"]
+        await page.reload()
+        await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
+        (b.project/"bad-handshake").touch()
+        async def lose_send(route):
+            if route.request.post_data_json["op"]!="send":return await route.fallback()
+            await route.fetch()
+            await route.abort()
+        await page.route("**/rpc",lose_send)
+        await page.locator("#text").fill("待核对的首条")
+        await page.locator("#send").click()
+        await expect(page.locator("#receipt")).to_contain_text("查询状态")
+        await b.call("close",session)
+        await page.evaluate("refresh({writerCheck:true})")
+        await page.get_by_role("button",name="核对已断开任务").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_count(0)
+        await page.locator("#dialogBody").get_by_role("button",name="查询状态").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_text(["待核对的首条"])
+        assert not (b.project/"unexpected-turn").exists()
     finally:
         release.set()
         await page.close()

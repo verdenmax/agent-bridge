@@ -2247,11 +2247,27 @@ function observeClosedDrafts(list){
   if(before!==closedDrafts.size)updateTaskChecks();
 }
 const projectError="请检查电脑上的项目绝对路径，确认目录存在且可访问。";
+// A different window can close an empty task before its sender learns
+// whether the first message was delivered. Keep only the original status
+// action until the host confirms rejection. Never offer a resend here.
+function closedReceipt(r){
+  return r.check&&r.outgoing?.closed&&r.outgoing.dispatched&&!r.followup&&
+    (!mobile||catalog?.workspace&&catalog.write&&!computers.sealed())&&
+    !roster.some(row=>row.session===r.session);
+}
+function taskCheckList(){
+  const records=[...unconfirmed].filter(r=>r.creation&&(r.check||r.failed)||closedReceipt(r));
+  const detached=records.some(r=>!r.creation);
+  const title=closedDrafts.size?(records.length?"核对任务与草稿":"已断开任务的草稿"):
+    !detached?"核对新任务":records.some(r=>r.creation)?"核对任务":"核对已断开任务";
+  return {records,title};
+}
 function updateTaskChecks(){
-  const records=[...unconfirmed].filter(r=>r.creation&&(r.check||r.failed));
-  $("taskCheck").hidden=!records.length&&!closedDrafts.size;
-  $("taskCheck").textContent=closedDrafts.size?(records.length?"核对任务与草稿":"查看已断开任务的草稿"):
-    records.some(r=>r.check)?"核对新任务":"新任务创建失败 · 查看草稿";
+  const {records,title}=taskCheckList(),entry=$("taskCheck");
+  entry.hidden=!records.length&&!closedDrafts.size;
+  if(entry.hidden)return;
+  const failedOnly=!closedDrafts.size&&records.every(r=>r.creation&&!r.check);
+  syncPlainText(entry,failedOnly?"新任务创建失败 · 查看草稿":records.length?title:"查看"+title);
 }
 function releaseCreation(r){
   unconfirmed.delete(r);updateTaskChecks();
@@ -2267,14 +2283,13 @@ function creationSummary({project,label,text}){
   return group;
 }
 function taskChecks(){
-  const entries=[];
-  for(const r of unconfirmed){
-    if(!r.creation||!(r.check||r.failed))continue;
-    const group=creationSummary(r.creation),report=el("div",null,"problem");
+  const entries=[],{records,title}=taskCheckList();
+  for(const r of records){
+    const summary=r.creation||{label:r.outgoing.closed.label,text:r.outgoing.text||"附件消息"};
+    const group=creationSummary(summary),report=el("div",null,"problem");
     group.append(report);entries.push(group);
     showReceipt(report,r);
   }
-  const title=closedDrafts.size?(entries.length?"核对任务与草稿":"已断开任务的草稿"):"核对新任务";
   if(closedDrafts.size)entries.push(el("p",mobile?"请在退出应用前复制断开任务的草稿。":
     "断开的任务仅在本页保留文字。刷新或关闭页面前，请复制需要的内容。"));
   for(const [key,draft] of closedDrafts)for(const [id,item] of draft.items){
@@ -2354,7 +2369,7 @@ function showReceipt(out,r,onSettled,retry){
   if(r.checking){query.disabled=true;follow();}
   else if(refocus)query.focus({preventScroll:true});
   async function follow(){
-    const generation=cycle;
+    const generation=cycle,detached=closedReceipt(r);
     if(r.check&&!r.checking)r.checking=checkReceipt(r,onSettled);
     if(r.checking){
       query.textContent="正在查询…";
@@ -2365,6 +2380,7 @@ function showReceipt(out,r,onSettled,retry){
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
+    if(detached&&!r.check&&r.failed&&inDialog(query)){taskChecks();return;}
     if(!r.check&&(r.control||r.fork))onSettled?.(r);
     if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled,retry);
   }
@@ -2396,7 +2412,9 @@ async function checkReceipt(r,onSettled){
       }
     }
     if(r.outgoing){
+      const detached=r.outgoing.closed;
       finishOutgoing(r,true);
+      if(detached)updateTaskChecks();
       // A different draft can keep its text while losing the offered menu.
       if(current&&attempts.get(current.session)===r)controls();
     }
@@ -3035,6 +3053,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
     if(request.pins)applyRosterPins(list,request.pins);
     observeClosedDrafts(list);
     online=true;recovered("list");roster=trackRunning(list,roster);subagents();
+    if(unconfirmed.size)updateTaskChecks();
     if(reconnect){
       quota.reconnect();
       messageFiles.reconnect();
@@ -3874,7 +3893,10 @@ async function submit(op,reply){
   function finish(){
     if(r.generation!==cycle)return;
     busy.delete(session);busy.delete(source.session);
-    if(r.check)unconfirmed.add(r);
+    if(r.check){
+      unconfirmed.add(r);
+      if(closedReceipt(r))updateTaskChecks();
+    }
     // Once dispatched, a lost acknowledgement must not replay an attachment
     // or an explicit permission on the next message. Keep definite failures editable.
     if(op==="send"&&guard===version&&!r.accepted)awaitingSettings=null;
