@@ -350,7 +350,7 @@ public final class MainActivity extends Activity {
     private static String assetType(String file){
         switch(file){
             case "index.html":return "text/html";
-            case "style.css":case "katex.css":return "text/css";
+            case "style.css":case "harnesses.css":case "katex.css":return "text/css";
             case "app.js":case "phone.js":case "history-cache.js":case "offline-files.js":case "devices.js":case "quota.js":case "tour.js":
             case "relay.js":case "file-source.js":case "file-cards.js":case "files.js":
             case "archive.js":case "office-binary.js":case "office.js":case "html-preview.js":case "preview.js":case "pdf-reader.js":

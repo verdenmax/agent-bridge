@@ -488,6 +488,10 @@ impl Console {
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/math.js")),
             ),
+            (&Method::GET, "/harnesses.css") => (
+                "text/css",
+                Bytes::from_static(include_bytes!("../ui/harnesses.css")),
+            ),
             (&Method::GET, "/style.css") => (
                 "text/css",
                 Bytes::from_static(include_bytes!("../ui/style.css")),

@@ -551,6 +551,23 @@ async def check_tool_interrupt(page):
 
 async def check_running_order(page):
     """Running rows keep their start time. Finished rows follow the latest message."""
+    # A rebuilt offline list must be able to paint all three bundled marks.
+    await page.evaluate("""async()=>{
+      const sources=new Set();
+      for(const engine of ["codex","claude","antigravity"]){
+        const mark=badge(engine);
+        document.body.append(mark);
+        const style=getComputedStyle(mark);
+        const url=style.backgroundImage==="none"?style.maskImage||style.webkitMaskImage:style.backgroundImage;
+        mark.remove();
+        if(!url.startsWith('url("data:image/'))throw Error("missing local icon "+engine);
+        const image=new Image();
+        image.src=url.slice(5,-2);
+        await image.decode();
+        sources.add(image.src);
+      }
+      if(sources.size!==3)throw Error("indistinguishable harness icons");
+    }""")
     order=await page.evaluate("""async()=>{
       const previous=roster,panel=mobile?drawer.panel:sidebar,list=mobile?drawer.list:$("roster");
       const {pins,observed,matches}=panel;

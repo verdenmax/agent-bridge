@@ -35,9 +35,6 @@ const paths = {
   refresh:"M20 10a8 8 0 1 0-.8 6M20 4v6h-6",lock:"M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
   unlink:"m3 3 3 3m6-4v3M2 12h3m16 9-3-3m-6 4v-3m10-7h-3M9 14l-1 1a4 4 0 0 0 6 6l2-2M15 10l1-1a4 4 0 0 0-6-6L8 5",
   stop:"M5 5h14v14H5z",layers:"M12 2 2 7l10 5 10-5-10-5M2 12l10 5 10-5M2 17l10 5 10-5",
-  codex:"M8 5 2 12l6 7m8-14 6 7-6 7M14 4l-4 16",
-  claude:"M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M3 16l18-8M8 21l8-18",
-  antigravity:"M2 18C8 18 7 5 12 5s4 13 10 13M9 16q3-5 6 0",
   menu:"M3 6h18M3 12h13M3 18h18",more:"M4 12h.1M12 12h.1M20 12h.1",
   copy:"M8 8h12v12H8zM15 5V3H3v12h2",
   select:"M7 4h10M12 4v16M7 20h10M3 6V4h1M3 10v4m0 4v2h1M21 6V4h-1M21 10v4m0 4v2h-1",
@@ -277,7 +274,10 @@ async function rpc(op,{session,...args}={}){
   return mobile?historyCache.request(op,{session,...args},({session:_,...page})=>read(page)):read(args);
 }
 function badge(engine){
-  const n=el("i",null,"badge "+engine);n.append(icon(engine));return n;
+  const n=el("i",null,"badge "+engine);
+  n.title=names[engine]||engine;
+  n.setAttribute("aria-hidden","true");
+  return n;
 }
 function button(label,cls,fn,{keepFocus=false,anchor}={}){
   const b=el("button",label,cls);
@@ -5304,7 +5304,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       syncModels(editing);
     });
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
-    section.append(title,field("引擎",h),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
+    const choice=el("span",null,"harnessChoice");
+    choice.append(h);
+    section.append(title,field("引擎",choice),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const report=el("div",null,"problem taskReceipt");
     function showConflict(){
       conflict=true;
