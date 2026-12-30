@@ -1239,16 +1239,18 @@ async def check_composer(page):
           const lines=Array.from({length:96},(_,i)=>"reading-"+i),plain=lines.join("\\n");
           const reader=$("scroll"),needle="reading-33",selection=getSelection();
           // A short page has no scrollbar until the next reply. A selected
-          // plan or command must stay in view even without a scroll event.
-          for(const live of [false,true]){
-            snapshot={events:live?[]:[{...plan,position:1}],active_turn:"turn"};draw(snapshot);end();
+          // reply, plan or command must stay in view even without a scroll event.
+          // Phones select a message in a separate editor.
+          for(const item of mobile?[plan,output]:[older,plan,output]){
+            const live=item===output;
+            snapshot={events:live?[]:[{...item,position:1}],active_turn:"turn"};draw(snapshot);end();
             if(live)await tick(stream,{parts:[output]});
-            const block=(live?$("flow"):$("messages")).querySelector("pre");
+            const block=(live?$("flow"):$("messages")).querySelector(item===older?".bubble":"pre");
             selection.selectAllChildren(block);
             const longer={...output,text:output.text+plain};
             if(live)await tick(stream,{parts:[longer]});
             else await tick(watch,{snapshot:{events:[...snapshot.events,{...older,position:2,text:plain}]}});
-            if(!visibleWithin(selection.getRangeAt(0),reader)||$("latest").hidden||selection.toString()!==(live?output:plan).text)
+            if(!visibleWithin(selection.getRangeAt(0),reader)||$("latest").hidden||selection.toString()!==item.text)
               throw Error("the first long reply pushed selected output out of view");
             if(live){
               $("latest").click();
