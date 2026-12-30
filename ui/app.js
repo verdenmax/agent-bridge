@@ -6502,11 +6502,14 @@ function historyTitleRead(){
     return {row:current,title:current.title,stale:historyReadGuard()};
 }
 function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
+  // The running section can show authorized logs outside the history page.
+  // Include their titles without counting them toward index completeness.
+  const directory=mobile&&page.desktop_tasks?.length?fetched.concat(page.desktop_tasks):fetched;
   // A delayed history page still supplies the requested rows, but a newer
   // activity check may already have changed which threads are writable.
   if(read<appliedActivity){
     // A newer activity poll need not include these visible search results.
-    if(mobile)historyCache.titles(fetched,null,{visibleOnly:true});
+    if(mobile)historyCache.titles(directory,null,{visibleOnly:true});
     for(const row of page.items)row.desktop_running=desktopRefs.has(row.thread_ref);
     return;
   }
@@ -6530,7 +6533,7 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
     // An older index must not undo a pin already confirmed by the live list.
     const pins=read<rosterRead?new Map(roster.map(r=>[pinBinding(r),r.pinned])):null;
     const complete=!filtered&&!page.mixed&&page.next==null&&page.total===fetched.length;
-    historyCache.titles(fetched,complete?"history":null,{pins});
+    historyCache.titles(directory,complete?"history":null,{pins});
   }
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another

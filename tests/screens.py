@@ -3547,12 +3547,18 @@ async def offline_history(b,link):
                 await expect(reading).to_be_in_viewport()
                 # The activity poll may refresh page one before the full
                 # index returns, evicting a different set of stored titles.
-                await app.evaluate("rows=>historyCache.titles(rows)",first_page)
+                await app.evaluate("""rows=>{
+                    const active={...rows[0],session:"log-active",thread_ref:"active",title:"另页执行",desktop_running:true};
+                    trackDesktop({items:rows,next:60,desktop_tasks:[active]},++activityRead);
+                }""",first_page)
                 offline=True
                 await app.evaluate("refresh()")
                 await app.wait_for_function("()=>drawer?.local")
                 await expect(batch).to_have_count(121)
                 await expect(reading).to_be_in_viewport()
+                # A running log can be shown even when it is outside page one.
+                await search.fill("另页执行")
+                await expect(app.locator('#dialogBody .entry[data-session="log-active"]')).to_be_visible()
                 # A merged task follows its log's pin and search ID.
                 # A different project's log supplies neither.
                 log_row=first_page[0]
