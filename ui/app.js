@@ -1849,6 +1849,7 @@ function syncPickers(ready,lock){
   // A verified handoff keeps the read-only labels with the retained history.
   // The new binding already has empty options and cannot submit until watch.
   if(pages.resuming&&!snapshot){
+    trigger.removeAttribute("aria-busy");
     policy.disabled=trigger.disabled=true;return;
   }
   const observed=sessionSettings();
@@ -1894,12 +1895,16 @@ function syncPickers(ready,lock){
   policy.classList.toggle("nextReview",!!pending&&!review);
   policy.classList.toggle("awaitingSettings",!!review);
   trigger.classList.toggle("awaitingSettings",!!model);
-  if(historyModels?.read||openingModels||retryModelRead()&&!$("model").value){
-    trigger.title=historyModels?.read||openingModels?"正在读取模型…":"重新读取模型";
+  // A quick catalog lookup must not replace the label or move the tap target.
+  const reading=historyModels?.read||openingModels;
+  if(reading)trigger.setAttribute("aria-busy","true");
+  else trigger.removeAttribute("aria-busy");
+  if(retryModelRead()&&!$("model").value){
+    trigger.title="重新读取模型";
     syncPlainText(trigger,trigger.title);
   }else pickers.label(trigger,modelOptions,model?{value:model.model}:canSelect?$("model"):{value:""},
     model?{value:model.effort}:$("effort"),observed,!!model);
-  const description=(model?"已请求模型":canSelect?"选择模型和推理强度":"当前模型")+" · "+trigger.title;
+  const description=(reading?"正在读取模型":model?"已请求模型":canSelect?"选择模型和推理强度":"当前模型")+" · "+trigger.title;
   if(trigger.getAttribute("aria-label")!==description)trigger.setAttribute("aria-label",description);
   pickers.check();
 }

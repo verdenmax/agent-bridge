@@ -910,10 +910,13 @@ body:not(.mobile) #agents[open]{
 .mobile #composer:not(.listening) .toolbar:has(#attach.reserveSlot)::before{flex-basis:48px}
 .mobile .composerActions #mic{margin-right:auto}
 /* Leave the request distinct from confirmed settings, even on icon-only controls. */
-:is(#policy,#modelPicker).awaitingSettings,#policy:is(.nextReview,.reviewRequired){position:relative}
-:is(#policy,#modelPicker).awaitingSettings::after,#policy:is(.nextReview,.reviewRequired)::after{
+:is(#policy,#modelPicker).awaitingSettings,#modelPicker[aria-busy=true],#policy:is(.nextReview,.reviewRequired){position:relative}
+:is(#policy,#modelPicker).awaitingSettings::after,#modelPicker[aria-busy=true]::after,#policy:is(.nextReview,.reviewRequired)::after{
   content:"待确认";position:absolute;right:0;bottom:calc(100% - 5px);border-radius:5px;
   color:var(--muted);background:var(--surface);font-size:10px;line-height:1.2;padding:1px 2px
+}
+#modelPicker[aria-busy=true]:not(.awaitingSettings)::after{
+  content:"读取中";white-space:nowrap;animation:drawer-hint 0s 180ms backwards
 }
 #policy.nextReview::after{content:"下轮"}
 #policy.reviewRequired::after{content:"请确认";color:var(--warning);white-space:nowrap}

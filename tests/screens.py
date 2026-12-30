@@ -4092,9 +4092,12 @@ async def check_composer(page):
         release({models:["stale"]});await cold;await Promise.resolve();
         if(reads!==2||modelOptions.length||!retryModelRead()||!$("send").disabled||picker.disabled)
           throw Error("stale negotiated models");
+        const label=picker.textContent,width=picker.offsetWidth;
         const retry=picker.onclick();
+        if(picker.textContent!==label||picker.offsetWidth!==width||picker.getAttribute("aria-busy")!=="true")
+          throw Error("model lookup replaced the draft label");
         modal("新建任务",el("textarea"));release({models:["future"]});await retry;
-        if($("choicePanel").open)throw Error("late model picker covered a new editor");
+        if($("choicePanel").open||picker.hasAttribute("aria-busy"))throw Error("late model picker covered a new editor");
         dismiss();
         if(reads!==3||modelOptions[0]?.id!=="future"||model.value!=="old"||level.value!=="high"||
           $("text").value!=="keep"||!$("send").disabled)throw Error("lost draft on model retry");
