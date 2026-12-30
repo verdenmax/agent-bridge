@@ -845,20 +845,27 @@ async def check_editor_reconnect(page):
 
 @asynccontextmanager
 async def hold_background_catalog(page,*,hold_reply=False):
-    started,release=asyncio.Event(),asyncio.Event()
+    started,release,handled=asyncio.Event(),asyncio.Event(),asyncio.Event()
     async def hold_catalog(route):
-        if route.request.post_data_json=={"op":"catalog"}:
-            reply=await route.fetch() if hold_reply else None
-            started.set()
-            await release.wait()
+        if route.request.post_data_json!={"op":"catalog"} or started.is_set():
+            return await route.fallback()
+        reply=await route.fetch() if hold_reply else None
+        started.set()
+        await release.wait()
+        try:
             if reply:return await route.fulfill(response=reply)
-        await route.fallback()
+            await route.fallback()
+        finally:
+            handled.set()
     await page.route("**/rpc",hold_catalog)
     try:
         await page.evaluate("catalogAt=performance.now()-31000")
         yield started
     finally:
         release.set()
+        # Removing the last route resumes requests still held by Chromium.
+        # Finish delivery first so it cannot race the delayed response.
+        if started.is_set():await asyncio.wait_for(handled.wait(),6)
         await page.unroute("**/rpc",hold_catalog)
 
 
