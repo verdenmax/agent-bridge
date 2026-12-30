@@ -701,7 +701,7 @@ const phoneAccess=(()=>{
       }
       return true;
     }catch(e){
-      if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",devices));
+      if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet",()=>devices(note,restore)));
     }
   }
   const pairInterrupted=e=>networkFailure(e)||e.name==="SyntaxError"||e.message==="OFFLINE";

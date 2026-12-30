@@ -3994,7 +3994,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }"""
         await pc.evaluate(change_grant)
         await pc.locator("#fileGrant").check()
-        await save_scope.click()
+        # The write conflicts. Losing the subsequent device read must not
+        # lose the conflict notice or the affected device on a manual retry.
+        async def interrupt_devices(route):
+            if route.request.post_data_json["op"]=="devices":return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",interrupt_devices)
+        try:
+            await save_scope.click()
+            retry_devices=pc.locator("#dialogBody").get_by_text("重试",exact=True)
+            await expect(retry_devices).to_be_visible()
+        finally:
+            await pc.unroute("**/rpc",interrupt_devices)
+        await retry_devices.click()
+        await expect(pc.get_by_text("权限",exact=True)).to_be_focused()
         await expect(pc.locator("#dialogError")).to_contain_text("设备权限已更改")
         await pc.get_by_text("权限",exact=True).click()
         await expect(pc.locator("#fileGrant")).not_to_be_checked()
@@ -4658,7 +4671,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         events=[]
         async def startup(route):
             body=route.request.post_data_json
-            if body["op"] in ("models","send","status"):
+            if body["op"] in ("models","send","status") or body["op"]=="catalog" and not body.get("scope_only"):
                 events.append(body["op"])
             await route.continue_()
         await pc.locator("#new").click()

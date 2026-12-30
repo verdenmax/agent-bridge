@@ -4296,11 +4296,10 @@ function desktopSettings(event){
   const devicesButton=entry("devices","已配对设备","devices",phoneAccess.devices);
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{
     const id=version;
-    // The task list is independent of the installation scan. Only the
-    // full catalog must wait for that scan to invalidate the old options.
-    const catalogRefresh=checkingInstallations?
-      checkingInstallations.catch(()=>{}).then(()=>loadCatalog()):loadCatalog();
-    try{await Promise.all([refresh(),sidebar?.load(),catalogRefresh]);}
+    // A roster refresh does not need a CLI scan. Revalidate options on
+    // the next new task and retry any missing list in the current editor.
+    invalidateTaskCatalog();
+    try{await reloadTaskLists();}
     catch(err){
       if(connectionInterrupted(err))refreshButton.dataset.interrupted=failure(err);
       throw err;
@@ -5916,6 +5915,16 @@ function historyPanels(){
   const dialog=$("modal").open&&$("dialogBody").querySelector(".historyPanel");
   return [sidebar,dialog?.panel].filter(Boolean);
 }
+async function reloadTaskLists(){
+  const panels=historyPanels();
+  // A fresh recent page already feeds the desktop activity index. Avoid
+  // scheduling the same read again from the simultaneous roster refresh.
+  if(panels.some(panel=>{
+    const {query,project,sort}=panel.filter();
+    return !query.trim()&&!project&&sort==="recent";
+  }))nextActivity=Date.now()+activityInterval;
+  await Promise.all([refresh(),...panels.map(panel=>panel.load())]);
+}
 // Measure before either section changes. The visible history panel paints
 // both lists with one set of title markers and one reading anchor.
 function redrawTaskLists(){
@@ -6448,6 +6457,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
+const activityInterval=16000;
 let nextActivity=0,observing,activityRead=0,appliedActivity=0;
 let historyRevision=0;
 function historyReadGuard(){
@@ -6674,7 +6684,7 @@ async function refreshDesktop(){
   let page,observed;
   try{
     if(Date.now()>=nextActivity){
-      nextActivity=Date.now()+16000;
+      nextActivity=Date.now()+activityInterval;
       const read=++activityRead,seen=historyTitleRead();
       page=await rpc("library",{sort:"recent",offset:0});
       if(outdated()||!online||!page.desktop_active)return;
@@ -6912,7 +6922,7 @@ async function setPin(row,pinned){
       current.pinned=confirmed;
       recovered("pin:"+confirmed);
     }
-    await Promise.all([refresh(),sidebar?.load(),drawer?.panel?.load()]);
+    await reloadTaskLists();
     if(generation===cycle&&matches(current)&&current.pinned===pinned){
       if(pinned&&sidebar)$("sessionPane").scrollTop=0;
       flash(pinned?"已置顶":"已取消置顶");
@@ -6921,7 +6931,7 @@ async function setPin(row,pinned){
     if(generation!==cycle||!matches(current))return;
     if(!missingReceipt(e))throw e;
     banner("暂时无法确认置顶状态，请重新打开或刷新任务列表核对。","pin:"+pinned);
-  }finally{pinning.delete(key);}
+  }finally{pinning.delete(key);pickers.check();}
 }
 // A rejected first send can leave the log selected with a new, idle binding.
 function disconnectTarget(row){
@@ -6991,7 +7001,8 @@ function titleError(value){
 }
 // Changes here invalidate the open picker, including a guided visit.
 function commandMenuState(){
-  return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned]);
+  return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned,
+    current&&pinning.has(pinKey(current.session))]);
 }
 const controlCommands={
   observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],

@@ -169,7 +169,11 @@ const quota=(()=>{
     // A drawer lookup may still be in flight. Show the offline state as
     // soon as all cards are mounted, then accept any late reading in place.
     if(!online&&!verified&&entry.until===Infinity)queueMicrotask(show);
-    else if(old!==pending||opening&&hasReading(pending))renderCard(node,pending||{status:"updating"});
+    else if(old!==pending||opening&&hasReading(pending)){
+      renderCard(node,pending||{status:"updating"});
+      // A settled cache hit has already been painted in this dialog.
+      if(hasReading(pending)&&entry.until!==Infinity)return;
+    }
     read.then(show);
   }
   const visibleCard=key=>document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
