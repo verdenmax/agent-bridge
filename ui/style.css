@@ -779,12 +779,13 @@ header .readStop{margin-left:auto}
 .mobile .copyAnswer{padding:9px}
 .toast{pointer-events:none;position:fixed;bottom:20%;left:50%;transform:translateX(-50%);border-radius:18px;background:var(--ink);color:var(--bg);padding:6px 14px}
 /* Keep the composer and the actions for a busy thread visible under feedback. */
-body>.toast,#shell>.toast{
+:is(body,#shell,#scroll .messageFooter)>.toast{
   top:clamp(56px,20%,120px);bottom:auto;z-index:3;
   width:max-content;max-width:min(28em,100% - 32px);overflow-wrap:anywhere;
   text-align:center;text-wrap:balance
 }
-body.mobile>.toast,.mobile #shell>.toast{position:absolute}
+#scroll .messageFooter>.toast{font-size:1rem;line-height:1.6}
+body.mobile>.toast,.mobile :is(#shell,#scroll .messageFooter)>.toast{position:absolute}
 .clipboardFallback{position:fixed;opacity:0;width:1px;height:1px}
 .activityLog{min-width:0;margin:6px 0 15px}
 .compaction,.turnEnd{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);padding:5px 0}

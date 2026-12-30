@@ -1920,7 +1920,7 @@ class Device:
         row=page.locator("#messages .msg").filter(has_text=text).first
         trigger=row.locator(".messageMore")
         panel=page.locator("#choicePanel")
-        await page.locator("#text").fill("另一条草稿")
+        await page.locator("#text").fill("未发送的草稿\n"*6)
         bubble=row.locator(".bubble")
         touch=dict(pointerType="touch",isPrimary=True,pointerId=1,clientX=180,clientY=300)
         # Following a streamed reply can scroll without moving the finger.
@@ -1941,6 +1941,24 @@ class Device:
         await capture(page,"message-actions")
         async def choose(label):
             await panel.get_by_text(label,exact=True).click()
+        # Feedback from the context menu must appear above a multiline
+        # draft, even on compact phones. A second notice replaces it.
+        viewport=page.viewport_size
+        try:
+            await page.set_viewport_size({"width":320,"height":580})
+            await choose("复制")
+            await expect(row.locator(".toast")).to_have_text("已复制")
+            await expect(page.locator("#text")).to_have_value("未发送的草稿\n"*6)
+            assert await row.evaluate("""row=>{
+              const tip=row.querySelector(".toast");
+              if(tip.getBoundingClientRect().bottom>$("footer").getBoundingClientRect().top)return false;
+              const next=flash("已复制其他文字");
+              try{return !tip.isConnected;}finally{next.remove();}
+            }""")
+        finally:
+            await page.set_viewport_size(viewport)
+        await page.locator("#text").fill("另一条草稿")
+        await trigger.press("Enter")
         await choose("选择文本")
         field=page.locator(".messageEdit")
         await expect(field).to_have_value(text)

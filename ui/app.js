@@ -7839,9 +7839,10 @@ function historyOptions(row,page){
   }
 }
 function flash(text,host=$("modal").open?$("modal"):$("agentDialog").open?$("agentDialog"):document.body){
-  // Body and shell share one notification position, even across a task switch.
-  const surface=host===document.body||host===$("shell");
-  const slots=surface?document.querySelectorAll("body>.toast,#shell>.toast"):host.querySelectorAll(":scope>.toast");
+  // A message owns its feedback so removing the row retires it. The main
+  // reader still shares one visible notice with the rest of the workspace.
+  const surface="body,#shell,#scroll .messageFooter";
+  const slots=host.matches(surface)?document.querySelectorAll(`:is(${surface})>.toast`):host.querySelectorAll(":scope>.toast");
   for(const prior of slots)prior.remove();
   const tip=el("div",text,"toast");tip.setAttribute("role","status");
   host.append(tip);
