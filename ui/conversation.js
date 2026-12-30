@@ -2089,8 +2089,12 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
       continue;
     }
     if(["system","summary","plan"].includes(e.role)){
-      out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>transcriptNote(e,previous)));
-      if(liveWindow&&e.role==="plan")echoRows.set(e,out.at(-1));
+      const note=row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>transcriptNote(e,previous));
+      // Older hosts may leave the stop alone at the start of a page.
+      // Keep the note readable while ending the preceding calls once loaded.
+      note.interruption=!i&&!thread.offline&&e.position!=null&&turnInterrupted(e)?{turn:e.turn,session:thread.session}:null;
+      out.push(note);
+      if(liveWindow&&e.role==="plan")echoRows.set(e,note);
       continue;
     }
     if(liveWindow&&thread.managed&&view.active_turn&&e.streaming&&e.role==="assistant"&&e.text&&
@@ -2752,7 +2756,6 @@ function joinActivity(left,right){
   // Keep the cost of extending very long tool sequences bounded.
   if(earlier.childElementCount+stack.childElementCount>128)return;
   const tools=activityCalls([...earlier.children,...stack.children]);
-  if(!tools.length)return;
   const {joins}=fragment,turn=fragment.turn??head.turn;
   const reading=node=>node.open??node.querySelector(".record[open],.savedTool[open]");
   const keepOpen=reading(left)||reading(right);
@@ -2761,13 +2764,30 @@ function joinActivity(left,right){
   stack.toolPrefix={count:earlier.childElementCount+(prefix?.count||0),turn,joins};
   stack.prepend(...earlier.children);
   left.remove();
-  const list=foldTools(stack,tools,!!right.interruption,keepOpen);
+  syncCompactions(stack);
+  const list=tools.length?foldTools(stack,tools,!!right.interruption,keepOpen):stack;
   list.edge={...head,turn,joins};
   list.fragment=right.fragment?{turn,joins}:null;
   list.interruption=joins&&right.interruption?{turn:turn??right.interruption.turn}:null;
   restore?.();
   restoreNext?.();
   return list;
+}
+// A page cut can split a compacted run. Keep each page's count for the
+// next refresh and show the total only on the first line.
+function syncCompactions(stack){
+  for(let row=stack.firstElementChild;row;row=row.nextElementSibling){
+    if(!row.compactions)continue;
+    const first=row;
+    let count=row.compactions;
+    first.hidden=false;
+    while(row.nextElementSibling?.compactions){
+      row=row.nextElementSibling;
+      count+=row.compactions;
+      row.hidden=true;
+    }
+    syncPlainText(first.lastElementChild,"已压缩上下文"+(count>1?" × "+count:""));
+  }
 }
 // A stop can arrive after a running call moved out of the live window.
 function activityCalls(rows,interrupted=false){
@@ -2785,13 +2805,13 @@ function continueInterruption(node,next){
   let stop=next?.interruption;
   while(stop&&node){
     if(node.classList.contains("frozenPage"))node=node.lastElementChild;
-    if(!node?.fragment)return;
+    if(!node?.fragment||stop.session&&stop.session!==node.edge?.session)return;
     const {turn,joins}=node.fragment;
     if(turn&&stop.turn&&turn!==stop.turn)return;
     const calls=activityCalls(activityStack(node).children,true);
     if(node.matches(".steps"))toolSummary(node.firstElementChild,calls,true);
     node.fragment=null;
-    stop=node.interruption=joins?{turn:turn??stop.turn}:null;
+    stop=node.interruption=joins?{...stop,turn:turn??stop.turn}:null;
     if(!node.previousElementSibling&&node.parentElement?.classList.contains("frozenPage"))node=node.parentElement;
     node=node.previousElementSibling;
   }
@@ -2826,6 +2846,7 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
         if(old)return old;
         const stopped=turnInterrupted(e);
         const line=el("div",null,stopped?"turnEnd":"compaction");
+        if(!stopped)line.compactions=i-start+1;
         line.append(icon(stopped?"stop":"compact"),el("span",text));
         return line;
       }));
@@ -2833,6 +2854,7 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   }
   if(rows.length!==stack.childElementCount||rows.some((n,i)=>stack.children[i]!==n))updateRows(stack,rows);
   else if(folded&&!changed)return folded;
+  if(stack.toolPrefix)syncCompactions(stack);
   // A one-row slice of a collapsed group still owns that choice, even if
   // its nested desktop record was open when the group was closed.
   if(!tools.length||group.length===1&&!folded)return stack;

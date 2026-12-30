@@ -729,7 +729,27 @@ async def check_tool_interrupt(page):
       if(!steps?.querySelector(".interrupted")||steps.querySelectorAll(".turnEnd").length!==1||
          steps.querySelector(".record,.activity").toolEvent.status!=="unreported")
         throw Error("lost interruption while joining older calls");
-      for(const first of [{...tool,turn_boundary:true},{...tool,turn:"b"},{role:"system",text:"需要确认"}]){
+      // Compactions at either side of a seam are one run, even if neither
+      // page has any calls. A turn boundary still separates them.
+      for(const calls of [false,true]){
+        older.replaceChildren();
+        body.replaceChildren(...messageNodes([{...compact,position:3},...(calls?[{...tool,position:4}]:[])],{},{thread}));
+        prepend([...(calls?[{...tool,position:0}]:[]),{...compact,position:1},{...compact,position:2}]);
+        const lines=body.querySelectorAll(".compaction:not([hidden])");
+        if(older.childElementCount||lines.length!==1||lines[0].textContent!==compact.text+" × 3"||
+           !!body.querySelector(".steps")!==calls)throw Error("split compaction count at page cut");
+      }
+      older.replaceChildren();
+      body.replaceChildren(...messageNodes([{...compact,position:2,turn_boundary:true}],{},{thread}));
+      prepend([{...compact,position:1}]);
+      if(!older.childElementCount||body.textContent!==compact.text)throw Error("counted across a turn boundary");
+      const notice={...stop,turn:"a",position:2};
+      older.replaceChildren();body.replaceChildren(...render(notice));prepend([prior]);
+      const lastCall=older.querySelector(".record,.activity").toolEvent;
+      if(lastCall.status!=="unreported"||lastCall.pageEnd!==2||body.querySelectorAll(".note").length!==1)
+        throw Error("page-leading interruption left its preceding call running");
+      for(const first of [{...notice,turn_boundary:true},{...notice,turn:"b"},
+                         {...tool,turn_boundary:true},{...tool,turn:"b"},{role:"system",text:"需要确认"}]){
         older.replaceChildren();
         body.replaceChildren(...render({...first,position:2},tool,stop));
         prepend([prior]);
