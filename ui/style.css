@@ -88,6 +88,12 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   padding-inline:4px;margin-inline:-4px
 }
 #dialogError{flex:none;max-height:25dvh;overflow:auto;overflow-wrap:anywhere}
+/* Measure the keyboard-reduced viewport only while its sheet is open.
+   Sheets are siblings of #shell and cannot query phoneScreen. */
+@media screen{
+  body.mobile:has(>#modal[open] :is(.messageEdit,#pairInput)),
+  body:has(>#modal[open] .sharePreview){container:sheetScreen / size}
+}
 /* Keep editors usable even with the landscape keyboard open. */
 .mobile #modal:is(.taskEditor,:has(#pairInput,.rename,#forgetDetails)){
   --extra:calc(var(--visible-height,100dvh) - 240px);
@@ -116,6 +122,21 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .mobile.shortViewport #modal.taskEditor:has(#prompt,.msg.me) #dialogError:not(:empty){line-height:1.25;margin-top:0}
 .mobile.shortViewport #modal.taskEditor #prompt{padding-block:4px;line-height:1.3}
 .mobile #pairInput{min-height:48px;height:clamp(48px,var(--visible-height,100dvh) - 104px,90px)}
+/* Keep the manual fallback reachable after denying camera access and
+   leave room for both the pasted ticket and Connect above the keyboard. */
+@media(max-height:360px){.mobile .cameraHelp~.wide{margin-top:8px}}
+@container sheetScreen (height<360px){
+  .mobile #dialogBody:has(#pairInput){
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 10px
+  }
+  .mobile #dialogBody:has(#pairInput)>p{grid-column:1/-1;line-height:1.35}
+  .mobile #pairInput{margin:0;min-width:0;height:clamp(48px,100cqh - 150px,90px);padding:6px;outline-offset:-2px}
+  .mobile #pairInput+.wide{margin:0;padding-inline:18px}
+}
+@container sheetScreen (height<180px){
+  .mobile #modal[open]:has(#pairInput){padding-block:8px 2px;max-height:100cqh}
+  .mobile #modal:has(#pairInput) .dialogTop:before{top:-5px}
+}
 /* A QR code must fit in one view, including its white margin. */
 #modal:has(#dialogBody>canvas){width:min(490px,94vw)}
 #dialogBody:has(>canvas)>p{text-align:center;text-wrap:balance}
@@ -331,12 +352,11 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 #policy.auto{color:#126147;background:#ddf7ed}
 .mobile #policy svg,.mobile #mic svg,.mobile #attach svg{width:21px;height:21px}
 .mobile #stop,.mobile #redirect{padding:6px 9px;font-size:13px}
-.mobile #text{min-height:52px;max-height:clamp(52px,26dvh,140px);font-size:16px}
+.mobile #text{font-size:16px}
 .mobile #footer{flex:none;padding-inline:var(--gutter)}
 .mobile #footer[inert]{visibility:hidden}
 .mobile #footer[inert] :is(#receipt,#modelPicker){display:none}
 @media(max-height:360px){
-  .mobile #text{min-height:32px;max-height:52px}
   .mobile #composer{padding-block:5px}
   .mobile #footer{padding-block:2px}
 }
@@ -592,7 +612,10 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 #composer #draftError[role=status]{color:var(--muted)}
 /* Let line wrapping resize the draft. Keep the default two rows when space permits. */
 #text{field-sizing:content;min-height:2lh}
-.mobile #text{min-height:calc(2lh + 4px)}
+/* The keyboard can shrink only the visible viewport. Scale from one
+   line at 280px to 14% at 400px without a jump at either breakpoint. */
+.mobile #footer{--draft-limit:clamp(32px,min(20cqh - 24px,14cqh),140px)}
+.mobile #composer #text{min-height:min(2lh + 4px,var(--draft-limit));max-height:var(--draft-limit)}
 #composer.blocked #text:placeholder-shown{min-height:0;height:1.6em}
 #composer.blocked .toolbar:not(:has(button:not([hidden]))){display:none}
 #empty #showSessions{margin-top:10px}
@@ -1402,7 +1425,6 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   .mobile #scroll{min-height:12cqh}
   .mobile #footer{max-height:65cqh;padding-block:3px}
   .mobile #composer{padding-block:5px}
-  .mobile #composer #text{min-height:clamp(32px,15cqh,2lh + 4px);max-height:clamp(32px,15cqh,68px)}
   .mobile #decisions{max-height:26cqh;margin-block:2px}
   .mobile #banner{max-height:12cqh}
 }
@@ -1419,16 +1441,22 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   /* Allow another 48px for approvals before moving the header out of view. */
   .mobile :where(main:has(#decisions:not([hidden]))) #scroll{min-height:clamp(1em,100cqh - 192px,26px)}
   .mobile #decisions{margin-block:0;min-height:48px}
-  .mobile #composer #text{min-height:32px;max-height:32px}
   .mobile #footer{max-height:78cqh}
 }
 @container phoneScreen (height>500px){
+  /* Let the surrounding space grow with the draft, so the last message
+     stays in place when the keyboard crosses the compact layout. */
+  .mobile #footer{
+    --draft-space:calc((100cqh - 500px) / 10);
+    padding-block:clamp(3px,var(--draft-space),7px) clamp(3px,var(--draft-space),8px)
+  }
+  .mobile #composer{padding-top:clamp(5px,var(--draft-space),12px)}
   .mobile #messages .answerField :is(textarea,.choice){scroll-margin-bottom:52px}
   .mobile #attach[data-count="1"]:after{display:none}
 }
 @container phoneScreen (max-height:500px){
   .mobile #footer:has(.listening){min-height:108px}
-  .mobile #footer:has(#text:focus,.toolbar:is(:active,:focus-within)){min-height:max(96px,clamp(32px,15cqh,68px) + 60px)}
+  .mobile #footer:has(#text:focus,.toolbar:is(:active,:focus-within)){min-height:max(96px,var(--draft-limit) + 60px)}
   /* Keep an inline answer visible alongside the approval and draft. */
   .mobile #scroll:has(.answerField :focus){min-height:max(52px,18cqh)}
   .mobile :is(#messages,#decisions) .answerField textarea{max-height:18cqh}
@@ -1455,6 +1483,15 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 /* With a landscape keyboard, keep a failed send and its recovery action
    alongside the draft. Leave the send and stop targets on the right. */
 @container phoneScreen (min-width:480px) and (max-height:244px){
+  /* Keep the partial transcript above the controls in a shallow landscape
+     view. A failed receipt has already claimed the second column. */
+  .mobile #footer:not(:has(#receipt.receiptIssue,#receipt button)) #composer.listening{
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end
+  }
+  .mobile #composer.listening :is(#attachments,#draftError){grid-column:1/-1}
+  .mobile #footer:not(:has(#receipt.receiptIssue,#receipt button)) #composer.listening .toolbar{
+    margin-inline-start:12px;padding:0 0 0 12px;border-left:1px solid var(--stroke)
+  }
   .mobile #footer:has(#writerNotice[hidden]):has(#receipt.receiptIssue,#receipt button){
     display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,62%);
     align-items:center;column-gap:8px
@@ -1590,10 +1627,7 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 .mobile.shortViewport #modal #dialogBody:has(.messageEdit)>p{position:absolute;height:1px;clip-path:inset(50%)}
 .mobile:where(.shortViewport) #modal textarea.messageEdit{padding:4px 8px}
 .mobile.shortViewport #modal .messageEditActions{gap:3px}
-/* The sheet is outside #shell. Measure the panned keyboard viewport only
-   while editing a copy, so neither the draft nor the drawer changes size. */
-body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
-@container copyScreen (height<230px){
+@container sheetScreen (height<230px){
   .mobile #modal:has(.messageEdit){padding-block:clamp(4px,100cqh - 140px,8px) clamp(0px,100cqh - 152px,4px)}
   .mobile #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:0}
   .mobile #modal #dialogBody:has(.messageEdit){gap:clamp(0px,100cqh - 152px,6px)}
@@ -1617,6 +1651,23 @@ body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
 .messageEditActions .primary{margin-left:auto;border-radius:24px}
 #modal pre:is(.sharePreview,.voiceTranscript){font:15px/1.6 system-ui;max-height:28dvh;padding:12px 14px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--chip);border-radius:14px}
 .shareChoices .wide{margin-top:8px;min-height:48px}
+/* Keep the choice of format above the fold while the message scrolls inside
+   its preview. Oversized type can still scroll the entire sheet. */
+@container sheetScreen (height<560px){
+  #modal #dialogBody:has(.sharePreview){display:flex;flex-direction:column;gap:6px}
+  #modal #dialogBody:has(.sharePreview)>p{margin:0}
+  #modal pre.sharePreview{margin:0;min-height:46px;padding-block:8px}
+  .shareChoices{display:flex;gap:6px}
+  .shareChoices .wide{margin-top:0;flex:1;min-width:0;padding:4px;white-space:normal;line-height:1.2;overflow-wrap:anywhere}
+}
+@container sheetScreen (height<228px){
+  #modal[open]:has(.sharePreview){padding-block:6px 2px}
+  .mobile #modal[open]:has(.sharePreview){max-height:var(--visible-height,100dvh)}
+  .mobile #modal:has(.sharePreview) .dialogTop{margin-bottom:0}
+  #modal #dialogBody:has(.sharePreview){gap:1px}
+  #modal #dialogBody:has(.sharePreview)>p{line-height:1.3}
+  #modal pre.sharePreview{min-height:1.4em;padding-block:1px;line-height:1.2}
+}
 .readStop{font-size:14px;min-height:44px;color:var(--ink)}
 .printMessage{display:none}
 @media print{

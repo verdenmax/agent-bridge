@@ -1415,10 +1415,19 @@ class Device:
         for lines,height,offset in [(1,360,0),(6,268,20)]:
             draft="\n".join(["键盘打开时的草稿"]*lines)
             await box.fill(draft)
-            await page.evaluate("""([height,offset])=>{
-              Object.defineProperty(visualViewport,"height",{configurable:true,value:height});
-              Object.defineProperty(visualViewport,"offsetTop",{configurable:true,value:offset});
-              visualViewport.dispatchEvent(new Event("resize"));
+            # While the IME moves, the draft must not shrink faster than
+            # the viewport and jump back down across a layout breakpoint.
+            assert await box.evaluate("""async (field,[height,offset])=>{
+              const resize=async (h,top=0)=>{
+                Object.defineProperty(visualViewport,"height",{configurable:true,value:h});
+                Object.defineProperty(visualViewport,"offsetTop",{configurable:true,value:top});
+                visualViewport.dispatchEvent(new Event("resize"));
+                await new Promise(requestAnimationFrame);
+                return field.clientHeight;
+              };
+              const delta=await resize(510)-await resize(490);
+              await resize(height,offset);
+              return delta>=0&&delta<=20;
             }""",[height,offset])
             await page.wait_for_function("""()=>{
               const field=document.querySelector("#text"),send=document.querySelector("#send");
@@ -1640,7 +1649,7 @@ class Device:
         try:
             for height in (260,160):
                 await page.set_viewport_size({"width":568,"height":height})
-                for control in ("#stop","#finishVoice","#cancelVoice"):
+                for control in ("#stop","#finishVoice","#cancelVoice","#hearing"):
                     await expect(page.locator(control)).to_be_in_viewport(ratio=1)
             # Simulate a larger system text size without scaling touch targets.
             await page.evaluate("""()=>{
@@ -2121,9 +2130,15 @@ class Device:
                 await expect(action).to_be_focused()
                 self.unsupported.remove("shareMessage")
                 await page.keyboard.press("Enter")
-            else:await action.click()
+            else:
+                if kind=="pdf":
+                    # The last format should be visible without scrolling.
+                    await page.set_viewport_size({"width":568,"height":320})
+                    await expect(action).to_be_in_viewport(ratio=1)
+                await action.click()
             await expect(page.locator("#modal")).to_be_hidden()
             assert self.steps[-1]==dict(action="shareMessage",format=kind,text=text)
+        await page.set_viewport_size(viewport)
         # A long Unicode reply can still leave the phone as a single PDF,
         # without placing the reply or adjacent messages in an intent extra.
         await trigger.click()

@@ -25,7 +25,7 @@ const phone=(()=>{
       dismiss();$("scan").click();
     }),button("粘贴配对信息","quiet wide",()=>{dismiss();$("paste").click();}));
     modal(denied||blocked?"扫码需要相机权限":code==="CAMERA_PREVIEW"?"相机预览未启动":"相机暂时不可用",
-      el("p",help),...actions);
+      el("p",help,"cameraHelp"),...actions);
   }
   let dictation=null;
   function sync(available,locked){

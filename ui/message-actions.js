@@ -216,9 +216,9 @@ const messageActions=(()=>{
       },{keepFocus:true});
       choices.append(action);
     }
+    if(pdfOnly)intro.append(" 这条消息很长，可将全文分页分享为 PDF。");
+    else if(text.length>1800||text.split("\n").length>60)intro.append(" 长消息建议使用 PDF，可自动分页。");
     sessionModal("分享这条消息",intro,preview,choices);
-    if(pdfOnly)preview.after(el("p","这条消息很长，可将全文分页分享为 PDF。"));
-    else if(text.length>1800||text.split("\n").length>60)preview.after(el("p","长消息建议使用 PDF，可自动分页。"));
   }
   function printMessage(text){
     const page=el("pre",text,"printMessage");document.body.append(page);

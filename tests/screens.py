@@ -8039,6 +8039,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("重新申请",exact=True).click()
         await app.get_by_text("打开应用设置",exact=True).wait_for()
         await touch_targets(app,"#dialogBody button:visible")
+        viewport=app.viewport_size
+        await app.set_viewport_size({"width":568,"height":320})
+        await expect(app.locator("#dialogBody button",has_text="粘贴配对信息")).to_be_in_viewport(ratio=1)
+        await app.set_viewport_size(viewport)
         await app.get_by_text("打开应用设置",exact=True).click()
         await expect(app.locator("#modal button",has_text="打开应用设置")).to_be_enabled()
         assert store.pop("settings")
@@ -8081,6 +8085,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.set_viewport_size({"width":844,"height":161})
             try:
                 await field.fill('{"v":1}')
+                await expect(submit).to_be_in_viewport(ratio=1)
                 await submit.click()
                 await expect(field).to_be_focused()
                 await expect(field).to_be_in_viewport(ratio=.98)
