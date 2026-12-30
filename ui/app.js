@@ -3472,6 +3472,11 @@ function clearEmptyDraftWarnings(){
 let editedBindingVersion;
 $("text").oninput=event=>{
   ++draftRevision;
+  // Backspacing a new message to empty is still an edit. A late refusal
+  // belongs in Unsent even if the editor is now blank or has been closed.
+  const prior=attempts.get(current?.session);
+  if($("text").value&&prior?.outgoing&&!prior.followup&&!prior.accepted&&!fileOnly(prior.outgoing))
+    prior.outgoing.edited=true;
   // /model leaves focus in the editor. Subsequent typing revokes only
   // the delayed menu, not the catalog shared with the current draft.
   cancelModelPicker();
@@ -3951,7 +3956,7 @@ function finishOutgoing(r,late=false,lockedChoice){
     delete r.outgoing;
     // On an immediate rejection the file and options still belong to this
     // message. After switching views or checking status they can belong to a new one.
-    const editing=late?editingDraft({recoveringUpload:!!draft.local?.length}):startedNextDraft();
+    const editing=draft.edited||(late?editingDraft({recoveringUpload:!!draft.local?.length}):startedNextDraft());
     // A resume receipt can replace the status later. Keep only the count
     // with the receipt, without retaining files or inspecting a new draft.
     if(draft.files&&(late||editing||!here))r.missingAttachments=draft.files;
@@ -4007,7 +4012,7 @@ function finishOutgoing(r,late=false,lockedChoice){
     }else if(!here&&editing&&historyDraftBinding(current)?.session===r.session){
       // The history editor owns this thread's draft even before leaving it.
       keepUnsentForSession(r.session,draft.text,undefined,missing);
-    }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session)){
+    }else if(!here&&!draft.edited&&attempts.get(r.session)===r&&!drafts.get(r.session)){
       saveDraft(r.session,draft.text,draft.warning);
       if(lockedChoice)saveDraftModel(r.session,lockedChoice);
       else if(refusedChoice&&origin&&draft.text)
@@ -4183,7 +4188,7 @@ async function submit(op,reply){
     // Once dispatched, a lost acknowledgement must not replay an attachment
     // or an explicit permission on the next message. Keep definite failures editable.
     if(op==="send"&&guard===version&&!r.accepted)awaitingSettings=null;
-    const newerDraft=startedNextDraft();
+    const newerDraft=r.outgoing?.edited||startedNextDraft();
     if(!reply&&guard===version&&r.outgoing&&(newerDraft||r.outgoing.dispatched&&(r.accepted||r.check))){
       if(files.length)resetFiles();
       if(args.permission||args.reviewer){$("reviewer").value="";withdrawnReview="";}

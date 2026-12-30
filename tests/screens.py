@@ -2568,6 +2568,24 @@ async def check_composer(page):
           if(calls.length!==start+5||$("text").value!=="保留原编号"||$("receipt").querySelector("button"))
             throw Error("definite refusal did not retire the lookup");
         }
+        // Undoing an empty editor may emit input with no new text.
+        write("保留原文");response={state:"rejected",detail:"BUSY"};
+        const emptyEdit=submit("steer");
+        write("");await emptyEdit;
+        if($("text").value!=="保留原文")throw Error("empty input hid refused text");
+        // A refusal can arrive between clearing a new edit and typing
+        // its replacement. Restore the old text only in Unsent.
+        for(const late of [false,true]){
+          write("上一条");response=late?{}:{state:"rejected",detail:"BUSY"};
+          const pendingSend=submit("steer");
+          write("新稿");write("");
+          await pendingSend;
+          const prior=attempts.get(current.session);
+          if(late){response={state:"rejected",detail:"BUSY"};await checkReceipt(prior);}
+          if($("text").value||prior.unsent?.at(-1)?.text!=="上一条")
+            throw Error("refused text returned over a cleared edit");
+          prior.unsentViewed=true;
+        }
         // The file menu and the preview can start a new draft directly
         // from a reply. Reject the preceding message before any file bytes arrive.
         const grant=catalog;
