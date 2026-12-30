@@ -3177,7 +3177,11 @@ function toolCard(event,open,thread=current,previous){
 }
 function changedMirrorTool(){
   sessionModal("工具记录已变化",el("p","当前记录中无法确认这次调用。重新读取会话后，请从工具列表打开。"),
-    button("重新读取会话","primary wide",()=>{dismiss();return readHistory();}));
+    button("重新读取会话","primary wide",()=>{
+      // The stale call can be on a previous page of the same file. Retire
+      // those pages when the fresh read succeeds, not while it is pending.
+      dismiss();historyContent=null;return readHistory();
+    }));
 }
 function toolRecord(session,call,cursor,raw=false){
   const content=el("pre","", "source"),actions=el("div",null,"recordActions");
