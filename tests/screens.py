@@ -172,7 +172,9 @@ async def check_history_reply(b,pc):
                         timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat()))+"\n")
     append("user",content="Passive task")
     await b.call("create","--resume","log-missing","--id","index-passive")
-    await pc.evaluate("sidebar.load()")
+    await pc.evaluate("sidebar.load(0,120)")
+    second_page=pc.locator("#recent .log").nth(60)
+    await expect(second_page).to_be_attached()
     await pc.locator("#recent").get_by_text("Passive task",exact=True).click()
     await expect(pc.locator("#messages")).to_contain_text("Passive task")
     await pc.locator("#text").fill("保留草稿")
@@ -196,7 +198,11 @@ async def check_history_reply(b,pc):
         await expect(pc.locator("#send")).to_be_disabled()
     finally:
         await pc.unroute("**/rpc",unavailable)
-        await pc.evaluate("sidebar.load()")
+    # A successful first-page heartbeat must not replace the deeper
+    # unfiltered range that was just restored by clearing the search.
+    await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+    await expect(pc.locator("#recent")).not_to_contain_text("暂时连不上电脑")
+    await expect(second_page).to_be_attached()
     # /history is independent of the rail. Keep this reader open through
     # a pin and reply from another client without consuming the draft.
     session=await pc.evaluate("current.session")

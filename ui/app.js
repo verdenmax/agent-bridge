@@ -5981,6 +5981,10 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     const filter={project:project.value,query:q.value.trim(),sort:sort.value};
     const grant=mobile&&catalog?.grant_revision;
     if(!offset){++aliasRead;moreAliases=null;}
+    // Clearing a search that never reached the host restores the full
+    // visible range. A newer first-page poll cannot replace those pages.
+    if(!offset&&filterSource&&!filter.query&&!filter.project&&filter.sort===groupBy)
+      depth=Math.max(depth,rows.length);
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length)drawRows();
