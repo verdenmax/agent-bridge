@@ -43,6 +43,15 @@
     syncAssistantStream(live,step+"\n2. 验算 $x=0$。");
     if(!scrolled.isConnected||!scrolled.scrollLeft||live.querySelectorAll("li math").length!==2)
       throw Error("ordered list lost the preceding equation");
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    if(scrolled.tabIndex!==0)throw Error("wide formula skipped in keyboard navigation");
+    scrolled.focus({preventScroll:true});
+    const settle=replyReading(live,live.replySource,true);
+    const reply=assistantRow(null,{role:"assistant"},live.replySource,thread);
+    host.replaceChildren(reply);
+    settle?.(reply.querySelector(".bubble"));
+    if(document.activeElement!==reply.querySelector(".katex-display"))throw Error("published formula lost focus");
+    host.replaceChildren(live);
     syncAssistantStream(live,"3."+step.slice(2));
     if(live.querySelector("ol").start!==3)throw Error("ordered list kept a stale start");
     const spread="|指标|公式|\n|--|--|\n|$A$|$$"+"x+".repeat(50)+"1$$|";

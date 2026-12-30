@@ -1554,19 +1554,24 @@ function formulaReading(live,center){
   const targets=".markdownTable,bridge-formula";
   const viewport=node=>node?.localName==="bridge-formula"?node.firstElementChild:node;
   live.querySelectorAll(targets).forEach((node,i)=>{
-    const box=viewport(node);
-    if(!box||!box.scrollLeft&&node!==center)return;
+    const box=viewport(node),focused=box===document.activeElement;
+    if(!box||!box.scrollLeft&&node!==center&&!focused)return;
     const width=box.scrollWidth-box.clientWidth;
-    saved.push({i,source:node.source,fraction:width>0?box.scrollLeft/width:0,active:node===center});
+    saved.push({i,source:node.source,fraction:width>0?box.scrollLeft/width:0,active:node===center,focused});
   });
   if(!saved.length)return;
   return body=>{
     const formulas=body.querySelectorAll(targets);
     let anchor;
-    for(const {i,source,fraction,active} of saved){
+    for(const {i,source,fraction,active,focused} of saved){
       const node=formulas[i],box=viewport(node);
       if(!box||node.source!==source)continue;
       if(fraction)box.scrollLeft=fraction*(box.scrollWidth-box.clientWidth);
+      if(focused&&document.activeElement===document.body){
+        // The new scroll region has not yet reached its ResizeObserver.
+        if(!box.hasAttribute("tabindex"))box.tabIndex=-1;
+        box.focus({preventScroll:true});
+      }
       if(active)anchor=box;
     }
     return anchor;

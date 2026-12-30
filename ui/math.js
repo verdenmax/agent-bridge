@@ -16,7 +16,10 @@ const replyMath=(()=>{
           displayMode:display,throwOnError:true,strict:"ignore",maxExpand:500,maxSize:20,
           trust:()=>{refused=true;return false;}
         });
-        if(!refused)return;
+        if(!refused){
+          readingBlock(this.firstElementChild);
+          return;
+        }
       }catch{/* Unsupported TeX remains readable, including its delimiters. */}
       this.textContent=this.source;
     }
