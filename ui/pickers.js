@@ -12,7 +12,7 @@ const pickers=(()=>{
     panel().close();panel().replaceChildren();
     // A resize can move the opener outside the editor or transcript.
     // Never steal focus from a follow-up dialog or editor.
-    if(origin.matches("#taskPicker,.messageMore,.fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
+    if(origin.matches(".fieldPicker,#taskPicker,.messageMore,.fileLink,.fileOpen,.fileSave,.fileEntry"))queueMicrotask(()=>{
       if(!panel().open&&document.activeElement===origin)
         origin.scrollIntoView({block:"nearest",inline:"nearest"});
     });
@@ -132,6 +132,66 @@ const pickers=(()=>{
   function list(items,label){
     const group=el("div");group.setAttribute("role","radiogroup");group.setAttribute("aria-label",label);
     group.append(...items);return group;
+  }
+  // On phones the select is only the form's value store. A real button
+  // owns taps, label activation, keyboard focus and assistive technology.
+  function field(select,title=select.getAttribute("aria-label")){
+    if(!mobile||select.hidden)return {node:select,trigger:select,sync(){}};
+    const trigger=el("button",null,"fieldPicker"),text=el("span");
+    trigger.type="button";
+    if(select.id)trigger.id=select.id+"Button";
+    trigger.setAttribute("aria-haspopup","dialog");
+    trigger.setAttribute("aria-controls","choicePanel");
+    trigger.setAttribute("aria-expanded","false");
+    if(select.hasAttribute("aria-describedby"))
+      trigger.setAttribute("aria-describedby",select.getAttribute("aria-describedby"));
+    select.removeAttribute("aria-label");
+    select.hidden=select.inert=true;
+    trigger.append(text,icon("chevron"));
+    const node=document.createDocumentFragment();
+    node.append(trigger,select);
+    function sync(){
+      const label=select.selectedOptions[0]?.label||"请选择";
+      if(text.textContent!==label){
+        text.textContent=label;
+        trigger.setAttribute("aria-label",title+" · "+label);
+      }
+      trigger.disabled=select.disabled;
+    }
+    function choose(option){
+      if(!option||option.disabled||option.selected||select.matches(":disabled"))return;
+      option.selected=true;
+      sync();
+      select.dispatchEvent(new Event("input",{bubbles:true}));
+      select.dispatchEvent(new Event("change",{bubbles:true}));
+    }
+    trigger.onclick=()=>{
+      const selected=select.value;
+      begin(trigger,()=>!select.matches(":disabled")&&select.value===selected&&trigger.getClientRects().length);
+      const choices=Array.from(select.options,option=>{
+        const value=option.value;
+        const item=row(option.label,option.title,()=>{
+          // A project refresh may have replaced/reordered the options.
+          // Resolve by exact value, never by a stale index or display name.
+          // Close first so manual entry can focus its path editor.
+          close();
+          choose(Array.from(select.options).find(o=>o.value===value));
+        },option.selected);
+        item.disabled=option.disabled;
+        if(select.id==="harness")item.prepend(el("i",null,"badge "+option.value));
+        return item;
+      });
+      draw(title,[el("div",title,"pickerHeading"),list(choices,title)]);
+    };
+    trigger.onkeydown=e=>{
+      if(consumedKey(e)||e.altKey||e.ctrlKey||e.metaKey||!["ArrowDown","ArrowUp","Home","End"].includes(e.key))return;
+      const options=Array.from(select.options).filter(o=>!o.disabled);
+      const index=options.findIndex(o=>o.selected);
+      choose(options[e.key==="Home"?0:e.key==="End"?options.length-1:index+(e.key==="ArrowDown"?1:-1)]);
+      e.preventDefault();
+    };
+    sync();
+    return {node,trigger,sync};
   }
   // History, live frames and a delayed catalog all describe the same model ID.
   // Only format known public IDs. Never rewrite what we send to the engine.
@@ -343,5 +403,5 @@ const pickers=(()=>{
       position();
     };
   }
-  return {init,close,cancel,check,models,permissions,label,strength,actions,displayName,revision:()=>invalidations};
+  return {init,close,cancel,check,field,models,permissions,label,strength,actions,displayName,revision:()=>invalidations};
 })();

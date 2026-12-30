@@ -607,6 +607,23 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .mobile #modelPicker{font-size:13px;flex-shrink:1;min-width:0;max-width:none;padding:5px 8px}
 #choicePanel{container:pickerPanel / inline-size;scroll-padding-block:6px;--range:#1185fc;position:fixed;inset:auto;margin:0;width:min(310px,100vw - 24px);max-width:calc(var(--menu-width,100vw) - 24px);box-sizing:border-box;padding:6px;border-radius:20px;color:var(--ink);background:var(--surface);border:1px solid var(--stroke);box-shadow:0 10px 35px #10122522;overflow:auto;overscroll-behavior:contain}
 .mobile #choicePanel{max-width:calc(var(--menu-width,100vw) - var(--gutter) * 2)}
+/* Mobile form fields share the model picker's menu, hit target and colors. */
+.mobile .fieldPicker{
+  display:inline-flex;min-width:0;max-width:100%;min-height:48px;gap:6px;justify-content:space-between;
+  padding:8px 12px;border:0;border-radius:14px;background:var(--chip);color:var(--ink);
+  font-size:16px;font-weight:500;line-height:1.35;text-align:left
+}
+.mobile .fieldPicker>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.mobile .fieldPicker>svg{color:var(--secondary);flex:none;width:16px}
+.mobile .fieldPicker:is(:active,[aria-expanded=true]){background:var(--chip-hover)}
+.mobile .harnessChoice .fieldPicker{padding-left:36px}
+.mobile .historyFilters:not(.caption) .fieldPicker{width:100%}
+.mobile .caption .fieldPicker{margin-left:auto;max-width:55%;flex:none}
+.mobile .fileSearch .fieldPicker{max-width:46%;flex:none}
+.mobile #choicePanel .choiceRow small{white-space:pre-wrap}
+.mobile #choicePanel .choiceRow:has(.badge){justify-content:flex-start;gap:12px}
+.mobile #choicePanel .choiceRow .badge{flex:none;width:24px;height:24px;border-radius:0}
+.mobile #choicePanel .choiceRow .badge~svg{margin-left:auto}
 #choicePanel[aria-label="审批方式"]{width:min(418px,100vw - 24px)}
 #choicePanel::backdrop{background:transparent}
 #choicePanel .pickerHeading,#choicePanel p,#choicePanel .rangeHint{display:block;font-size:14px;color:var(--secondary);margin:0;padding:6px 10px 8px;line-height:1.45}
@@ -1001,7 +1018,7 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .entry small{font-size:12px;margin-top:3px}
 #modal.navDrawer .entry.selected{background:var(--chip);color:var(--ink)}
 #modal.navDrawer .historyPanel input{background:var(--chip);border:none;border-radius:24px;min-height:48px;font-size:16px;padding-inline:14px;margin:0}
-#modal.navDrawer .historyFilters select{min-height:48px;border-radius:14px;font-size:16px}
+body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border-radius:14px;font-size:16px}
 #modal.navDrawer #disconnect{
   flex:1;justify-content:flex-start;gap:16px;padding:8px calc(var(--gutter) + 10px);border-radius:0;
   min-width:0;min-height:60px;font-size:16px;color:var(--ink)
@@ -1096,8 +1113,8 @@ body:not(.mobile) #agents[open]{
 .mobile #modal :is(.rename,#projectPath){min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
 .mobile #choicePanel .choiceRow:disabled{opacity:.76}
 .mobile #modal :is(.installHint,.defaultWarning) button{min-height:48px}
-.mobile #modal .row select,.mobile #modal .taskPicker{min-height:48px;font-size:16px}
-.mobile #modal #taskProject{max-width:calc(100% - 2em - 12px)}
+.mobile #modal .taskPicker{min-height:48px;font-size:16px}
+.mobile #modal #taskProjectButton{max-width:calc(100% - 2em - 12px)}
 #modal .taskPicker{height:auto;min-height:34px;flex-wrap:wrap;gap:0 5px}
 .taskPicker small{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:390px){

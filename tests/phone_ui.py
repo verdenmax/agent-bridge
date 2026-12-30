@@ -5,6 +5,33 @@ import re
 from playwright.async_api import expect
 
 
+async def choose_field(page,selector,value):
+    """Drive the visible control, including the real phone choice menu."""
+    control=page.locator(selector)
+    if not await page.evaluate("mobile"):
+        await control.select_option(value)
+        return
+    await expect(control).to_be_attached()
+    await expect(page.locator("select:visible")).to_have_count(0)
+    trigger=control.locator("..").locator(".fieldPicker")
+    await trigger.click()
+    panel=page.locator("#choicePanel")
+    await expect(panel).to_be_visible()
+    index,label=await control.evaluate("""(s,value)=>{
+        const i=Array.from(s.options).findIndex(o=>o.value===value);
+        if(i<0)throw Error("missing option");
+        return [i,s.options[i].label];
+    }""",value)
+    selected=panel.get_by_role("radio",checked=True)
+    await expect(selected).to_have_count(1)
+    choice=panel.get_by_role("radio").nth(index)
+    await expect(choice).to_contain_text(label)
+    await choice.click()
+    await expect(panel).to_be_hidden()
+    await expect(control).to_have_value(value)
+    await expect(trigger).to_contain_text(label)
+
+
 class FileStore:
     """The OS owns encrypted chunks, the WebView owns versions and eviction."""
     def __init__(self):
@@ -1172,7 +1199,7 @@ class Device:
         page=self.page
         # An open form must follow the connection without losing edits.
         await page.get_by_text("新任务默认设置",exact=True).click()
-        await page.locator("#harness").select_option("claude")
+        await choose_field(page,"#harness","claude")
         self.list_offline=True
         try:
             await page.evaluate("refresh()")

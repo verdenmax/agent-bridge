@@ -158,6 +158,28 @@
     // The roster and watch can each arrive first. A running turn must not
     // move the phone header or briefly leave an empty action slot.
     if(mobile){
+      // A roster refresh can replace project options while the menu is open.
+      // The label alone cannot distinguish two projects with the same name.
+      const store=el("select"),choice=pickers.field(store,"按项目筛选");
+      const projects=(...values)=>{
+        store.replaceChildren(...values.map(path=>new Option("工作区",path)));
+        choice.sync();
+      };
+      let changes=0;
+      store.onchange=()=>changes++;
+      projects("/a","/b");
+      modal("项目",choice.node);
+      choice.trigger.click();
+      if(!panel.open||store.getClientRects().length||!panel.querySelector('[aria-checked="true"]'))
+        throw Error("system picker exposed");
+      projects("/a","/c","/b");
+      panel.querySelectorAll('[role="radio"]')[1].click();
+      if(store.value!=="/b"||changes!==1||panel.open)throw Error("project switched by stale position");
+      choice.trigger.click();
+      projects("/b","/a");
+      panel.querySelectorAll('[role="radio"]')[1].click();
+      if(changes!==1||store.value!=="/b")throw Error("removed project replaced");
+      dismiss();
       const field=$("text"),saved=[field.value,watchError],live=$("live");
       try{
         watchError="";field.value="";

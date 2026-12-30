@@ -258,7 +258,9 @@ const officePreview=(()=>{
     select.setAttribute("aria-label","幻灯片页码");
     for(let i=0;i<doc.count;i++)select.add(new Option((i+1)+" / "+doc.count,String(i)));
     select.onchange=()=>go(Number(select.value));
-    bar.append(prev,select,next,el("small",legacy.test(name)?"仅文字":"简化排版"));
+    const pages=pickers.field(select);
+    if(mobile)pages.trigger.classList.add("slideNumber");
+    bar.append(prev,pages.node,next,el("small",legacy.test(name)?"仅文字":"简化排版"));
     view.append(bar,holder);
     let index=0,active,current,clearError,reading=legacy.test(name);
     if(!reading)$("previewTools").prepend(mode);
@@ -277,9 +279,9 @@ const officePreview=(()=>{
       // or an arrow becomes disabled at the first or last slide.
       const focus=document.activeElement;
       if(holder.contains(focus)||focus===prev&&n===0||focus===next&&n===doc.count-1)
-        select.focus({preventScroll:true});
+        pages.trigger.focus({preventScroll:true});
       const ctl=active=new AbortController();
-      index=n;current=null;select.value=String(n);prev.disabled=n===0;next.disabled=n===doc.count-1;
+      index=n;current=null;select.value=String(n);pages.sync();prev.disabled=n===0;next.disabled=n===doc.count-1;
       mode.disabled=true;copy("复制本页文字");holder.replaceChildren(wait);
       try{
         const page=await doc.page(n,ctl.signal,false,initial);

@@ -584,7 +584,7 @@ function leaveDialog(leave,trigger){
   if(!edited&&!fields.changed?.())return leave();
   // Tapping Back may move focus to the button before this handler runs.
   // Keep subsequent typing in the last text field, including a manual path.
-  const field=fields.resumeField?.()||(!prompt?$("harness"):
+  const field=fields.resumeField?.()||(!prompt?$("harnessButton")||$("harness"):
     prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt);
   const {selectionStart,selectionEnd,selectionDirection}=field;
   const resume=()=>{
@@ -786,7 +786,9 @@ function navigateEscape(e,goBack){
   e.preventDefault();
   if(!e.repeat)goBack();
 }
-$("fileViewer").addEventListener("keydown",e=>navigateEscape(e,messageFiles.back));
+$("fileViewer").addEventListener("keydown",e=>{
+  if(!$("choicePanel").open||$("choicePanel").inert)navigateEscape(e,messageFiles.back);
+});
 $("modal").addEventListener("keydown",e=>{
   // WebKit can send Escape to the underlying form during a Tab wrap.
   if($("choicePanel").open)return;
@@ -795,8 +797,8 @@ $("modal").addEventListener("keydown",e=>{
 window.bridgeBack=()=>{
   lastSurfaceTap=null;
   if(tour.active())return tour.stop(true);
+  if($("choicePanel").open&&!$("choicePanel").inert){pickers.cancel();return true;}
   if($("fileViewer").open){messageFiles.back();return true;}
-  if($("choicePanel").open){pickers.cancel();return true;}
   if($("modal").open){back();return true;}
   if($("agentDialog").open){backChild();return true;}
   if($("agents").open){closeAgents();return true;}
@@ -999,19 +1001,20 @@ let taskKeys=false,dialogKeys=false;
 document.addEventListener("keydown",e=>{
   if(!consumedKey(e))dialogKeys=true;
   taskKeys=!consumedKey(e)&&(["Tab","ArrowDown","ArrowUp"].includes(e.key)||
-    e.target instanceof HTMLElement&&e.target.matches(".historyFilters select,.historyPanel .more"));
+    e.target instanceof HTMLElement&&e.target.matches(".historyFilters :is(select,.fieldPicker),.historyPanel .more"));
 },true);
 for(const type of ["pointerdown","wheel"])document.addEventListener(type,()=>{taskKeys=dialogKeys=false;},{capture:true,passive:true});
 function taskControl(pane){
   // WebKit can retain pointer focus styling even after an explicit arrow key.
   const active=document.activeElement;
-  if(taskKeys&&pane.contains(active)&&active.matches(".entry[data-session],.historyPanel .more,.historyFilters select"))
+  if(taskKeys&&pane.contains(active)&&active.matches(".entry[data-session],.historyPanel .more,.historyFilters :is(select,.fieldPicker)"))
     return active;
 }
 function taskSelector(item){
   if(!item)return;
   if(item.dataset.session)return `.entry[data-session="${CSS.escape(item.dataset.session)}"]`;
   if(item.matches(".more"))return ".historyPanel .more";
+  if(item.matches(".fieldPicker"))return "#"+item.id;
   return item.matches("#sideProject,#projectFilter")?"#sideProject,#projectFilter":"#sideOrder,#historyOrder";
 }
 function revealTaskControl(pane){
@@ -2773,7 +2776,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   messageActions.stop();
   if(!rejoining)conversationNav.reset();
   // A first background selection does not own the new-task model menu.
-  if(!$("modal").querySelector('#taskPicker[aria-expanded="true"]'))pickers.close();
+  if(!$("modal").querySelector(':is(#taskPicker,.fieldPicker)[aria-expanded="true"]'))pickers.close();
   clearChildren();
   if(rejoining&&conversationNav.sheetOpen())dialogSession=version+1;
   else if(dialogSession===version)dismiss();
@@ -5538,7 +5541,11 @@ function projectField(data,preferred,manual=false,visible=[]){
   // names and leave the exact destination visible outside the select.
   const path=el("p",null,"fixedProject");path.id="selectedProject";
   control.setAttribute("aria-describedby",path.id);
-  for(const value of paths)control.add(new Option(projectOptionLabel(labels.get(value)),value));
+  for(const value of paths){
+    const option=new Option(projectOptionLabel(labels.get(value)),value);
+    option.title=value;
+    control.add(option);
+  }
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.setAttribute("aria-label","电脑上的项目绝对路径");other.hidden=true;
   control.add(new Option("其他目录…",""));
   // Keep a rejected manual path editable instead of promoting it to a project.
@@ -5550,7 +5557,7 @@ function projectField(data,preferred,manual=false,visible=[]){
     if(!other.hidden)other.focus();
   };
   control.onchange();
-  return {nodes:[field("项目",control),path,other],value:()=>control.value||other.value,manual:()=>!control.value,
+  return {nodes:[field("项目",pickers.field(control,"项目").node),path,other],value:()=>control.value||other.value,manual:()=>!control.value,
     // A listed destination or the original failed draft can be reopened.
     changed:saved=>!control.value&&other.value.trim()&&other.value!==saved&&!paths.includes(other.value),
     watch(update){
@@ -5974,7 +5981,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     });
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     const choice=el("span",null,"harnessChoice");
-    choice.append(h);
+    choice.append(pickers.field(h,"引擎").node);
     section.append(title,field("引擎",choice),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
     const report=el("div",null,"problem taskReceipt");
     function showConflict(){
@@ -5989,7 +5996,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     // Retire feedback only for the field that changed. An interrupted
     // request or another field's error still needs attention.
-    const projectInput=()=>form.querySelector("#projectPath:not([hidden])")||form.querySelector("#taskProject");
+    const projectInput=()=>form.querySelector("#projectPath:not([hidden])")||form.querySelector("#taskProjectButton,#taskProject");
     let validation="",invalid;
     function markInvalid(field){
       if(invalid===field)return;
@@ -6580,8 +6587,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     sort.value=initial.sort;
   }
   // Project applies to the entire list. Only history follows the chosen sort.
-  filters.append(project);
-  caption.classList.add("historyFilters");caption.append(sort);
+  const projectPicker=pickers.field(project);
+  filters.append(projectPicker.node);
+  caption.classList.add("historyFilters");caption.append(pickers.field(sort).node);
   root.append(filters,caption,list);
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="",firstRead=0;
   let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value,namesRevision,itemsRevision;
@@ -6736,6 +6744,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
         return option;
       }));
       project.value=paths.includes(value)?value:"";
+      projectPicker.sync();
     }
     if(project.title!==project.value)project.title=project.value;
     if(compact){header();}

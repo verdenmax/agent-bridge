@@ -18,7 +18,7 @@ from PIL import Image
 from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
-from phone_ui import Device, FileStore, agent_contract, touch_targets
+from phone_ui import Device, FileStore, agent_contract, choose_field, touch_targets
 from file_preview import download_once,preview_contract,reply_cards,reply_file_limits,reply_references,stream_archive
 
 
@@ -701,7 +701,7 @@ async def check_running_order(page):
         panel.pins=()=>[{...row("pin",null,1),pinned:true,state:"history"}];
         panel.observed=()=>[{...row("log",20,100),state:"history",desktop_running:true,thread_ref:"cli"}];
         const first=draw(old,cli,legacy);
-        const filter=$(mobile?"projectFilter":"sideProject");
+        const filter=$(mobile?"projectFilterButton":"sideProject");
         if(filter.getBoundingClientRect().bottom>list.firstElementChild.getBoundingClientRect().top+1)
           throw Error("project filter below tasks it controls");
         panel.observed=()=>[];
@@ -4216,8 +4216,8 @@ async def offline_history(b,link):
             await search.fill("没有这个会话")
             await expect(saved_task).to_have_count(0)
             await search.fill("Cached")
-            await app.locator("#projectFilter").select_option(str(b.project))
-            await app.locator("#historyOrder").select_option("title")
+            await choose_field(app,"#projectFilter",str(b.project))
+            await choose_field(app,"#historyOrder","title")
             await saved_task.press("Enter")
             await expect(app.locator("#modal")).to_be_hidden()
             await expect(app.locator("#scroll")).to_be_focused()
@@ -4978,10 +4978,9 @@ async def directory_return(page,project):
                 await expect(status).to_contain_text("重试")
                 await expect(target).to_have_count(0 if changed else 1)
             # An empty result in another sort also supersedes the old name.
-            sort=page.get_by_label("文件排序")
-            await sort.select_option("size")
+            await choose_field(page,".fileSearch select","size")
             await expect(status).to_have_text("没有匹配的项目")
-            await sort.select_option("name")
+            await choose_field(page,".fileSearch select","name")
             await expect(status).to_contain_text("重试")
             await expect(target).to_have_count(0)
         finally:
@@ -7659,7 +7658,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(save).to_be_enabled()
         assert device_ui.exports.pop(broken.name)==broken.read_bytes()
         await app.locator("#fileClose").click()
-        await app.get_by_label("文件排序").select_option("modified")
+        await choose_field(app,".fileSearch select","modified")
         # The refreshed directory sees the smaller file even if its earlier
         # preview was too large. Its menu must follow the updated listing.
         await expect(row).to_contain_text("3 B")
@@ -7685,7 +7684,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(viewer).to_be_visible()
         await app.locator("#fileClose").click()
         await expect(app.get_by_label("搜索当前目录")).to_have_value("plan.md")
-        await expect(app.get_by_label("文件排序")).to_have_value("modified")
+        await expect(app.locator(".fileSearch .fieldPicker")).to_have_text("最近修改")
         await expect(app.locator('.fileEntry[title="plan.md"]')).to_be_focused()
         await app.locator("#close").click()
         await change_scope(True)
@@ -7782,7 +7781,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#dialogBack").click()
         await expect(locations.last).to_be_focused()
         await locations.first.click()
-        await app.get_by_label("文件排序").select_option("size")
+        await choose_field(app,".fileSearch select","size")
         await app.get_by_text("plan.md",exact=True).click()
         await expect(app.locator(".filePreview")).to_contain_text("概要")
         await expect(app.locator(".fileActions button:visible")).to_have_text(["复制路径"])
@@ -7893,7 +7892,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A changed sort key can bring the same name back on page two.
         moving=pages/"文件 499.md"
         with moving.open("wb") as out:out.truncate(64*1024*1024+1)
-        await app.get_by_label("文件排序").select_option("size")
+        await choose_field(app,".fileSearch select","size")
         await expect(rows.first).to_contain_text("超过 64 MiB")
         moving.write_bytes(b"")
         await app.locator(".fileScroll").evaluate("""s=>{
@@ -7944,7 +7943,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await settle();
                 const search=document.querySelector(".fileSearch input");
                 const targets=[row,$("dialogBack"),$("close"),document.querySelector(".fileTrail [aria-current]"),
-                    search,document.querySelector(".fileSearch select")];
+                    search,document.querySelector(".fileSearch .fieldPicker")];
                 return document.activeElement===search&&targets.every(target=>{
                     const r=target.getBoundingClientRect();
                     return r.top>=view.offsetTop&&r.bottom<=view.offsetTop+view.height&&
@@ -8666,15 +8665,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Both the roster and the conversation must refresh on resume
         # before either of the suspended requests finishes.
         held_list,held_read,release_list=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        aborts=[]
         async def late_list(route):
             body=route.request.post_data_json
             gate=None
             if body["op"]=="list":gate=held_list
             if body["op"]=="watch" and not body.get("since"):gate=held_read
             if gate and not gate.is_set():
+                aborted=asyncio.Event()
+                aborts.append(aborted)
                 gate.set()
                 await release_list.wait()
-                return await route.abort()
+                await route.abort()
+                aborted.set()
+                return
             await route.continue_()
         await pc.route("**/rpc",late_list)
         await pc.evaluate("select(current)")
@@ -8688,7 +8692,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         finally:
             release_list.set()
             await previous
-            # A periodic refresh may already own the request. Wait for both aborts.
+            # Hiding the page can settle the original JS calls before the
+            # intercepted requests have been aborted. Removing the last
+            # handler early lets Chromium handle those requests a second time.
+            for aborted in aborts:await asyncio.wait_for(aborted.wait(),6)
             await pc.unroute_all(behavior="wait")
         assert await pc.evaluate("online&&!watchError")
         await expect(pc.locator("#pairComputer")).to_be_enabled()
@@ -8964,6 +8971,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#dialogBody").get_by_text("新建任务",exact=True).click()
         await app.locator(".taskOptions summary").click()
         await expect(app.locator("#harness")).to_have_value("codex")
+        await check_surface(app,"#harnessButton")
+        await app.locator("#harnessButton").click()
+        await check_surface(app,"#choicePanel")
+        assert await app.evaluate("window.sheetOpen&&bridgeBack()")
+        await expect(app.locator("#choicePanel")).to_be_hidden()
+        await expect(app.locator("#modal")).to_be_visible()
+        assert await app.evaluate("window.sheetOpen")
         await capture(app,"task")
         # A known outage must not turn a local draft into an uncertain creation.
         device_ui.list_offline=True
@@ -8972,7 +8986,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(app.locator("#startTask")).to_be_disabled()
             await expect(app.locator("#startTask")).to_contain_text("等待连接")
             await app.locator("#prompt").fill("保留正在写的任务")
-            await app.locator("#harness").select_option("antigravity")
+            await choose_field(app,"#harness","antigravity")
             await expect(app.locator("#startTask")).to_be_disabled()
         finally:
             device_ui.list_offline=False
@@ -8981,7 +8995,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#harness")).to_have_value("antigravity")
         await expect(app.locator("#prompt")).to_have_value("保留正在写的任务")
         # Narrowing file access must not erase an unrelated, writable task.
-        await app.locator("#harness").select_option("claude")
+        await choose_field(app,"#harness","claude")
         await change_scope(True,files=False)
         await app.evaluate("queryScope()")
         await expect(app.locator("#prompt")).to_be_visible()
@@ -9019,22 +9033,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # The next visit must not join the superseded lookup either.
             await app.locator("#close").click()
             await app.locator("#switcher").click()
-            await expect(app.locator("#projectFilter")).to_be_visible()
+            await expect(app.locator("#projectFilterButton")).to_be_visible()
         finally:
             store.pop("grant_gate",None)
             release.set()
         # The host can reject an old index read at its final grant check.
         started,release=store["deny_filter"]=asyncio.Event(),asyncio.Event()
         try:
-            await app.locator("#projectFilter").select_option(other_project)
+            await choose_field(app,"#projectFilter",other_project)
             await asyncio.wait_for(started.wait(),5)
             await change_scope(True)
         finally:
             release.set()
         await app.evaluate("refresh({writerCheck:true})")
-        await expect(app.locator("#dialogBody .caption span")).to_have_text("1")
+        await expect(app.locator("#dialogBody .caption > span")).to_have_text("1")
         await expect(app.locator("#dialogBody .log")).to_contain_text("Start 1")
-        await app.locator("#projectFilter").select_option("")
+        await choose_field(app,"#projectFilter","")
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         async def check_quota_layout(page):
@@ -9073,13 +9087,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             if page is app:
                 # The historical order does not affect the live tasks above it.
                 await app.set_viewport_size({"width":640,"height":220})
-                order=app.locator("#historyOrder")
+                order=app.locator("#historyOrderButton")
                 await order.press("ArrowDown")
-                await expect(order).to_have_value("oldest")
+                await expect(order).to_have_text("最早更新")
                 await expect(order).to_be_focused()
                 await expect(order).to_be_in_viewport(ratio=.99)
                 await app.set_viewport_size(portrait)
-                await order.select_option("title")
+                await choose_field(app,"#historyOrder","title")
                 await app.get_by_role("searchbox").fill("Start 0")
                 await expect(app.locator("#dialogBody .log")).to_have_count(1)
             else:
@@ -9316,7 +9330,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.locator(".drawerTools button").click()
             await app.locator("#prompt").fill("独立的新任务")
             await app.locator(".taskOptions summary").click()
-            await app.locator("#harness").select_option("claude")
+            await choose_field(app,"#harness","claude")
         finally:
             release_history.set()
         await app.wait_for_function("()=>current?.state!=='history'")
@@ -9459,7 +9473,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             started,release=store["drawer_gate"]=asyncio.Event(),asyncio.Event()
             try:
                 if opening:await app.locator("#switcher").click()
-                else:await app.locator("#historyOrder").select_option("title")
+                else:await choose_field(app,"#historyOrder","title")
                 await asyncio.wait_for(started.wait(),5)
                 await expect(app.get_by_role("searchbox")).to_be_visible()
                 await expect(app.locator("#disconnect")).to_be_enabled()
@@ -9645,7 +9659,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # The file browser and the new task must use the same project filter.
         try:
             await app.locator("#switcher").click()
-            await app.locator("#projectFilter").select_option(other_project)
+            await choose_field(app,"#projectFilter",other_project)
             await expect(app.locator(".results .log")).to_have_count(1)
             await expect(app.locator(".liveTasks .entry")).to_have_count(0)
             await app.locator("#drawerFiles").click()
@@ -9678,7 +9692,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#taskProject option:checked")).to_have_text(other_label)
         await expect(app.locator("#selectedProject")).to_have_text(other_project)
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
-        await app.locator("#taskProject").select_option("")
+        await choose_field(app,"#taskProject","")
         await expect(app.locator("#selectedProject")).to_be_hidden()
         await touch_targets(app,"#projectPath")
         # A keyboard can shrink only the visual viewport after focus.

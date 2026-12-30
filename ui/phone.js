@@ -388,7 +388,7 @@ const phone=(()=>{
     let start;
     dialog.addEventListener("touchstart",e=>{
       const handle=dialog.classList.contains("navDrawer")?
-        !e.target.closest("input,textarea,select,[contenteditable]"):e.target.closest(".dialogTop");
+        !e.target.closest("input,textarea,select,.fieldPicker,[contenteditable]"):e.target.closest(".dialogTop");
       // Leave dragging to the platform while the user pans a zoomed page.
       start=e.touches.length===1&&handle&&!(window.visualViewport?.scale>1)?e.touches[0]:null;
     },{passive:true});

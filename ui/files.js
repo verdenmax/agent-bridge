@@ -41,6 +41,7 @@ const messageFiles=(()=>{
     lineObserver?.disconnect();lineObserver=null;
     titleObserver?.disconnect();titleObserver=null;
     const dialog=$("fileViewer");
+    if(dialog.querySelector('.fieldPicker[aria-expanded="true"]'))pickers.close();
     for(const lower of covered)lower.inert=false;
     covered=[];
     if(dialog.open)closeReaderDialog(dialog);
@@ -1822,7 +1823,7 @@ function fileBrowser({session,project,back,choose}={}){
     if(!choose)sort.add(new Option("大小","size"));
     sort.value=state.sort||"name";
     if(!filtersAvailable){search.hidden=sort.hidden=true;}
-    tools.append(search,sort);top.append(trail,tools);scroll.append(list,foot);pane.append(top,scroll);
+    tools.append(search,pickers.field(sort).node);top.append(trail,tools);scroll.append(list,foot);pane.append(top,scroll);
     let pick;
     if(choose){
       const sep=location.path.includes("\\")?"\\":"/";

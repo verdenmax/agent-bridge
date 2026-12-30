@@ -869,7 +869,18 @@ async def preview_contract(pc,app,device,capture):
         assert await copied()=="计划 1"
         await popup.get_by_role("button",name="上一页",exact=True).press("Enter")
         await expect(popup.locator(".slidePaper")).to_have_text("计划 2")
-        await expect(popup.get_by_label("幻灯片页码")).to_be_focused()
+        number=popup.get_by_label("幻灯片页码")
+        await expect(number).to_be_focused()
+        if kind=="phone":
+            await expect(page.locator("select:visible")).to_have_count(0)
+            await number.click()
+            await expect(page.get_by_role("radio",checked=True)).to_have_text("1 / 2")
+            assert await page.evaluate("bridgeBack()")
+            await expect(number).to_be_visible()
+            await number.click()
+            await page.get_by_role("radio",name="2 / 2").click()
+            await expect(popup.locator(".slidePaper")).to_have_text("计划 1")
+            await expect(number).to_have_text("2 / 2")
         await close.click()
         site=io.BytesIO()
         with zipfile.ZipFile(site,"w",zipfile.ZIP_DEFLATED) as out:
