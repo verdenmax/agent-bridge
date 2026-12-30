@@ -1822,7 +1822,7 @@ async def check_project_models(b,link,browser):
             await asyncio.wait_for(started.wait(),6)
             removed.rename(codex)
             await page.locator(".taskOptions summary").click()
-            await expect(page.locator("#taskPicker")).to_be_visible()
+            await expect(page.locator("#taskPicker")).to_be_enabled()
         await expect(page.locator("#startTask")).to_be_enabled()
         await expect(page.locator("#taskPicker")).to_be_visible()
         assert [r.get("project") for r in requests]==[None,str(other),None],requests
@@ -1997,13 +1997,17 @@ async def check_project_models(b,link,browser):
         try:
             await page.evaluate("refresh({writerCheck:true})")
             await asyncio.wait_for(started.wait(),6)
+            # The existing row stays put without offering another project's options.
+            await expect(page.locator("#taskPicker")).to_be_visible()
+            await expect(page.locator("#taskPicker")).to_be_disabled()
+            await expect(model).to_have_value("")
             for harness in ("claude","codex"):
                 await page.locator("#harness").select_option(harness)
         finally:
             release.set()
             await page.unroute_all(behavior="wait")
         # Project-specific models arrive with a computer-wide installation report.
-        await expect(page.locator("#taskPicker")).to_be_visible()
+        await expect(page.locator("#taskPicker")).to_be_enabled()
         assert await page.evaluate("!!catalog.installations.antigravity.selected")
         await page.locator("#harness").select_option("antigravity")
         await expect(go).to_be_enabled()

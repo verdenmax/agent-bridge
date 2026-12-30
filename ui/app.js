@@ -5919,6 +5919,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(!h.value)throw Error("默认引擎已不可用，请重新检测电脑上的引擎。");
     const trigger=el("button",null,"taskPicker");trigger.type="button";trigger.id="taskPicker";
     m.hidden=e.hidden=true;
+    const modelRow=field("模型与强度",trigger);
     const modelLabel=()=>names[h.value]+" · "+trigger.title;
     const summary=()=>{
       trigger.disabled=m.disabled;
@@ -5997,9 +5998,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!error.textContent||error.textContent===lastModelError)error.textContent=rejected||"";
       lastModelError=rejected;
       if(probe){
-        installHint.hidden=probe==="deferred";
-        installHint.textContent=probe==="loading"?"正在读取项目的 Codex 模型…":
-          probe==="offline"?"连接恢复后将核对该项目的 Codex 模型。":
+        installHint.hidden=probe==="deferred"||probe==="loading";
+        installHint.textContent=probe==="offline"?"连接恢复后将核对该项目的 Codex 模型。":
           probe==="editing"?"填好目录后，移出输入框即可读取模型。":"";
         updateAction();return;
       }
@@ -6082,7 +6082,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             if(focused)(!section.open?title:trigger.disabled?h:trigger).focus();
           }));
       }
-      explainOptions(rows);trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
+      // A project change must invalidate the previous options immediately,
+      // but the picker row can keep its place while discovery is pending.
+      modelRow.hidden=!rows.length&&probe!=="loading";
+      modelRow.firstChild.textContent=probe==="loading"?"读取模型…":"模型与强度";
+      explainOptions(rows);showAvailability();
     };
     function explainOptions(rows){
       const scope=settings?(data.machine?"应用于这台电脑上新建的任务。":"仅应用于已授权的项目。"):"";
@@ -6226,7 +6230,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     const choice=el("span",null,"harnessChoice");
     choice.append(pickers.field(h,"引擎").node);
-    section.append(title,field("引擎",choice),field("模型与强度",trigger),m,e);trigger.parentElement.hidden=m.disabled;
+    section.append(title,field("引擎",choice),modelRow,m,e);
     const report=el("div",null,"problem taskReceipt");
     function showConflict(){
       conflict=true;
