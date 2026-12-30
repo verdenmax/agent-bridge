@@ -747,7 +747,8 @@ function modal(title,...children) {
   parentPage(null);
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet","liveTool","taskEditor","navDrawer","settingsPage","settingsReport","quotaPage","fileBrowser");
+  $("modal").classList.remove("toolSheet","liveTool","recordSheet","manualPair","textSheet","taskEditor",
+    "navDrawer","settingsPage","settingsReport","quotaPage","fileBrowser");
   // A new page clears transient feedback. Live updates on this page keep it.
   $("modal").querySelectorAll(":scope > .toast").forEach(tip=>tip.remove());
   // The phone drawer owns a header action outside the replaceable body.
@@ -2160,7 +2161,7 @@ function controls(){
   attach.hidden=!canUpload&&!canBrowse;
   // A turn can lose upload while opening or stopping. Keep the
   // adjacent policy target in place without keeping a file action alive.
-  attach.classList.toggle("reserveSlot",attach.hidden&&(!mobile||catalog?.write)&&executing(current)&&
+  $("composer").classList.toggle("reserveAttachment",attach.hidden&&(!mobile||catalog?.write)&&executing(current)&&
     (current.engine==="codex"||current.managed&&current.engine==="claude"));
   attach.disabled=attach.hidden||lock||!!fileCheck||!readable;
   attach.onclick=canUpload?attachmentOptions:()=>browse();
@@ -5328,7 +5329,8 @@ $("paste").onclick=()=>{
 function manualPairing(previous){
   $("welcomeError").textContent="";
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
-  area.id="pairInput";area.setAttribute("aria-describedby","dialogError");
+  const hint=el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。");hint.id="pairHint";
+  area.id="pairInput";area.setAttribute("aria-describedby","pairHint dialogError");
   area.oninput=()=>{area.removeAttribute("aria-invalid");$("dialogError").textContent="";};
   function invalid(reason){
     area.setAttribute("aria-invalid","true");
@@ -5347,7 +5349,8 @@ function manualPairing(previous){
     const input=area.value;
     area.value="";dismiss();return connect(data,input);
   });
-  modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,submit);
+  modal("手动配对",area,submit,hint);
+  $("modal").classList.add("manualPair");
   if(previous){area.value=previous;invalid("配对信息无效。");}
 }
 async function refreshMode(mode){

@@ -1437,12 +1437,16 @@ async def check_project_browser(page,home,change_scope,store):
     await page.locator('.fileEntry[title="文档"]').click()
     await expect(page.locator(".filePane .readRetry")).to_be_visible()
     await page.evaluate("refresh({verifyScope:true,writerCheck:true})")
-    await page.locator('.fileEntry[title="新  项目"]').click()
-    confirm=page.get_by_role("button",name="选择此文件夹")
-    await expect(confirm).to_be_enabled()
-    await expect(page.locator(".fileEntry")).to_have_count(0)
+    # With the keyboard up, the folder row must still be tappable between
+    # the search field and the confirmation action.
     try:
         await page.set_viewport_size({"width":680,"height":172})
+        folder_row=page.locator('.fileEntry[title="新  项目"]')
+        await expect(folder_row).to_be_in_viewport(ratio=.5)
+        await folder_row.tap()
+        confirm=page.get_by_role("button",name="选择此文件夹")
+        await expect(confirm).to_be_enabled()
+        await expect(page.locator(".fileEntry")).to_have_count(0)
         await confirm.click()
         await expect(browse).to_be_in_viewport(ratio=.95)
     finally:
@@ -3044,12 +3048,14 @@ async def check_composer(page):
           const retry=holdDecision(submit),strip=submit.closest("fieldset").getBoundingClientRect();
           const sending=submit.onclick({detail:0});
           const report=$("decisions").querySelector(".replyStatus"),progress=report.getBoundingClientRect();
-          if(!progress.height||progress.top<strip.top-1||progress.bottom>strip.bottom+1||
+          if(!progress.height||getComputedStyle(submit).visibility!=="hidden"||
+             progress.top<strip.top-1||progress.bottom>strip.bottom+1||
              report.matches(".problem,.receiptIssue"))
             throw Error("ordinary submission moved the actions or appeared as a failure");
           await sending;
           if(retry())throw Error("a fast refusal left a second submission armed");
-          if(field.disabled||field.value!=="blue"||submit.disabled||calls.length!==1)
+          if(field.disabled||field.value!=="blue"||submit.disabled||calls.length!==1||
+             getComputedStyle(submit).visibility!=="visible")
             throw Error("queue refusal lost or replayed a decision");
           response={state:"unknown"};
           await submit.onclick({detail:0});

@@ -2584,6 +2584,7 @@ function syncReply(r){
   // error or a status query needs its own row and may allow a correction.
   const progress=!editable&&!r.check&&!r.rejection&&!r.failed;
   report.classList.toggle("problem",!progress);
+  report.parentElement.classList.toggle("pending",progress);
   const keyboard=dialogKeys&&card.contains(focus)&&focus.matches(".row button,.replyStatus button");
   showReceipt(report,r);
   if(keyboard&&!r.check){
@@ -3226,5 +3227,6 @@ function toolRecord(session,call,cursor,raw=false){
   });
   toggle.hidden=!raw;actions.append(more,toggle);
   sessionModal(raw?"原始工具记录":"工具记录",el("p",raw?"当前页的原始记录，可能包含敏感内容":"已遮挡部分敏感字段。命令输出仍可能包含隐私。"),content,actions);
+  $("modal").classList.add("recordSheet");
   more.click();
 }

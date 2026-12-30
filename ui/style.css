@@ -96,20 +96,20 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   body:has(>#modal[open] .sharePreview){container:sheetScreen / size}
 }
 /* Keep editors usable even with the landscape keyboard open. */
-.mobile #modal:is(.taskEditor,:has(#pairInput,.rename,#forgetDetails)){
+.mobile #modal:is(.taskEditor,.manualPair,:has(.rename,#forgetDetails)){
   --extra:calc(var(--visible-height,100dvh) - 240px);
   padding-block:clamp(12px,var(--extra),18px) clamp(6px,var(--extra),18px)
 }
-.mobile #modal:is(.taskEditor,:has(#pairInput,.rename,#forgetDetails)) .dialogTop{
+.mobile #modal:is(.taskEditor,.manualPair,:has(.rename,#forgetDetails)) .dialogTop{
   padding-top:clamp(0px,var(--extra),9px);margin-bottom:clamp(0px,var(--extra),13px)
 }
-.mobile #modal:is(.taskEditor,:has(#pairInput,.rename,#forgetDetails)) #dialogError:not(:empty){
+.mobile #modal:is(.taskEditor,.manualPair,:has(.rename,#forgetDetails)) #dialogError:not(:empty){
   margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
 }
 .mobile #modal:has(.rename,#forgetDetails) #dialogTitle{line-height:1.25}
-.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogBody{min-height:48px;scroll-padding-block:6px}
-.mobile #modal:has(#pairInput,.rename,#forgetDetails) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
-.mobile #modal[open]:has(#pairInput,.rename,#forgetDetails){overflow-y:auto}
+.mobile #modal:is(.manualPair,:has(.rename,#forgetDetails)) #dialogBody{min-height:48px;scroll-padding-block:6px}
+.mobile #modal:is(.manualPair,:has(.rename,#forgetDetails)) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
+.mobile #modal[open]:is(.manualPair,:has(.rename,#forgetDetails)){overflow-y:auto}
 /* Leave one editable line above validation feedback on landscape keyboards. */
 .mobile.shortViewport #modal.taskEditor:has(#prompt,.msg.me),
 .mobile.shortViewport #modal:has(#quotaRetry){
@@ -122,21 +122,29 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 .mobile.shortViewport #modal:has(#quotaRetry) #dialogBody{min-height:48px}
 .mobile.shortViewport #modal.taskEditor:has(#prompt,.msg.me) #dialogError:not(:empty){line-height:1.25;margin-top:0}
 .mobile.shortViewport #modal.taskEditor #prompt{padding-block:4px;line-height:1.3}
-.mobile #pairInput{min-height:48px;height:clamp(48px,var(--visible-height,100dvh) - 104px,90px)}
 /* Keep the manual fallback reachable after denying camera access and
    leave room for both the pasted ticket and Connect above the keyboard. */
 @media(max-height:360px){.mobile .cameraHelp~.wide{margin-top:8px}}
-@container sheetScreen (height<360px){
-  .mobile #dialogBody:has(#pairInput){
-    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 10px
-  }
-  .mobile #dialogBody:has(#pairInput)>p{grid-column:1/-1;line-height:1.35}
-  .mobile #pairInput{margin:0;min-width:0;height:clamp(48px,100cqh - 150px,90px);padding:6px;outline-offset:-2px}
-  .mobile #pairInput+.wide{margin:0;padding-inline:18px}
+.mobile #modal.manualPair #dialogBody{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 10px
+}
+.mobile #pairHint{grid-area:1/1/2/-1;line-height:1.35}
+/* With the keyboard up the hint and error share the same line below
+   the controls, keeping the focused field in place during correction. */
+.mobile.shortViewport #modal.manualPair #dialogBody{row-gap:4px}
+.mobile.shortViewport #pairHint{grid-row:auto;line-height:1.25}
+.mobile.shortViewport #pairInput[aria-invalid]~#pairHint{display:none}
+.mobile #pairInput{
+  margin:0;min-width:0;min-height:48px;height:clamp(48px,var(--visible-height,100dvh) - 150px,90px);
+  padding:6px;outline-offset:-2px
+}
+.mobile #pairInput+.wide{margin:0;padding-inline:18px}
+@container sheetScreen (min-height:360px){
+  .mobile #modal.manualPair #dialogBody{grid-template-columns:minmax(0,1fr);gap:12px}
 }
 @container sheetScreen (height<180px){
-  .mobile #modal[open]:has(#pairInput){padding-block:8px 2px;max-height:100cqh}
-  .mobile #modal:has(#pairInput) .dialogTop:before{top:-5px}
+  .mobile #modal.manualPair[open]{padding-block:8px 2px;max-height:100cqh}
+  .mobile #modal.manualPair .dialogTop:before{top:-5px}
 }
 /* A QR code must fit in one view, including its white margin. */
 #modal:has(#dialogBody>canvas){width:min(490px,94vw)}
@@ -186,17 +194,17 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 }
 .filters{display:grid;gap:9px;margin-bottom:10px}
 .filters>*,.decision textarea,.rename,:where(#projectPath){width:100%;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px;min-width:0;outline-color:var(--accent);margin:5px 0}
-#modal:has(.results),#modal:has(.source){width:min(690px,94vw)}
+#modal:is(:has(.results),.recordSheet){width:min(690px,94vw)}
 /* Keep Close and the two distinct actions in place while tool pages arrive. */
-#modal:has(.source){height:min(90dvh,40dvh + 15rem)}
-#modal #dialogBody:has(>.source){display:flex;flex-direction:column;flex:1}
+#modal.recordSheet{height:min(90vh,40vh + 15rem);height:min(90dvh,40dvh + 15rem)}
+#modal.recordSheet #dialogBody{display:flex;flex-direction:column;flex:1}
 #modal #dialogBody>.source{flex:1 0 5rem;max-height:none}
 .recordActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none;gap:8px;margin:14px 0 4px}
 .recordActions button{white-space:normal;min-height:48px}
 .recordActions .quiet{grid-column:2}
 @media(max-height:340px){
-  #modal:has(.source){padding-block:12px 8px}
-  #modal:has(.source) .dialogTop{padding-top:0;margin-bottom:4px}
+  #modal.recordSheet{padding-block:12px 8px}
+  #modal.recordSheet .dialogTop{padding-top:0;margin-bottom:4px}
   #dialogBody>.source{margin-block:4px;padding-block:6px}
   .recordActions{margin-top:4px}
 }
@@ -363,9 +371,9 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
   .mobile #composer{padding-block:5px}
   .mobile #footer{padding-block:2px}
 }
-.mobile #composer.listening :is(#text,.toolbar>:not(.composerActions),.composerActions>:not(#stop)),
+.mobile #composer.listening :is(#text,.toolbar>:not(.composerActions),.composerActions>:not(#stop)){display:none}
 .mobile #composer.listening .toolbar:not(:has(#stop:not([hidden]))){display:none}
-.mobile #composer.listening .composerActions{margin:auto;flex-basis:auto}
+.mobile #composer.listening .composerActions{margin:auto;flex-basis:auto;height:auto}
 .mobile #composer.listening #stop{width:auto;flex-basis:auto;padding-inline:12px}
 .mobile #composer.listening #stop:after{content:"停止任务"}
 #dictation{display:grid;grid-template-columns:48px minmax(0,1fr) 48px;align-items:center;column-gap:12px}
@@ -944,8 +952,8 @@ body:not(.mobile) #agents[open]{
 .mobile .toolbar{position:relative;margin-inline:-6px;gap:0;padding-top:3px}
 .mobile .composerActions{position:relative;flex-basis:96px;gap:0;height:48px}
 /* Keep the two independent action slots stable while capabilities change. */
-#composer:not(.listening) .toolbar:has(#attach.reserveSlot)::before{content:"";flex:0 0 34px}
-.mobile #composer:not(.listening) .toolbar:has(#attach.reserveSlot)::before{flex-basis:48px}
+#composer.reserveAttachment:not(.listening) .toolbar::before{content:"";flex:0 0 34px}
+.mobile #composer.reserveAttachment:not(.listening) .toolbar::before{flex-basis:48px}
 .mobile .composerActions #mic{margin-right:auto}
 /* Lock Send immediately, but don't blink the toolbar for a quick local read. */
 #attach[aria-busy=true]{position:relative;opacity:1;cursor:progress}
@@ -1013,10 +1021,10 @@ body:not(.mobile) #agents[open]{
   #modelPicker :is(span,small){max-width:100%}
   #modelPicker small{font-size:11px}
 }
-.mobile #composer:not(.listening) .composerActions:has(#mic:not([hidden])):has(#send:not([hidden])) :is(#stop,#redirect){
+.mobile #composer.stackedActions:not(.listening) :is(#stop,#redirect){
   position:absolute;bottom:100%;right:0
 }
-.mobile #composer:has(#mic:not([hidden])):has(#send:not([hidden])):has(:is(#stop,#redirect):not([hidden])) #text{
+.mobile #composer.stackedActions #text{
   padding-right:48px
 }
 #modelPicker small{overflow:hidden;text-overflow:ellipsis}
@@ -1594,7 +1602,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .decision :is(b,.replyStatus):focus-visible,#composer:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .decisionActions{display:grid;grid-template-columns:minmax(0,1fr)}
 .decisionActions .replyStatus:not(.problem){grid-area:1/1;place-self:center end;color:var(--muted);font-size:14px}
-.decisionActions fieldset:has(+.replyStatus:not(.problem)){visibility:hidden}
+.decisionActions.pending fieldset{visibility:hidden}
 .decision fieldset{grid-area:1/1;border:0;min-width:0;margin:0;padding:0}
 .decision textarea{display:block;margin:6px 0;min-width:0;min-height:44px;max-height:18dvh;resize:vertical;field-sizing:content;line-height:1.45}
 .decision p{white-space:pre-wrap;margin:8px 0}
@@ -1614,7 +1622,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 #choicePanel[aria-label="消息操作"] .actionRow{min-height:48px;font-size:16px;padding-inline:14px}
 #choicePanel[aria-label="消息操作"] .actionRow+.actionRow{position:relative}
 #choicePanel[aria-label="消息操作"] .actionRow+.actionRow:before{content:"";position:absolute;inset:0 8px auto;height:1px;background:var(--line)}
-body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
+body:not(.mobile) #modal.textSheet{width:min(620px,96vw)}
 #modal textarea.messageEdit{
   display:block;resize:vertical;width:100%;font:16px/1.65 system-ui;
   background:var(--chip);color:var(--ink);field-sizing:content;
@@ -1634,10 +1642,10 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 }
 .mobile #modal .messageEditActions{margin-top:0;flex:none}
 .mobile #modal .messageEditActions button{padding-inline:clamp(1px,10vw - 27px,12px)}
-.mobile:where(.shortViewport) #modal:has(.messageEdit,.sharePreview){padding-block:10px 6px}
-.mobile:where(.shortViewport) #modal:has(.messageEdit,.sharePreview) .dialogTop{padding-top:0;margin-bottom:2px}
-.mobile.shortViewport #modal:has(.messageEdit,.sharePreview) .dialogTop:before{top:-6px}
-.mobile.shortViewport #modal #dialogBody:has(.messageEdit)>p{position:absolute;height:1px;clip-path:inset(50%)}
+.mobile:where(.shortViewport) #modal.textSheet{padding-block:10px 6px}
+.mobile:where(.shortViewport) #modal.textSheet .dialogTop{padding-top:0;margin-bottom:2px}
+.mobile.shortViewport #modal.textSheet .dialogTop:before{top:-6px}
+.mobile.shortViewport #modal.textSheet .editHint{position:absolute;height:1px;clip-path:inset(50%)}
 .mobile:where(.shortViewport) #modal textarea.messageEdit{padding:4px 8px}
 .mobile.shortViewport #modal .messageEditActions{gap:3px}
 @container sheetScreen (height<230px){
@@ -1648,16 +1656,16 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
   .mobile .messageEditActions button{line-height:1.2}
 }
 /* The error footer must leave room for the focused retry. */
-.mobile.shortViewport #modal:has(.messageEdit,.sharePreview) #dialogTitle{line-height:1.2}
+.mobile.shortViewport #modal.textSheet #dialogTitle{line-height:1.2}
 .mobile.shortViewport #modal:has(.messageEdit):has(#dialogError:not(:empty)){padding-block:6px 2px}
 .mobile.shortViewport #modal:has(#dialogError:not(:empty)) #dialogBody:has(.messageEdit){gap:2px}
 .mobile.shortViewport #modal :is(.messageEditActions,.shareChoices) button{padding-block:6px;line-height:1.2}
-.mobile.shortViewport #modal:has(.messageEdit,.sharePreview) #dialogError:not(:empty){
+.mobile.shortViewport #modal.textSheet #dialogError:not(:empty){
   margin-top:2px;line-height:1.25;max-height:calc(var(--visible-height,100dvh) / 4)
 }
 @media(max-height:240px){
-  body:not(.mobile) #modal:has(.messageEdit,.sharePreview){padding-block:8px;max-height:96dvh}
-  body:not(.mobile) #modal:has(.messageEdit,.sharePreview) .dialogTop{margin-bottom:2px}
+  body:not(.mobile) #modal.textSheet{padding-block:8px;max-height:96dvh}
+  body:not(.mobile) #modal.textSheet .dialogTop{margin-bottom:2px}
 }
 .messageEditActions{gap:6px;justify-content:flex-start}
 .messageEditActions button{min-height:44px}
@@ -2434,4 +2442,51 @@ body:not(.mobile) #outlinePanel{
   .mobile.shortViewport #modal:has(#outlinePanel) #dialogTitle{height:1px;clip-path:inset(50%)}
   .mobile.shortViewport #outlinePanel .outlineSearch{margin-left:2px}
   .mobile.shortViewport .outlineSearch svg{display:none}
+}
+
+/* A WebView can resize only the visual viewport for the keyboard without
+   supporting container queries. Keep one row reachable in each scroll area. */
+@supports not (height:1dvh){
+  body.mobile{--visible-height:100vh;--sheet-limit:100vh}
+  .mobile #modal.toolSheet{--sheet-limit:83vh}
+}
+@supports not (container-type:size){
+  .mobile #footer{--draft-limit:clamp(32px,var(--visible-height,100vh) * .14,140px)}
+  .mobile.shortViewport main{overflow-y:auto}
+  .mobile.shortViewport #footer{
+    padding-block:2px;flex:none;max-height:max(108px,var(--visible-height,100vh) * .78);overflow:auto
+  }
+  .mobile.shortViewport #scroll{min-height:0}
+  .mobile #scroll:focus-within{min-height:56px}
+  .mobile #scroll:focus-within+.latestAnchor{visibility:hidden}
+  .mobile #decisions .decision :is(textarea,.choice,.answerError){scroll-margin-bottom:0}
+  /* Keep space for a field and its validation even as Submit loses focus. */
+  .mobile.shortViewport #decisions{margin-block:0;min-height:88px}
+  .mobile.shortViewport #banner{flex:none;max-height:1.3em;padding-block:0;line-height:1.3;overflow:auto}
+  @media(min-width:480px){
+    .mobile.shortViewport #composer.listening{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:8px}
+    .mobile.shortViewport #composer.listening :is(#attachments,#draftError){grid-column:1/-1}
+  }
+  .mobile.shortViewport #hearing{max-height:1.5em;margin-block:0 3px}
+
+  /* A pinned toolbar must never shrink search results to zero. */
+  .mobile #modal.fileBrowser #dialogBody{overflow-y:auto}
+  .mobile .fileScroll{min-height:68px}
+  .mobile.shortViewport .fileScopeHelp{display:none}
+  .mobile.shortViewport .fileToolbar{display:flex;gap:6px;align-items:center;padding:0}
+  .mobile.shortViewport .fileToolbar .wide{flex:none;width:auto;margin:0;padding-inline:8px}
+  .mobile.shortViewport .fileTrail{margin:0}
+
+  /* Keep the choices and the selected text above a panned keyboard. */
+  #modal pre.sharePreview{margin:4px 0;padding-block:6px;max-height:20vh}
+  .shareChoices{display:flex;gap:6px}
+  .shareChoices .wide{margin:0;flex:1;min-width:0;padding:4px;white-space:normal;overflow-wrap:anywhere}
+  .mobile #modal.textSheet #dialogBody{display:flex;flex-direction:column;gap:3px}
+  .mobile #modal textarea.messageEdit{max-height:52vh}
+  .mobile.shortViewport #modal:is(.manualPair,.textSheet){padding-block:5px 2px;max-height:var(--visible-height,100vh)}
+  .mobile.shortViewport #modal.textSheet .dialogTop{margin-bottom:0}
+  .mobile.shortViewport #modal textarea.messageEdit{min-height:32px;line-height:1.25;padding-block:2px}
+  .mobile.shortViewport #modal pre.sharePreview{min-height:1.4em;margin:0;padding-block:1px;line-height:1.2}
+  .mobile.shortViewport #modal.textSheet #dialogBody>p{line-height:1.25}
+  .mobile.shortViewport #modal:is(.manualPair,.textSheet) .dialogTop:before{top:-4px}
 }

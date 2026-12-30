@@ -104,7 +104,8 @@ const messageActions=(()=>{
     field.oninput=field.onselect=field.onkeyup=field.onmouseup=field.onselectionchange=sync;
     const bar=el("div",null,"row messageEditActions");
     bar.append(all,reset,copy);
-    sessionEditor(()=>true,"选择文本",el("p","修改不影响原消息。"),field,bar);
+    sessionEditor(()=>true,"选择文本",el("p","修改不影响原消息。","editHint"),field,bar);
+    $("modal").classList.add("textSheet");
     field.scrollTop=0;sync();
   }
 
@@ -219,6 +220,7 @@ const messageActions=(()=>{
     if(pdfOnly)intro.append(" 这条消息很长，可将全文分页分享为 PDF。");
     else if(text.length>1800||text.split("\n").length>60)intro.append(" 长消息建议使用 PDF，可自动分页。");
     sessionModal("分享这条消息",intro,preview,choices);
+    $("modal").classList.add("textSheet");
   }
   function printMessage(text){
     const page=el("pre",text,"printMessage");document.body.append(page);

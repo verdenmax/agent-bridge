@@ -32,6 +32,9 @@ const phone=(()=>{
     // A local transcript has the same lifetime as the editable text.
     const editable=!$("text").disabled;
     $("mic").hidden=!available;
+    // Reserve the text row for Stop only when three actions share two slots.
+    const runningAction=!$("stop").hidden||!$("redirect").hidden;
+    $("composer").classList.toggle("stackedActions",available&&!$("send").hidden&&runningAction);
     $("mic").disabled=!editable||locked;
     $("send").disabled||=!!dictation;
     $("redirect").disabled||=!!dictation;
