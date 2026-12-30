@@ -4316,6 +4316,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(save_scope).to_be_disabled()
         await pc.locator("#fileGrant").check()
         await expect(save_scope).to_be_enabled()
+        await pc.locator("#dialogBack").click()
+        await pc.locator("#choicePanel").get_by_text("继续编辑",exact=True).click()
+        await expect(pc.locator("#fileGrant")).to_be_checked()
         await pc.locator("#fileGrant").uncheck()
         await expect(save_scope).to_be_disabled()
         # Another owner window replaced the grant while this editor was open.
@@ -7999,10 +8002,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await check_quota_layout(page)
             # A still-open card must advance when the cache expires. A slow
             # replacement must not clear the previous value or duplicate its plan.
-            # Check and start in one browser turn. A timer between two
-            # Playwright calls can otherwise coalesce the test's refresh.
+            # Wait and start within one browser turn to avoid coalescing
+            # the simulated outage with an earlier in-flight refresh.
             await page.wait_for_function("""async ()=>{
-              if(refreshing)return false;
+              while(refreshing)await new Promise(requestAnimationFrame);
               const now=Date.now,call=rpc,body=$("dialogBody");
               let finish,offline=false,offlineReads=0,short=true;
               try{
@@ -9570,6 +9573,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.get_by_role("button",name="打开新任务").click()
         await expect(pc.locator("#text")).to_have_value("仅保留为新任务草稿")
         assert await pc.evaluate("current.session")==session
+        assert await pc.evaluate("id=>roster.some(row=>row.session===id)",session)
         await expect(search).to_have_value("分页任务")
         await expect(pc.locator(f'#roster [data-session="{session}"]')).to_have_count(0)
         await search.fill("")

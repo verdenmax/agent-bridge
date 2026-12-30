@@ -568,13 +568,14 @@ function back(){leaveDialog(modalBack||dismiss,modalBack?$("dialogBack"):$("clos
 function leaveDialog(leave,trigger){
   // A pending creation owns both the text and the project, even for an
   // empty task. Forced closes on a scope change never pass through here.
-  const prompt=$("prompt"),fields=$("dialogBody").querySelector(".taskDefaults,.taskSetup");
+  const prompt=$("prompt"),fields=$("dialogBody").querySelector(".taskDefaults,.taskSetup,.fileGrantOptions");
   if(!fields||fields.saving||$("startTask")?.hidden)return leave();
   const edited=prompt?.value.trim()&&prompt.value!==prompt.defaultValue;
   if(!edited&&!fields.changed?.())return leave();
   // Tapping Back may move focus to the button before this handler runs.
   // Keep subsequent typing in the last text field, including a manual path.
-  const field=!prompt?$("harness"):prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt;
+  const field=fields.resumeField?.()||(!prompt?$("harness"):
+    prompt.lastEditor?.isConnected&&!prompt.lastEditor.hidden?prompt.lastEditor:prompt);
   const {selectionStart,selectionEnd,selectionDirection}=field;
   const resume=()=>{
     if(!prompt&&field.matches(":disabled"))return $("dialogTitle").focus();
@@ -582,7 +583,7 @@ function leaveDialog(leave,trigger){
     if(prompt)field.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
   };
   pickers.actions(trigger,[[["rename","继续编辑",resume],["stop","放弃修改并退出",leave]]],
-    ()=>inDialog(field),prompt?"要放弃未保存的任务内容吗？":"要放弃未保存的默认设置吗？");
+    ()=>inDialog(field),fields.discardPrompt||(prompt?"要放弃未保存的任务内容吗？":"要放弃未保存的默认设置吗？"));
   guardRepeat($("choicePanel").querySelector(".danger"));
 }
 function presentDialog(dialog){
@@ -2340,8 +2341,12 @@ function showReceipt(out,r,onSettled,retry){
     const open=button("打开新任务","primary wide",async()=>{
       if(mobile)await readScope();
       if(!active())return;
-      const row=(await rpc("list")).find(item=>item.session===r.createdSession);
+      // Verify the binding and publish the same list to the sidebar.
+      // Opening a recovered draft must leave a way back after switching.
+      const verified=await refresh({writerCheck:true});
       if(!active())return;
+      if(!verified)throw Error(online?"任务列表已变化，请重新打开任务。":"OFFLINE");
+      const row=roster.find(item=>item.session===r.createdSession);
       if(!row)throw Error("STALE_BINDING");
       if(mobile&&!row.workspace)throw Error("STALE_GRANT");
       dismiss();
@@ -2747,10 +2752,11 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     // when the create acknowledgement arrives after the page is visible again.
     observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:""});
   }
-  if(row&&awaitingRoster()&&!document.hidden){
-    // Selecting a task invalidates the earlier list's selection guard.
-    refreshing=false;
-    refresh();
+  if(row&&createdAtRevision===undefined&&(awaitingRoster()||refreshing?.afterCreate)&&!document.hidden){
+    // Selecting a task cancels the previous list. Carry a pending grant
+    // check or newly created row into the replacement. The create caller
+    // itself always starts a fresh read immediately after select().
+    refresh({afterCreate:refreshing?.afterCreate});
   }
 }
 let observationRevision=0,rosterInterruptions=0;
@@ -2981,12 +2987,12 @@ function reconcileReviewer(row,binding=row){
   if(paused&&!binding.actions.some(a=>["steer","reviewer","send"].includes(a)))return;
   withdrawReviewer();
 }
-async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afterWatch=false}={}){
-  // A previous selection's list is already stale. It cannot complete a
-  // newly opened preview, so let that verification go ahead immediately.
-  const pending=refreshing?.client===agentClient&&(!(verifyScope||afterWatch)||refreshing.version===version);
+async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afterWatch=false,afterCreate=false}={}){
+  // Coalesce only reads that can still commit. Selecting a new task
+  // retires the old list before its promise has reached finally.
+  const pending=refreshing?.client===agentClient&&refreshing.version===version;
   if(document.hidden||mobile&&!target)return;
-  if(!writerCheck&&pending){
+  if(!writerCheck&&!afterCreate&&pending){
     if(afterWatch)refreshing.afterWatch=true;
     return;
   }
@@ -2994,7 +3000,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
   verifyScope=verifyScope||awaitingRoster();
   const initialWatch=watchSequence,initialScope=watchScopeRevision,initialView=snapshot;
   const noticedPending=noticeSession&&noticeSession===current?.session&&snapshot?.pending?.length;
-  const c=cycle,id=version,client=agentClient,request={client,version,read:++activityRead};
+  const c=cycle,id=version,client=agentClient,request={client,version,afterCreate,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
   refreshing=request;
@@ -3029,7 +3035,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
         // just the roster once before reporting an interrupted connection.
         if(!retryGrant)throw Error("STALE_GRANT");
         refreshing=false;
-        return refresh({writerCheck,verifyScope,retryGrant:false});
+        return refresh({writerCheck,verifyScope,afterCreate,retryGrant:false});
       }
       if(list.length&&!!list[0].workspace!==catalog.workspace)return;
     }
@@ -3045,8 +3051,9 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
     // can legitimately appear on the roster ahead of its watch.
     if(noticedPending&&noticeSession&&!snapshot?.pending?.length&&list.some(r=>r.session===noticeSession&&r.pending_count)){
       refreshing=false;
-      return refresh({writerCheck,verifyScope,retryGrant});
+      return refresh({writerCheck,verifyScope,afterCreate,retryGrant});
     }
+    request.afterCreate=false;
     if(mobile)computers.verified(list);
     if(unconfirmed.size||dispatching.size)observeReceiptThreads(list);
     // Another client can close a resumed binding after a rejected send.
@@ -3202,7 +3209,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       await recheckGrant();
       if(!stale()&&retryGrant){
         refreshing=false;
-        return refresh({writerCheck,verifyScope,retryGrant:false});
+        return refresh({writerCheck,verifyScope,afterCreate,retryGrant:false});
       }
     }
   }finally{if(refreshing===request){refreshing=false;tour.ready();}}
@@ -5820,11 +5827,12 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!open()){
         // Closing the editor stops the automatic first send, even if create succeeded.
         keepFirstDraft(row.session,text);
-        await refresh();return;
+      }else{
+        dismiss();select(row,{initialText:text,initialModels:options[row.engine],createdAtRevision:revision});
+        focusNewDraft(focusDraft,$("new"),$("create"));
       }
-      dismiss();select(row,{initialText:text,initialModels:options[row.engine],createdAtRevision:revision});
-      focusNewDraft(focusDraft,$("new"),$("create"));
-      await refresh();
+      // A list already in flight may predate the creation receipt.
+      await refresh({afterCreate:true});
     }
     const go=button(pending.textContent,"primary wide",async()=>{
       // A known outage must not turn a local draft into an uncertain write.

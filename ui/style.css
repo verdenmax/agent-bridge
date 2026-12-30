@@ -1882,6 +1882,7 @@ body:not(.mobile) .settingsGroup{margin:14px 0 0}
 body:not(.mobile) .settingsGroup h3{margin:0 5px 6px;font-size:13px;line-height:1.55;font-weight:500;color:var(--muted)}
 body:not(.mobile) .settingsGroup h3>span{display:flex;align-items:baseline;justify-content:space-between;gap:3px 12px;flex-wrap:wrap}
 #desktopMode{font-size:12px;overflow-wrap:anywhere;font-weight:400}
+@media(max-width:360px){body:not(.mobile) #desktopMode{flex-basis:100%}}
 body:not(.mobile) .settingsRows{background:var(--bg);border-radius:15px}
 body:not(.mobile) .settingsPage :is(.settingsItem,.settingSelect){
   display:flex;align-items:center;gap:12px;min-height:44px;padding:8px 14px;color:var(--ink);

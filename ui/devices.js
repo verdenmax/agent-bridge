@@ -587,6 +587,14 @@ const phoneAccess=(()=>{
         hidden_files:hidden.checked,preview_only:!exports.checked};
     }
     const before=json(config());
+    const modified=()=>before!==json(config())||decide.checked!==!!r.decide||sandbox.checked!==!!r.sandbox;
+    const unfinished=()=>files.checked&&!locations.hidden&&path.value.trim();
+    // The confirmation only guards a local edit. A submitted write keeps
+    // its existing receipt flow even when the owner leaves this screen.
+    options.changed=()=>!files.disabled&&(modified()||unfinished());
+    options.discardPrompt="要放弃未保存的设备权限修改吗？";
+    options.resumeField=()=>unfinished()?path:decide.checked!==!!r.decide?decide:
+      sandbox.checked!==!!r.sandbox?sandbox:files;
     const save=button("保存权限","primary wide",async()=>{
       if(!r.revision)throw Error("STALE_GRANT");
       const params={peer:r.peer,if_revision:r.revision,workspace:r.workspace,
@@ -614,8 +622,7 @@ const phoneAccess=(()=>{
       if(!locations.hidden&&path.disabled)warning.textContent+="已达 "+limit+" 个目录上限，请先移除一个再添加。";
       add.disabled=path.disabled||!!path.value.trim();
       insert.disabled=path.disabled||!path.value.trim();
-      save.disabled=files.checked&&!locations.hidden&&(!roots.length||!!path.value.trim())||
-        before===json(config())&&decide.checked===!!r.decide&&sandbox.checked===!!r.sandbox;
+      save.disabled=!modified()||files.checked&&!locations.hidden&&(!roots.length||!!path.value.trim());
     }
     for(const input of [files,decide,sandbox,hidden,exports])input.onchange=changed;
     mode.onchange=()=>{changed();if(mode.value==="machine")revealHint(mode,warning);};
