@@ -5187,6 +5187,9 @@ function applyScope(data,full=false,request=++scopeRead){
   tour.ready();
   return data;
 }
+function fillBaseModels(data,rows){
+  return {deferred_models:data.deferred_models.filter(h=>h!=="codex"),harnesses:{...data.harnesses,codex:rows}};
+}
 async function readCatalog(pending){
   // The console already knows the host capability. Old hosts and phone
   // clients keep the original full request, as does an explicit recheck.
@@ -5211,8 +5214,7 @@ async function readCatalog(pending){
   // base project's models. Carry forward just that newly completed list.
   if(deferred&&data.deferred_models?.includes("codex")&&catalog?.deferred_models?.includes("codex")===false&&
       grantKey(data)===grantKey(catalog)&&json(data.installations?.codex)===json(catalog.installations?.codex)){
-    data.harnesses.codex=catalog.harnesses.codex;
-    data.deferred_models=data.deferred_models.filter(h=>h!=="codex");
+    Object.assign(data,fillBaseModels(data,catalog.harnesses.codex));
   }
   const latest=applyScope(data,true,request);
   if(latest===data){catalogAt=performance.now();catalogDefaults=discovered;catalogAcp=acp;subagents();}
@@ -5565,11 +5567,21 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!force&&lookup?.key===key)return lookup.promise;
       cancelLookup();
       const controller=mobile?null:new AbortController();
-      const promise=projectCatalog(path,controller?.signal).finally(()=>{
-        if(lookup?.promise===promise)lookup=null;
+      const pending=lookup={key,path,controller};
+      const discover=()=>projectCatalog(path,controller?.signal);
+      pending.promise=discover().then(result=>{
+        // A global refresh can arrive while this project's older report is
+        // in transit. Resolve a conflict once, before exposing stale options.
+        if(lookup===pending&&h.value==="codex"&&pending.installations&&result.installations&&
+            json(pending.installations)!==json(result.installations)){
+          if(!online)throw Error("OFFLINE");
+          return discover();
+        }
+        return result;
+      }).finally(()=>{
+        if(lookup===pending)lookup=null;
       });
-      lookup={key,path,controller,promise};
-      return promise;
+      return pending.promise;
     }
     async function syncModels({editing=false,force=false,settle=false}={}){
       const request=++read,saved=preferred();
@@ -5613,9 +5625,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(base){
             // The project probe is not an authorization or defaults refresh.
             // Only fill this discovery's missing list for its own project.
-            const filled={deferred_models:data.deferred_models.filter(h=>h!=="codex"),
-              harnesses:{...data.harnesses,codex:result.harnesses.codex}};
-            if(catalogAt!==null&&catalog.harnesses===data.harnesses)catalog={...catalog,...filled};
+            const filled=fillBaseModels(data,result.harnesses.codex);
+            if(catalogAt!==null&&catalog.harnesses===data.harnesses&&
+               json(catalog.installations?.codex)===json(result.installations?.codex))catalog={...catalog,...filled};
             data={...data,...filled};
           }else scoped=result;
           if(invalid===projectInput()&&$("dialogError").textContent===projectError){
@@ -5842,6 +5854,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!open()||form.disabled||fields.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
       checkConflict(latest);
       if(latest===data)return;
+      if(lookup)lookup.installations=latest.installations;
+      const base=h.value==="codex"&&!differentProject();
+      // A deferred response did not inspect this model list. Preserve a
+      // warm base picker only in this form, never in the next discovery.
+      if(base&&!data.deferred_models?.includes("codex")&&latest.deferred_models?.includes("codex")&&
+          data.model_project===latest.model_project&&json(installed?.codex)===json(latest.installations?.codex))
+        latest={...latest,...fillBaseModels(latest,data.harnesses.codex)};
       const completed=data.deferred_models?.includes("codex")&&!latest.deferred_models?.includes("codex");
       if(!completed&&json([data.harnesses,installed])===json([latest.harnesses,latest.installations])){
         data=latest;return;
@@ -5852,13 +5871,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const codexChanged=installed?.codex?.selected!==latest.installations?.codex?.selected;
       data=latest;installed=data.installations;
       if(codexChanged)scoped=null;
-      const ready=completed&&!differentProject();
-      if(ready)cancelLookup();
+      const ready=completed&&base;
+      if(completed&&lookup?.path===data.project)cancelLookup();
       if(probe&&!ready){
         // A collapsed picker or an unfinished path has no project reply
         // coming. Apply a missing CLI immediately without starting a probe.
         if((probe==="deferred"||probe==="editing")&&installed?.codex&&!installed.codex.selected)
           syncModels();
+        else if(installsChanged)updateAction();
         return;
       }
       // An open picker owns its rows. Another engine's update must not

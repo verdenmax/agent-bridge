@@ -1039,6 +1039,37 @@ async def check_project_models(b,link,browser):
         await expect(page.locator("#taskPicker")).to_be_visible()
         assert [r.get("project") for r in requests]==[None,str(other),None],requests
         await page.locator("#close").click()
+        # Reverse the order. The global check sees an uninstall while the
+        # project's old list is still in flight. Retire it before enabling Create.
+        requests.clear()
+        captured,deliver=asyncio.Event(),asyncio.Event()
+        async def hold_project(route):
+            if captured.is_set() or route.request.post_data_json.get("project")!=str(other):
+                return await route.fallback()
+            reply=await route.fetch()
+            captured.set()
+            await deliver.wait()
+            await route.fulfill(response=reply)
+        await page.route("**/rpc",hold_project)
+        try:
+            async with hold_background_catalog(page):
+                await page.locator("#new").click()
+                await page.locator(".taskOptions summary").click()
+                await asyncio.wait_for(captured.wait(),6)
+                codex.rename(removed)
+            await page.wait_for_function("()=>!catalogRequest")
+            assert await page.locator("#startTask").is_disabled()
+            deliver.set()
+            await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
+            await expect(page.locator("#taskPicker")).to_be_hidden()
+            await expect(page.locator("#startTask")).to_be_disabled()
+            assert [r.get("project") for r in requests]==[None,str(other),str(other)],requests
+        finally:
+            deliver.set()
+            await page.unroute("**/rpc",hold_project)
+            if removed.exists():removed.rename(codex)
+        await page.locator("#close").click()
+        await page.evaluate("loadCatalog()")
         # Opening a log must not probe its CLI or borrow the startup project's models.
         requests.clear()
         await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
@@ -3170,6 +3201,20 @@ async def check_acp_history(b, link, browser):
             await expect(page.locator("#taskModel")).to_have_value("b")
         assert probes.read_text().splitlines()==["model/list"]
         await page.locator("#close").click()
+        # A deferred refresh has no new Codex models. Keep the open picker
+        # and do not probe again just to recover the same base list.
+        async with hold_background_catalog(page):
+            await page.locator("#new").click()
+            await page.locator(".taskOptions summary").click()
+            await page.locator("#harness").select_option("codex")
+            await page.locator("#taskPicker").click()
+            item=page.locator('#choicePanel [data-model="gpt-5.5"]')
+            await item.focus()
+        await page.wait_for_function("()=>!catalogRequest")
+        await expect(item).to_be_focused()
+        assert probes.read_text().splitlines()==["model/list"]
+        await page.keyboard.press("Escape")
+        await page.locator("#close").click()
         await page.locator(f'[data-session="{key}"]:visible').first.click()
         await expect(page.locator("#writerMessage")).to_contain_text("Antigravity")
         await expect(page.locator("#forkWriter")).to_be_visible()
@@ -3260,6 +3305,22 @@ async def check_acp_history(b, link, browser):
         await page.locator("#stop").press("Enter")
         await expect(page.locator("#draftError")).to_contain_text("权限按钮重新确认")
         assert (await b.call("history",active))["stop_reason"]=="cancelled"
+        # A different client choosing Codex completes its catalog. The
+        # Claude aliases in this editor have not changed.
+        await page.evaluate("loadCatalog()")
+        async with hold_background_catalog(page):
+            await page.locator("#new").click()
+            await page.locator(".taskOptions summary").click()
+            await page.locator("#harness").select_option("claude")
+            await page.locator("#taskPicker").click()
+            item=page.locator('#choicePanel [data-model="haiku"]')
+            await item.focus()
+            await b.call("configure","codex")
+        await page.wait_for_function("()=>!catalogRequest&&catalog.defaults.harness==='codex'")
+        await expect(item).to_be_focused()
+        await item.click()
+        await expect(page.locator("#taskModel")).to_have_value("haiku")
+        await page.locator("#close").click()
     finally:
         await page.close()
 
