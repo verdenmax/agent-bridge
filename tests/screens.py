@@ -423,6 +423,26 @@ async def check_nested_return(page,mobile):
         await page.evaluate("()=>{leafCheck.restore();delete window.leafCheck}")
 
 
+async def check_tool_expand(page):
+    """A pointer opening a long group must see its first step."""
+    await page.evaluate("""()=>{
+      const steps=Array.from({length:48},(_,i)=>({kind:"tool",id:"read"+i,name:"read",status:"done"}));
+      draw({events:[...steps,{role:"assistant",text:"done"}]});end();
+    }""")
+    try:
+        header=page.locator("#messages .steps>summary")
+        await header.click()
+        assert await header.evaluate("""summary=>{
+          const view=$("scroll");
+          // A scrollbar can trigger resize before the toggle event retires
+          // the previous follow state. Exercise that ordering on overlays too.
+          reflowReader(view,{...pages,following:true});
+          return summary.parentElement.open&&visibleWithin(summary,view)&&!atTail(view);
+        }""")
+    finally:
+        await page.evaluate("draw(snapshot)")
+
+
 async def check_spawn_return(page):
     # The parent completes while the child owns focus. Back must still reveal
     # the original tool even though its group has just been folded.
@@ -4895,6 +4915,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#agents .agentRow")).to_be_in_viewport(ratio=1)
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#agentToggle")).to_be_focused()
+        await check_tool_expand(pc)
         await check_spawn_return(pc)
         # Closing computer files after a resize must leave a visible keyboard target.
         await pc.locator("#computerFiles").press("Enter")
@@ -8797,6 +8818,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#agentClose").click()
         assert await app.evaluate("bridgeBack()")
         await expect(app.locator("#agents")).to_be_hidden()
+        await check_tool_expand(app)
         await check_spawn_return(app)
         # The history view has no live capabilities of its own. Reconcile
         # independent file and approval revocation while the preview is open.

@@ -1231,7 +1231,10 @@ function reflowReader(view,state){
   // An approval can move the editor into the transcript before the keyboard
   // opens. Keep the answer in view even if the reader was following the tail.
   const field=document.activeElement;
-  if(view.contains(field)&&(field.closest(".answerField")||field.matches("summary:focus-visible"))){
+  // Opening a group can add a scrollbar before toggle runs. Respect the
+  // pointer's summary while visible, but never pull it back after scrolling.
+  if(view.contains(field)&&(field.closest(".answerField")||field.matches("summary:focus-visible")||
+     field.matches("details[open]>summary")&&visibleWithin(field,view))){
     // A user may have scrolled away without dismissing the keyboard.
     const top=view.getBoundingClientRect().top,r=field.getBoundingClientRect();
     if(state.following||r.bottom>top&&r.top<top+state.height){
