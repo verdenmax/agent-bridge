@@ -1736,7 +1736,11 @@ function draw(view,settled){
   const out=messageNodes(events,{...view,prompt,question:q},{container,replies,afterRows,liveWindow:true});
   if(view.readFailed){
     const row=current;
-    out.push(button("读取会话失败，点击重试","border earlier",()=>openTask(row)));
+    const retry=button("读取会话失败，点击重试","border earlier",()=>{
+      if(pagingFocus(retry,$("scroll")))$("scroll").focus({preventScroll:true});
+      return openTask(row);
+    });
+    out.push(retry);
   }else if(!events.length&&!snapshot?.active_turn&&view.before==null&&!pages.paging)out.push(el("p",current.state==="history"?"没有可显示的消息":"想让 "+names[current.engine]+" 做什么？","center welcomePrompt"));
   pageControl();
   if(displaced)appendRows(displaced);
