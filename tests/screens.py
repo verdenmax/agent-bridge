@@ -1661,6 +1661,12 @@ async def check_composer(page):
         // the active draft. Restoring watch must not replay Enter.
         {
           const draft=$("text");
+          // The system picker can return before the first keystroke.
+          write("");draft.blur();
+          await tick(watch,Error("OFFLINE"));
+          if(draft.disabled||!$("send").disabled||!$("stop").disabled||selected[0]!==file)
+            throw Error("offline attachment draft locked typing or enabled a command");
+          write("original");await tick(watch,{snapshot});
           draft.focus();draft.setSelectionRange(1,3);
           await tick(watch,Error("OFFLINE"));
           if(document.activeElement!==draft||draft.disabled||!$("send").disabled||!$("stop").disabled)

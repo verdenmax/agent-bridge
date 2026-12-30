@@ -1707,7 +1707,7 @@ function interruptedDraft(error){
   // Clicking Send clears the field before a refusal can restore the text.
   const sent=attempts.get(current?.session);
   const editing=mobile||box===document.activeElement||typingOffline===version||!!box.value||
-    sent?.outgoing&&!sent.accepted&&!sent.followup;
+    selected.length||fileCheck||$("picker").onchange||sent?.outgoing&&!sent.accepted&&!sent.followup;
   typingOffline=!box.disabled&&editing&&(checking||connectionInterrupted(error))?version:null;
 }
 function controls(){
@@ -3138,7 +3138,7 @@ function pasteMessage(e){
   if(!data)return;
   if(box===$("text")&&data.files.length&&has("upload")){
     e.preventDefault();
-    if(!sessionReady())return;
+    if(!sessionReady())return flash("附件未添加，请在会话恢复后重新粘贴。");
     addLocalFiles(data.files);
     return;
   }
