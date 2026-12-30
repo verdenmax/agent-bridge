@@ -361,15 +361,17 @@ async def preview_contract(pc,app,device,capture):
         def observe(request):
             if "invalid.example" in request.url:requested.append(request.url)
         page.on("request",observe)
-        await page.evaluate("""data=>{
-          const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],"说明.zip",{type:"application/zip"});
-          // Fail just the first directory lookup on this synthetic file.
-          local.slice=function(start,end){
-            if(start!==this.size-22)return File.prototype.slice.call(this,start,end);
-            delete this.slice;throw Error("OFFLINE");
-          };
-          return addLocalFiles([local]);
-        }""",base64.b64encode(packed).decode())
+        async def interrupt_directory(name,data,mime=""):
+            await page.evaluate("""([name,data,type])=>{
+              const local=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],name,{type});
+              // Fail just the first directory lookup on this synthetic file.
+              local.slice=function(start,end){
+                if(start!==this.size-22)return File.prototype.slice.call(this,start,end);
+                delete this.slice;throw Error("OFFLINE");
+              };
+              return addLocalFiles([local]);
+            }""",[name,base64.b64encode(data).decode(),mime])
+        await interrupt_directory("说明.zip",packed,"application/zip")
         # A second tap at the same point cannot enter the newly visible directory.
         retry=popup.get_by_role("button",name="重试")
         box=await retry.bounding_box()
@@ -723,13 +725,18 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制正文")
         assert await copied()=="项目清单\n数量\t8 <img>"
         await close.click()
-        await show("计划.pptx",slides.getvalue())
+        await interrupt_directory("计划.pptx",slides.getvalue())
+        await expect(popup.locator(".unavailable")).to_have_text("暂时连不上电脑")
+        await retry.click()
         await expect(popup.locator(".slidePaper")).to_have_text("计划 2")
         await expect(popup.locator(".archiveRow")).to_have_count(0)
         await popup.get_by_role("button",name="下一页",exact=True).click()
         await expect(popup.locator(".slidePaper")).to_have_text("计划 1")
         await copy("复制本页文字")
         assert await copied()=="计划 1"
+        await popup.get_by_role("button",name="上一页",exact=True).press("Enter")
+        await expect(popup.locator(".slidePaper")).to_have_text("计划 2")
+        await expect(popup.get_by_label("幻灯片页码")).to_be_focused()
         await close.click()
         site=io.BytesIO()
         with zipfile.ZipFile(site,"w",zipfile.ZIP_DEFLATED) as out:

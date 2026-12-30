@@ -205,15 +205,21 @@ const officePreview=(()=>{
     const doc=await open(source,name,signal,true);
     return doc.page?(await doc.page(0,signal,true)).text:doc.text;
   }
-  async function mount({view,source,name,signal,copy,openHint,report,showPages}){
+  async function mount({view,source,name,archive,signal,copy,openHint,report,showPages}){
     const wait=el("p","正在读取文档…","previewWait");
     wait.setAttribute("role","status");view.append(wait);
     let doc;
     const fail=e=>{
       if(signal.aborted)return;
-      const reason=e.message==="FILE_CHANGED"||e.message==="DENIED"||connectionInterrupted(e)?failure(e):
-        legacy.test(name)?"无法提取旧版 Office 文本。支持未加密的常用 97–2003 文档，最大 16 MiB。":"无法预览此文档或内容超过预览上限。";
-      view.replaceChildren(el("p",reason+openHint,"unavailable"));
+      const interrupted=connectionInterrupted(e);
+      const reason=e.message==="FILE_CHANGED"||e.message==="DENIED"||interrupted?failure(e):
+        (legacy.test(name)?"无法提取旧版 Office 文本。支持未加密的常用 97–2003 文档，最大 16 MiB。":"无法预览此文档或内容超过预览上限。")+openHint;
+      if(view.contains(document.activeElement))$("fileClose").focus({preventScroll:true});
+      view.replaceChildren(el("p",reason,"unavailable"));
+      if(interrupted&&archive){
+        view.append(button("重试","border",archive.reopen));
+        archive.offerCopy(view);
+      }
     };
     if(source?.pages){
       wait.textContent="正在生成页面…";
@@ -253,7 +259,7 @@ const officePreview=(()=>{
     select.onchange=()=>go(Number(select.value));
     bar.append(prev,select,next,el("small",legacy.test(name)?"仅文字":"简化排版"));
     view.append(bar,holder);
-    let index=0,active,current,reading=legacy.test(name);
+    let index=0,active,current,clearError,reading=legacy.test(name);
     if(!reading)$("previewTools").prepend(mode);
     signal.addEventListener("abort",()=>active?.abort(),{once:true});
     function show(){
@@ -265,7 +271,12 @@ const officePreview=(()=>{
     }
     async function go(n){
       if(signal.aborted||n<0||n>=doc.count)return;
-      active?.abort();
+      active?.abort();clearError?.();
+      // Keep keyboard navigation in the page controls when Retry disappears
+      // or an arrow becomes disabled at the first or last slide.
+      const focus=document.activeElement;
+      if(holder.contains(focus)||focus===prev&&n===0||focus===next&&n===doc.count-1)
+        select.focus({preventScroll:true});
       const ctl=active=new AbortController();
       index=n;current=null;select.value=String(n);prev.disabled=n===0;next.disabled=n===doc.count-1;
       mode.disabled=true;copy("复制本页文字");holder.replaceChildren(wait);
@@ -278,8 +289,10 @@ const officePreview=(()=>{
       }catch(e){
         if(ctl.signal.aborted)return;
         if(e.message==="FILE_CHANGED"||e.message==="DENIED"){current=null;copy("");mode.remove();fail(e);return;}
-        if(current){report(failure(e),e);return;}
-        holder.replaceChildren(el("p","此页暂时无法预览。","unavailable"),button("重试","border",()=>go(n)));
+        if(current){clearError=report(failure(e),e);return;}
+        const interrupted=connectionInterrupted(e);
+        holder.replaceChildren(el("p",interrupted?failure(e):"此页暂时无法预览。","unavailable"),button("重试","border",()=>go(n)));
+        if(interrupted)archive?.offerCopy(holder);
       }
     }
     await go(0);
