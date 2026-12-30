@@ -264,8 +264,11 @@ for line in sys.stdin:
             continue
         if text in ("form","private-form","cancel-form"):
             field="password" if text=="private-form" else "color"
+            fields={field:dict(type="string",enum=["red","blue"]),
+                    "count":dict(type="integer",minimum=1,maximum=3),
+                    "weight":dict(type="number",minimum=-1.5)}
             output(id=911,method="elicitation/create",params=dict(sessionId=sid,mode="form",message="Choose",
-                requestedSchema=dict(type="object",properties={field:dict(type="string",enum=["red","blue"])},required=[field])))
+                requestedSchema=dict(type="object",properties=fields,required=[field,"count"])))
             continue
         if mode=="legacy-mode":
             event("config_option_update",configOptions=config())
@@ -322,7 +325,7 @@ for line in sys.stdin:
     elif key==911:
         assert req["jsonrpc"]=="2.0"
         if text=="form":
-            assert req["result"]==dict(action="accept",content=dict(color="blue"))
+            assert req["result"]==dict(action="accept",content=dict(color="blue",count=2,weight=-1.5))
         else:
             assert req["result"]==dict(action="cancel")
         event("agent_message_chunk",content=dict(text="form closed"))

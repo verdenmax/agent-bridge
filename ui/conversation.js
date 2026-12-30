@@ -2079,6 +2079,20 @@ function lastReplyEvent(events){
 }
 const latestFollowup=events=>lastReplyEvent(events)?.followup;
 function answerLimit(item,array){
+  if(item.answerType==="integer"||item.answerType==="number"){
+    const integer=item.answerType==="integer";
+    const min=Number.isFinite(item.minimum)?item.minimum:-Infinity;
+    const max=Number.isFinite(item.maximum)?item.maximum:Infinity;
+    const range=Number.isFinite(min)?Number.isFinite(max)?" "+min+" 至 "+max+" 之间的":"不小于 "+min+" 的":
+      Number.isFinite(max)?"不大于 "+max+" 的":"";
+    const hint="填写"+range+(integer?"整数":"数字");
+    // Keep the original digits for the host. A numeric keypad can omit the minus sign.
+    return {hint,inputMode:min>=0?(integer?"numeric":"decimal"):"text",valid:raw=>{
+      let n;
+      try{n=JSON.parse(raw);}catch{return false;}
+      return Number.isFinite(n)&&n>=min&&n<=max&&(!integer||/^-?\d+$/.test(raw));
+    }};
+  }
   const limit=n=>Number.isSafeInteger(n)&&n>=0?n:null;
   const min=limit(array?item.minItems:item.minLength)||0,max=limit(array?item.maxItems:item.maxLength);
   if(!min&&max===null)return;
@@ -2126,17 +2140,21 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     const body=el("div",null,"answerField");
     parent.append(body);
     const array=item.array&&item.options?.length;
-    const input=el(array?"input":"textarea");
-    if(array){
+    // Native form enums accept only their option values. Suggested answers
+    // in open questions (and older hosts) still have a free-text editor.
+    const single=blocking&&item.options?.length&&["boolean","string"].includes(item.answerType);
+    const input=el(array||single?"input":"textarea");
+    if(array||single){
       input.type="hidden";
-      if(!item.optional)input.value="[]";
+      if(array&&!item.optional)input.value="[]";
     }else{
       input.rows=1;input.placeholder=item.optional?"可选":"输入回答";
-      input.required=blocking&&!item.optional;
     }
+    input.required=blocking&&!item.optional&&!array;
     input.setAttribute("aria-label",item.question);
     const limit=blocking&&answerLimit(item,array);
-    const hint=limit?.hint||(item.multiSelect?"可多选":"");
+    if(limit?.inputMode)input.inputMode=limit.inputMode;
+    const hint=single?(item.optional?"再次选择可取消":"单选"):limit?.hint||(item.multiSelect?"可多选":"");
     const title=hint?item.question+"（"+(item.optional?"选填，":"")+hint+"）":item.question;
     if(item.options?.length){
       body.setAttribute("role","group");
@@ -2147,6 +2165,7 @@ function questionFields(parent,questions,changed,{blocking=false}={}){
     const previous=saved?.[answers.length],picked=new Set(previous?.picked),choices=[];
     if(limit)input.limitIssue=()=>{
       if(item.optional&&!input.value.trim())return false;
+      if(limit.valid)return !limit.valid(input.value.trim())&&limit.hint;
       const count=array?picked.size:[...input.value].length;
       return (count<limit.min||limit.max!==null&&count>limit.max)&&limit.hint;
     };
@@ -2251,7 +2270,9 @@ function syncReply(r){
   if(current?.session!==r.session)return;
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
-  const restore=answerAnchor(),editable=r.editable||["BAD_DECISION","BAD_INPUT"].includes(r.rejection);
+  // A full writer queue rejects before dispatch. A busy status lookup,
+  // however, says nothing about delivery of the original decision.
+  const restore=answerAnchor(),editable=r.editable||!r.check&&["BAD_DECISION","BAD_INPUT","BUSY"].includes(r.rejection);
   // A long form can end at the bottom of the viewport. Follow its error
   // or status action only while the user is still looking at that request.
   const report=card.querySelector(".replyStatus"),focus=document.activeElement;

@@ -1851,6 +1851,21 @@ async def check_composer(page):
         {
           const savedGrant=catalog,first={kind:"approval",title:"Read",request:"first"};
           catalog={...catalog,decide:true};
+          const queued={kind:"question",title:"Color",request:"queue",questions:[{question:"Color"}]};
+          snapshot={events:[],active_turn:"turn",pending:[queued]};draw(snapshot);controls();
+          const field=$("decisions").querySelector("textarea"),submit=$("decisions").querySelector(".primary");
+          field.value="blue";calls.length=0;
+          response=Error("BUSY");
+          await submit.onclick({detail:0});
+          if(field.disabled||field.value!=="blue"||submit.disabled||calls.length!==1)
+            throw Error("queue refusal lost or replayed a decision");
+          response={state:"unknown"};
+          await submit.onclick({detail:0});
+          const pending=[...unconfirmed].find(r=>r.request===queued.request);
+          response=Error("BUSY");await checkReceipt(pending);
+          if(!pending.check||!field.disabled||!submit.disabled||calls.filter(c=>c.op==="resolve").length!==2)
+            throw Error("busy status check unlocked an uncertain decision");
+          response={state:"submitted"};await checkReceipt(pending);
           for(const state of ["submitted","unknown",null]){
             snapshot={events:[],active_turn:"turn",pending:[first]};draw(snapshot);
             response=state?{state}:{};
@@ -1987,6 +2002,32 @@ async def check_composer(page):
           if(acted.length!==4)throw Error("too many choices were submitted");
           two.click();submit.click();
           if(acted.at(-1)!=="tags"||card.querySelector(".answerError"))throw Error("optional group blocked valid correction");
+          // Only forms have strict choices. The same chips in an open
+          // question must still allow a custom answer.
+          const city={question:"City",options:[{label:"上海",value:"sh"}]};
+          const questions=[{...city,answerType:"string"},
+            {question:"Add",answerType:"boolean",optional:true,options:[{label:"是",value:"true"},{label:"否",value:"false"}]},
+            {question:"Count",answerType:"integer",minimum:1,maximum:3},
+            {question:"Cost",answerType:"number",minimum:-1.5,optional:true},city];
+          draw({...snapshot,pending:[{kind:"question",request:"form",title:"Order",questions}]});
+          const order=box.querySelector('[data-request="form"]'),confirm=order.querySelector(".primary");
+          const [place,yes,no]=order.querySelectorAll(".choice");
+          const [count,cost,custom]=order.querySelectorAll("textarea");
+          let sent;
+          resolveDecision=(_,q,decision,values)=>sent=values;
+          count.value="2";custom.value="其他";confirm.click();
+          if(sent||document.activeElement!==place||!count.closest(".answerField").textContent.includes("整数"))
+            throw Error("strict choice exposed internal value or did not require selection");
+          place.click();yes.click();yes.click();
+          for(const invalid of ["4","1.5",'"2"']){
+            count.value=invalid;confirm.click();
+            if(sent||document.activeElement!==count||!order.querySelector(".answerError")?.textContent.includes("1 至 3"))
+              throw Error("invalid integer did not expose its allowed range");
+          }
+          count.value="2";confirm.click();
+          if(json(sent)!==json(["sh","","2","","其他"]))throw Error("optional choice did not clear");
+          no.click();cost.value="-1.5";confirm.click();
+          if(json(sent)!==json(["sh","false","2","-1.5","其他"]))throw Error("typed form answers changed");
         }finally{resolveDecision=original;}
         editing.focus();
         draw({...snapshot,events:[event,{kind:"text",role:"assistant",text:"more"}]});

@@ -1216,7 +1216,10 @@ async def acp_question(b,remote,key):
     view=await b.until(key,lambda s:s.get("pending"))
     turn=view["active_turn"]
     question,=view["pending"]
-    assert question["kind"]=="question" and question["questions"][0]["id"]=="color"
+    color,count,weight=question["questions"]
+    assert question["kind"]=="question" and color["id"]=="color" and color["answerType"]=="string"
+    assert count["answerType"]=="integer" and (count["minimum"],count["maximum"])==(1,3)
+    assert weight["answerType"]=="number" and weight["minimum"]==-1.5 and weight["optional"]
     assert "steer" in next(r for r in await remote("list") if r["session"]==key)["actions"]
     assert (await remote("steer",key,"old","steering","--id","stale"))["detail"]=="STALE_TURN"
     op=("steer",key,turn,"steering","--id","steer-form")
@@ -1226,9 +1229,12 @@ async def acp_question(b,remote,key):
     assert update["active_turn"]==turn and update["pending"]==view["pending"]
     part,=(await remote("stream",key))["parts"]
     assert part["text"]=="steered" and part["turn"]==turn and update["events"][-1]["streaming"]
-    resolve=("resolve",key,question["request"],"answer","--answer")
-    assert (await remote(*resolve,"invalid","--id","invalid"))["detail"]=="BAD_DECISION"
-    assert (await remote(*resolve,"blue","--id","blue"))["state"]=="submitted"
+    async def answer(color,count,id):
+        return await remote("resolve",key,question["request"],"answer","--answer",color,
+                            "--answer",count,"--answer=-1.5","--id",id)
+    assert (await answer("invalid","2","invalid"))["detail"]=="BAD_DECISION"
+    assert (await answer("blue","4","out-of-range"))["detail"]=="BAD_DECISION"
+    assert (await answer("blue","2","blue"))["state"]=="submitted"
     done=await b.until(key,lambda s:not s["active_turn"] and "form closed" in str(s))
     assert done["events"][-1]["message_ref"]==part["message_ref"]
     assert not (await remote("stream",key))["parts"]
