@@ -1,5 +1,6 @@
 """OS boundary fixtures only. Existing Host + native transport stay live in screens.py."""
 import asyncio
+import json
 import re
 from playwright.async_api import expect
 
@@ -64,6 +65,7 @@ class Device:
         self.scope_reads = 0
         self.scope_offline = False
         self.list_offline = False
+        self.pair_poll_offline = False
         self.lost_send = None
         self.tour_offers = 0
 
@@ -81,7 +83,9 @@ class Device:
         if action=="fileCache":return self.copies.call(req)
         body=req.get("body",{})
         if body.get("scope_only"):self.scope_reads+=1
-        if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
+        if ((body.get("scope_only") and self.scope_offline) or
+                (body.get("op")=="list" and self.list_offline) or
+                (body.get("op")=="pair_poll" and self.pair_poll_offline)):
             return {"ok":False,"error":"OFFLINE"}
         if body.get("scope_only") and self.scope_gate:
             await asyncio.wait_for(self.scope_gate.wait(),15)
@@ -739,7 +743,16 @@ class Device:
         # A full catalog can arrive before the first roster's grant check.
         self.scope_gate=asyncio.Event()
         try:
-            await other.get_by_text("确认连接",exact=True).click()
+            self.save_gate=asyncio.Event()
+            try:
+                await other.get_by_text("确认连接",exact=True).click()
+                await expect(page.locator("#welcomeText [role=status]")).to_contain_text("正在保存配对信息")
+                await expect(page.locator("#paste")).to_be_hidden()
+                await expect(page.locator("#digits")).to_be_hidden()
+                assert await page.evaluate("bridgeBack()&&bridgeBack()")
+            finally:
+                self.save_gate.set()
+                self.save_gate=None
             await page.locator("#switcher").wait_for()
             await page.wait_for_function("()=>catalog&&!catalogRequest")
             await expect(page.locator("#live")).to_have_text("同步中")
@@ -908,6 +921,41 @@ class Device:
         await page.locator("#switcher").click()
         await expect(page.locator("#dialogTitle")).to_have_text(re.compile("^"+re.escape(second[:6])+".*工作电脑"))
         await page.locator("#close").click()
+        await self.retry_pairing(other)
+
+    async def retry_pairing(self,other):
+        page=self.page
+        await self.device_menu()
+        await page.get_by_text("添加电脑",exact=True).click()
+        await page.locator("#paste").click()
+        field=page.locator("#pairInput")
+        submit=page.get_by_text("连接",exact=True)
+        ticket=await other.evaluate("async()=>(await rpc('pair_start',{workspace:true})).ticket")
+        # Keep the original text when only the native address parser detects
+        # the error. The corrected ticket should still be usable.
+        bad=json.dumps(dict(ticket,to=dict(ticket["to"],addrs=[None])))
+        await field.fill(bad)
+        await submit.click()
+        await expect(page.locator("#dialogError")).to_contain_text("复制配对信息")
+        await expect(field).to_be_focused()
+        assert await field.input_value()==bad
+        await field.fill(json.dumps(ticket))
+        await expect(page.locator("#dialogError")).to_be_empty()
+        self.pair_poll_offline=True
+        try:
+            await submit.click()
+            await page.locator("#digits").wait_for()
+            await expect(field).to_have_count(0)
+            await expect(page.locator("#welcomeText [role=status]")).to_contain_text("正在重新查询")
+            await expect(page.locator("#welcomeText")).to_contain_text("重新配对会清除")
+            await expect(page.locator("#digits")).to_have_accessible_description(re.compile("重新配对会清除"))
+            await page.keyboard.press("Escape")
+            await page.locator("#scan").wait_for()
+        finally:
+            self.pair_poll_offline=False
+        await page.locator("#savedDevices").click()
+        await page.locator(".deviceSelect").last.click()
+        await page.locator("#switcher").wait_for()
 
     async def offline_switch(self, store):
         page=self.page

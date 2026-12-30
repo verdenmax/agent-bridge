@@ -4596,7 +4596,8 @@ function landing(error=""){
   pairingControls(false);
   $("welcomeText").textContent="在电脑上点「配对手机」，再扫描二维码";
   $("savedDevices").hidden=!computers.hasEntries();
-  $("scan").hidden=false;$("paste").querySelector("span").textContent="粘贴配对信息";$("welcomeError").textContent=error;
+  $("scan").hidden=$("paste").hidden=false;
+  $("paste").querySelector("span").textContent="粘贴配对信息";$("welcomeError").textContent=error;
   revealPairingError();
 }
 // An abandoned target can still own queued native dials. Wait for their reset
@@ -4687,7 +4688,7 @@ function pairTicket(raw){
   }else if(data.service!==undefined||data.entry!==undefined)throw Error("BAD_TICKET");
   return data;
 }
-async function connect(data){
+async function connect(data,manualInput){
   const seq=++pairGeneration;
   try{
     const {to,v,token,relay}=data;
@@ -4707,16 +4708,21 @@ async function connect(data){
     });
     pairingRequest={token,claim};
     const reply=await claim;
+    manualInput=null;
     if(seq!==pairGeneration)return;
     const code=reply?.code;
     if(typeof code!=="string"||!/^\d{6}$/.test(code))return withdrawPairing(reason);
     $("welcomeTitle").textContent="在电脑上确认";
-    const help=computers.known(to.id)?"请核对数字。重新配对会清除手机上与这台电脑相关的草稿、待核对回执和离线记录。":
-      "请核对两边的数字，并在电脑上选择权限。";
+    // The computer can still approve while the phone retries a lost poll.
+    const known=computers.known(to.id);
+    const warning=el("span",known?"重新配对会清除手机上与这台电脑相关的草稿、待核对回执和离线记录。":"");
+    const help=known?"请核对数字。":"请核对两边的数字，并在电脑上选择权限。";
     const prompt=el("span",help),label=localPhoneLabel();
+    prompt.setAttribute("role","status");
     // Reserve a real line at the user's text scale before the ID arrives.
     label.append(el("br"));
-    $("welcomeText").replaceChildren(prompt,label);
+    $("welcomeText").replaceChildren(prompt,warning,label);
+    $("digits").setAttribute("aria-describedby","welcomeText");
     $("digits").textContent=code;$("digits").hidden=false;
     // Keep Cancel nearby when possible, prioritizing the six-digit code.
     $("paste").scrollIntoView({block:"nearest"});
@@ -4733,16 +4739,17 @@ async function connect(data){
       catch(e){
         if(seq!==pairGeneration)return;
         if(!["OFFLINE","RELAY_OFFLINE","DIRECT_FAILED"].includes(e.message))throw e;
-        prompt.textContent="连接中断，正在重新查询配对结果…";
+        syncPlainText(prompt,"连接中断，正在重新查询配对结果。");
         wait=Math.min(wait*2,3600);
         continue;
       }
       if(seq!==pairGeneration)return;
-      wait=900;prompt.textContent=help;
+      wait=900;
       if(result.approved){
-        $("paste").disabled=true;$("digits").hidden=true;
+        $("paste").disabled=$("paste").hidden=$("digits").hidden=true;
         $("welcomeTitle").textContent="电脑已确认";
-        prompt.textContent="正在保存配对信息…";
+        warning.remove();
+        prompt.textContent="授权已生效，正在保存配对信息…";
         const first=!computers.hasEntries();
         try{await computers.remember(target);}
         catch(e){
@@ -4757,12 +4764,18 @@ async function connect(data){
         }
         return;
       }
+      syncPlainText(prompt,help);
     }
   }catch(e){
     if(seq!==pairGeneration)return;
     const verify=pairingRequest&&e.message==="EXPIRED"?
       " 若已在电脑上确认，请先核对「已配对设备」，不再使用的授权可在那里撤销。":"";
+    // Let the native endpoint parser decide which address formats are valid.
+    // Restore only an explicitly rejected paste, never a scan or a lost claim.
+    const page=sheetPage;
     await leaveForPairing(failure(e)+verify);
+    if(manualInput&&e.message==="BAD_TICKET"&&page===sheetPage&&!$("welcome").hidden)
+      manualPairing(manualInput);
   }
 }
 // A camera callback can reach the page after the native view has closed.
@@ -4816,10 +4829,18 @@ async function withdrawPairing(reason=""){
 }
 $("paste").onclick=()=>{
   if(pairingRequest){withdrawPairing();return;}
+  manualPairing();
+};
+function manualPairing(previous){
   $("welcomeError").textContent="";
   const area=el("textarea");area.placeholder="粘贴电脑端复制的配对信息";area.setAttribute("aria-label","配对信息");area.spellcheck=false;area.autocomplete="off";
   area.id="pairInput";area.setAttribute("aria-describedby","dialogError");
   area.oninput=()=>{area.removeAttribute("aria-invalid");$("dialogError").textContent="";};
+  function invalid(reason){
+    area.setAttribute("aria-invalid","true");
+    $("dialogError").textContent=reason+"请在电脑上点「复制配对信息」，再粘贴完整内容。";
+    area.focus();area.scrollIntoView({block:"nearest"});
+  }
   const submit=button("连接","primary wide",()=>{
     const raw=area.value.trim();
     let data;
@@ -4827,13 +4848,14 @@ $("paste").onclick=()=>{
     catch{
       const link=/^https?:\/\//i.test(raw);
       if(link)area.value="";
-      area.setAttribute("aria-invalid","true");area.focus();
-      throw Error((link?"控制台链接仅供电脑使用。":raw?"配对信息无效。":"")+"请在电脑上点「复制配对信息」，再粘贴完整内容。");
+      return invalid(link?"控制台链接仅供电脑使用。":raw?"配对信息无效。":"");
     }
-    dismiss();return connect(data);
+    const input=area.value;
+    area.value="";dismiss();return connect(data,input);
   });
   modal("手动配对",el("p","仅使用自己电脑生成的内容，配对信息两分钟内有效。"),area,submit);
-};
+  if(previous){area.value=previous;invalid("配对信息无效。");}
+}
 async function refreshMode(mode){
   const key=auth,info=await relayUI.readMode();
   if(auth!==key||mode&&!inDialog(mode))return;
