@@ -2279,10 +2279,18 @@ function recoverAnswer(session,{key,text},keep=keepUnsentForSession){
      keep===keepUnsentForSession&&r?.unsent?.some(item=>item.followup===key&&item.text===text))return;
   keep(session,text,key);
 }
+// A press only tracks the card's revision. Never copy answers into input guards.
+function invalidateDecisionPress(card){
+  card.decisionRevision=(card.decisionRevision||0)+1;
+}
 // A blocking question belongs to its live request. A non-blocking question
 // sends a normal message. Never manufacture a decision from chat text.
-function questionFields(parent,questions,changed,{blocking=false}={}){
+function questionFields(parent,questions,onChange,{blocking=false}={}){
   const answers=[];
+  function changed(input){
+    invalidateDecisionPress(parent);
+    onChange(input);
+  }
   const owner=current,ref=owner?.thread_ref||null;
   const key=()=>json([answerScope(owner),blocking,parent.dataset.request,questions]);
   const initial=key(),draft=questionDrafts.get(initial);
@@ -2460,6 +2468,8 @@ function syncReply(r){
   const report=card.querySelector(".replyStatus"),focus=document.activeElement;
   const reveal=(r.check||r.rejection)&&(focus===document.body||card.contains(focus))&&
     readingAnchor([card.querySelector("fieldset"),report],$("decisions"));
+  // A keyboard submission may lock and reopen the same form under a pointer.
+  if(!editable)invalidateDecisionPress(card);
   card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
   showReceipt(report,r);

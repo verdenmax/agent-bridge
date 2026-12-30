@@ -394,7 +394,7 @@ function pressCommand(button){
   if(button?.matches(".replyCard .primary,.decision fieldset button")){
     const card=button.closest(".decision");
     const turn=card.classList.contains("replyCard")?[snapshot?.active_turn,sendAction()]:null;
-    return json([version,composerRevision,card.dataset.request,turn]);
+    return json([version,composerRevision,card.dataset.request,card.decisionRevision,turn]);
   }
   if(button?.matches("#send,#stop,#redirect")){
     const mode=$("reviewer"),selectedModel=$("model").value;

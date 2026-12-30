@@ -2668,6 +2668,11 @@ async def check_composer(page):
           dismiss();
           attempts.delete(history.session);attempts.delete(session);selected=[];write("");
         }
+        // Keyboard and pointer releases share the same per-card press identity.
+        const holdDecision=button=>{
+          button.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+          return ()=>button.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true}));
+        };
         // Reopen the task while a decision is travelling. The first watch
         // can carry a stale card alongside an unrelated new request.
         {
@@ -2682,7 +2687,14 @@ async def check_composer(page):
           };
           field.value="blue";calls.length=0;
           response=Error("BUSY");
+          const edited=holdDecision(submit);
+          for(const value of ["blues","blue"]){
+            field.value=value;field.dispatchEvent(new Event("input"));
+          }
+          if(edited())throw Error("restoring an answer revived a held submission");
+          const retry=holdDecision(submit);
           await submit.onclick({detail:0});
+          if(retry())throw Error("a fast refusal left a second submission armed");
           if(field.disabled||field.value!=="blue"||submit.disabled||calls.length!==1)
             throw Error("queue refusal lost or replayed a decision");
           response={state:"unknown"};
@@ -2770,7 +2782,9 @@ async def check_composer(page):
         if(!choose?.getBoundingClientRect().width||$("messages").textContent.includes("Choose"))
           throw Error("invisible or duplicated choice");
         $("text").value="original";box.querySelector(".primary").click();
+        const changedChoice=holdDecision(box.querySelector(".primary"));
         choose.click();
+        if(changedChoice())throw Error("held press accepted a different option");
         if(box.textContent.includes("请先选择"))throw Error("stale answer warning");
         keepAnswers();
         if(mobile){
@@ -2917,10 +2931,9 @@ async def check_composer(page):
         response={state:"rejected",detail:"STALE_TURN"};
         const send=box.querySelector(".primary");
         // The same follow-up can survive a turn change while Space is held.
-        send.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+        const changedTurn=holdDecision(send);
         snapshot.active_turn="next";draw(snapshot);controls();
-        if(send.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
-          throw Error("answer crossed turns");
+        if(changedTurn())throw Error("answer crossed turns");
         snapshot.active_turn="turn";
         // An independent answer does not own the main draft's attachments.
         selected.push(new File(["drop"],"drop.txt"));renderFiles();
