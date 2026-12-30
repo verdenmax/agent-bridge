@@ -2843,11 +2843,14 @@ function reconcileReviewer(row,binding=row){
   withdrawReviewer();
 }
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
-  if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
+  // A previous selection's list is already stale. It cannot complete a
+  // newly opened preview, so let that verification go ahead immediately.
+  const pending=refreshing?.client===agentClient&&(!verifyScope||refreshing.version===version);
+  if(document.hidden||(!writerCheck&&pending)||(mobile&&!target))return;
   const today=refreshCalendar(),seenName=snapshot?.name||current?.title;
   const initialWatch=watchSequence;
   const noticedPending=noticeSession&&noticeSession===current?.session&&snapshot?.pending?.length;
-  const c=cycle,id=version,client=agentClient,request={client,read:++activityRead};
+  const c=cycle,id=version,client=agentClient,request={client,version,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
   const draftTarget=resumed?.draftSource&&resumed.session;
   refreshing=request;

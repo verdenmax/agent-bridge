@@ -2960,7 +2960,7 @@ async def offline_history(b,link):
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
     writes=[]
-    scope_gate=watch_gate=None
+    list_gate=scope_gate=watch_gate=None
     arrived=asyncio.Event()
     await b.call("grant",peer,"--machine","--persistent","--write","--files")
     copies,transfers=FileStore(),[]
@@ -2975,7 +2975,7 @@ async def offline_history(b,link):
     index_gate=denied_offset=startup_clear=None
     first_read=asyncio.Event()
     async def native(raw):
-        nonlocal saved,offline_quota_reads
+        nonlocal saved,offline_quota_reads,list_gate
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
@@ -3020,6 +3020,11 @@ async def offline_history(b,link):
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
             if v["body"].get("scope_only") and scope_gate:await scope_gate.wait()
+            if op=="list" and list_gate:
+                start,finish=list_gate
+                list_gate=None
+                start.set()
+                await finish.wait()
             if op=="library" and denied_offset is not None and v["body"].get("offset")==denied_offset:
                 return dict(ok=False,error="DENIED")
             if op=="library" and index_gate:
@@ -3413,6 +3418,10 @@ async def offline_history(b,link):
             # The composer must not push the same visible reply up on arrival.
             await app.wait_for_function("()=>!refreshing")
             await app.evaluate("select(null)")
+            # Stall one background poll. Its outdated reply cannot verify the new choice.
+            started,release=list_gate=asyncio.Event(),asyncio.Event()
+            await app.evaluate("()=>{refresh()}")
+            await asyncio.wait_for(started.wait(),5)
             scope_gate=asyncio.Event()
             try:
                 await app.locator("#switcher").click()
@@ -3421,11 +3430,13 @@ async def offline_history(b,link):
                 await expect(app.locator("#footer")).to_be_hidden()
                 tail=app.locator("#messages .bubble").last
                 top=await tail.evaluate("n=>n.getBoundingClientRect().top")
+                scope_gate.set()
+                await app.wait_for_function("()=>!!snapshot&&!pages.local")
+                assert abs(await tail.evaluate("n=>n.getBoundingClientRect().top")-top)<=1
             finally:
+                release.set()
                 scope_gate.set()
                 scope_gate=None
-            await app.wait_for_function("()=>!!snapshot&&!pages.local")
-            assert abs(await tail.evaluate("n=>n.getBoundingClientRect().top")-top)<=1
             # Drop the network while the ordinary task list is already open.
             # Unvisited titles may survive this visit, but never a cold start.
             await text.fill("切换会话前的草稿")
