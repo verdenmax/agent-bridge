@@ -111,7 +111,7 @@ const phone=(()=>{
     if(dictation)dictation.refreshMenu=refresh;
     else refresh();
   }
-  function voiceError(code,ctx){
+  function voiceError(code,ctx,transcript){
     if(code==="CANCELLED")return;
     if(code==="OFFLINE")code="SPEECH_FAILURE";
     if(code==="BUSY")code="SPEECH_BUSY";
@@ -120,6 +120,23 @@ const phone=(()=>{
     }
     const reason=el("p",failure(Error(code)),"voiceRetry");
     reason.voice=ctx;
+    if(transcript){
+      // Recognition succeeded, but inserting the text would lose an edit
+      // or exceed the send limit. Keep it local to the current draft sheet.
+      const preview=el("pre",transcript,"voiceTranscript");
+      preview.tabIndex=0;
+      composerModal("转写未插入",reason,preview,
+        copyCodeButton("复制转写","border wide",transcript),
+        button("返回草稿","primary wide",()=>{
+          dismiss();
+          const box=$("text");
+          if(ctx.id!==version||box.disabled)return;
+          if(box.value===ctx.draft)box.setSelectionRange(ctx.start,ctx.end,ctx.direction);
+          box.focus();
+        }));
+      editorAllowed=scope=>scope.write;
+      return;
+    }
     const items=[reason];
     function returnToDraft(voice){
       const box=$("text");
@@ -140,11 +157,11 @@ const phone=(()=>{
     }
     if(window.BridgeNative){
       const service=["SPEECH_SERVICE_PERMISSION","SPEECH_FAILURE","SPEECH_LANGUAGE","SPEECH_NETWORK"].includes(code);
-      if(!ctx.offline&&(service||["SPEECH_BUSY","NO_SPEECH","SPEECH_UNAVAILABLE"].includes(code)))
+      if(!ctx.offline&&(service||["SPEECH_BUSY","SPEECH_UNAVAILABLE"].includes(code)||ctx.system&&code==="NO_SPEECH"))
         items.push(retry("用内置中文离线识别重试",false,true));
       if(["SPEECH_SERVICE_PERMISSION","SPEECH_LANGUAGE"].includes(code))
         items.push(launchButton("打开系统语音设置","border wide",{action:"recognitionSettings"}));
-      if(!ctx.system&&service){
+      if(!ctx.system&&(service||code==="SPEECH_MODEL")){
         items.push(el("p","也可以重新说一次，使用系统默认服务。该服务可能联网处理语音。"),
           retry("使用系统识别重试",true,false));
       }
@@ -172,10 +189,14 @@ const phone=(()=>{
       const result=await native({action:"dictate",token:ctx.token,...(system?{system:true}:offline?{offline:true}:{})});
       if(dictation!==ctx||ctx.id!==version)return;
       if(typeof result!=="string"||!result.trim())throw Error("NO_SPEECH");
-      if(box.value!==ctx.draft)throw Error("输入框已改变，未覆盖原稿");
-      const value=ctx.draft.slice(0,ctx.start)+result.trim()+ctx.draft.slice(ctx.end);
-      if(!fitsMessage(value))throw Error("内容太长，请分段听写");
-      stopUI(result.trim());
+      const transcript=result.trim();
+      const value=ctx.draft.slice(0,ctx.start)+transcript+ctx.draft.slice(ctx.end);
+      if(box.value!==ctx.draft||!fitsMessage(value)){
+        const reason=box.value!==ctx.draft?"草稿已更改，已保留你的编辑。":"插入后会超过 32 KiB，已保留原稿。";
+        stopUI();
+        return voiceError(reason,ctx,transcript);
+      }
+      stopUI(transcript);
     }catch(e){
       if(dictation!==ctx)return;
       stopUI();

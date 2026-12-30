@@ -1482,6 +1482,19 @@ class Device:
         await cancel_twice()
         await expect(box).to_have_value("草稿")
         await expect(page.locator("#voiceMeter")).to_be_hidden()
+        # The transcript still belongs to this draft when insertion exceeds
+        # the UTF-8 limit. It can be recovered without replacing the selection.
+        draft="中"*10922
+        await box.fill(draft)
+        await box.evaluate("e=>e.setSelectionRange(2,3)")
+        await page.locator("#mic").press("Enter")
+        await expect(page.locator("#finishVoice")).to_be_enabled()
+        await page.locator("#finishVoice").press("Enter")
+        await expect(page.locator(".voiceTranscript")).to_have_text("请核对手机端。")
+        await expect(page.get_by_role("button",name="复制转写")).to_be_enabled()
+        await page.get_by_role("button",name="返回草稿").press("Enter")
+        await expect(box).to_have_value(draft)
+        assert await box.evaluate("e=>e.selectionStart===2&&e.selectionEnd===3")
         # While the engine works, dictation remains independent of both
         # interrupt and steer. Finishing it is still just a draft edit.
         draft="草稿\n"*8
