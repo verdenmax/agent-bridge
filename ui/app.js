@@ -5248,7 +5248,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         section.open=true;
         const old=[saved.model,pickers.strength(saved.effort)].filter(Boolean).join(" · ");
         missing.replaceChildren(el("span",old+(resumeRead?" 尚未核对，请重新检测。":" 暂不可用，请重新选择。")),
-          button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
+          button("使用引擎默认值","quiet",()=>{
+            const focused=missing.contains(document.activeElement);
+            m.value="";m.onchange();
+            if(focused)(!section.open?title:trigger.disabled?h:trigger).focus();
+          }));
       }
       explainOptions(rows);trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
     };

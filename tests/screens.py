@@ -4699,9 +4699,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Keep both taps in one event loop turn, independent of CI load.
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).evaluate("""reset=>{
           const tap=target=>target.dispatchEvent(new MouseEvent("click",{detail:1,clientX:200,clientY:140,cancelable:true}));
-          tap(reset);
+          reset.focus();tap(reset);
           if($("startTask").disabled||tap($("startTask")))throw Error("repeat activated Create");
         }""")
+        await expect(pc.locator("#taskPicker")).to_be_focused()
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(retry_models).not_to_be_visible()
         await pc.locator("#close").click()
