@@ -277,9 +277,9 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .mobile .cut:first-of-type:not(:last-child){margin:0}
 .mobile article{padding:18px calc(var(--gutter) + 4px) 6px}
 .mobile #flow{padding-top:0}
-.mobile .msg{margin-bottom:15px}
+.mobile .msg,.mobile .replyDelta{margin-bottom:15px}
 .mobile .msg:not(.me) .copy{width:100%;max-width:100%}
-.mobile .bubble{font-size:16px;line-height:1.65}
+.mobile .bubble,.mobile .replyDelta>pre{font-size:16px;line-height:1.65}
 .mobile .me .bubble{background:#f3f3f3;padding:11px 16px;color:#171717;border-radius:21px}
 .mobile .record,.mobile .steps,.mobile .note{margin:6px 0 15px}
 .mobile .record .tool{border:0;background:transparent;gap:7px;padding:2px 0;white-space:normal}
@@ -297,6 +297,11 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .mobile #receipt{min-height:0;padding:0 0 6px;color:var(--muted);font-size:11px}
 .mobile .delta{padding:0;border:none}
 .mobile .delta b{color:var(--muted);font-weight:500}
+/* The live label occupies the same space as the final message actions. */
+.mobile .replyDelta{display:flex;flex-direction:column-reverse}
+.mobile .replyDelta>pre{margin:0}
+.mobile .replyDelta>b{display:flex;align-items:center;min-height:48px}
+.mobile #messages:has(~#flow:not([hidden])>.replyDelta:first-child){padding-bottom:0}
 .mobile dialog{margin:auto auto 0;width:100%;max-width:100%;border-radius:24px 24px 0 0;padding:20px calc(var(--gutter) + 2px) 22px}
 .mobile dialog::backdrop{background:#0005}
 .mobile .decision{border-color:#dedede;background:#fafafa}

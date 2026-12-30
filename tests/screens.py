@@ -1129,11 +1129,24 @@ async def check_composer(page):
           const prior={active_turn:"turn",events:[older,{role:"user",position:2,text:"repeat"}]};
           const final={...prior,events:[...prior.events,{...older,position:3}]};
           const part={role:"assistant",id:"native",text:older.text};
+          const first={...part,turn:"turn",message_ref:"one"};
+          const published={...prior,events:[...prior.events,{...older,position:3,message_ref:"one"}]};
           const check=(live,extra=0)=>{
             if($("messages").querySelectorAll(".msg").length!==(live?2:3)+extra||
               $("flow").hidden===live||$("flow").querySelectorAll("pre").length!==Number(live))
               throw Error("missing or duplicated assistant reply");
           };
+          // On initial open the first delta belongs below the still-pending history.
+          snapshot=null;watchError="";
+          await tick(stream,{parts:[first]});
+          if(!$("flow").hidden)throw Error("stream appeared alone above pending history");
+          await tick(watch,{snapshot:prior});check(true);
+          renderFlow([]);snapshot=null;
+          await tick(stream,{parts:[first]});
+          await tick(watch,Error("OFFLINE"));
+          if($("flow").hidden)throw Error("history outage hid available stream");
+          await tick(watch,{snapshot:published});check(false);
+          renderFlow([]);
           for(const streamFirst of [false,true]){
             snapshot=prior;draw(snapshot);
             await tick(stream,{parts:[part]});
@@ -1144,9 +1157,7 @@ async def check_composer(page):
             if(!streamFirst){await tick(stream,{parts:[part]});check(false);}
             await tick(stream,{parts:[]});check(false);
           }
-          const first={...part,turn:"turn",message_ref:"one"};
           const second={...part,turn:"next",message_ref:"two"};
-          const published={...prior,events:[...prior.events,{...older,position:3,message_ref:"one"}]};
           await tick(watch,{snapshot:published});
           await tick(stream,{parts:[first]});check(false);
           // A second turn can reuse the native ID and the exact same text.

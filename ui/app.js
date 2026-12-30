@@ -1315,12 +1315,19 @@ function retiredOutput(item,events){
     (replied&&e.output===item.text||
      (replied||e.output)&&["done","failed","denied"].includes(e.status)));
 }
+// The stream and history are read in parallel. Keep the current flow in its
+// normal bounded buffer until its first history frame can place it in context.
+// A failed history read must not strand the only available live output.
+function syncFlowVisibility(){
+  const pane=$("flow");
+  pane.hidden=!pane.childElementCount||(!snapshot&&!watchError&&has("history"));
+}
 function reconcileFlow(events){
   const pane=$("flow");
   for(const row of [...pane.children]){
     if(retiredOutput(row.flowPart,events))row.remove();
   }
-  if(!pane.childElementCount)pane.hidden=true;
+  syncFlowVisibility();
 }
 function renderFlow(parts,trackReplies=false){
   flowPaused=false;
@@ -1339,11 +1346,10 @@ function renderFlow(parts,trackReplies=false){
   const visible=parts.filter(p=>!retiredOutput(p,snapshot?.events));
   const preview=!was&&liveAssistant&&watchHandoff(visible,bottom,true);
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
-  pane.hidden=!visible.length;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
   const rows=visible.map(item=>{
     const key=json([item.role,item.message_ref||item.id]),old=prior.get(key);
-    const row=old&&old.flowPart.turn===item.turn?old:deltaRow("");
+    const row=old&&old.flowPart.turn===item.turn?old:deltaRow(item.role);
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
@@ -1364,6 +1370,7 @@ function renderFlow(parts,trackReplies=false){
     else syncPlainText(row.lastElementChild,item.text);
   });
   updateRows(pane,rows);
+  syncFlowVisibility();
   if(held)held();
   else if(bottom)end();
   else if(restore){
@@ -2452,6 +2459,11 @@ function failedWatch(err){
   watchError=current?.state==="history"&&err.message==="NO_HISTORY"?
     "找不到原会话，请刷新任务列表":failure(err);
   showWatchError();
+  if(!snapshot&&$("flow").hidden&&$("flow").childElementCount){
+    const follow=nearEnd();
+    syncFlowVisibility();
+    if(follow)end();
+  }
 }
 // Reading a newer external reply swaps the idle binding for its log.
 // The next visit to that row opens the binding again, even via another task.

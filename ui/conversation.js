@@ -1866,7 +1866,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
        !e.followup&&(!e.turn||e.turn===view.active_turn)){
       const {text,truncated,...shape}=e;
       out.push(row(e,i,[shape,view.active_turn],previous=>{
-        const node=previous||deltaRow("");
+        const node=previous||deltaRow("assistant");
         syncPlainText(node.firstElementChild,truncated?"正在回复 · 已截断":"正在回复");
         node.watchTurn=view.active_turn;
         syncAssistantStream(node.lastElementChild,text,afterRows);
@@ -1904,9 +1904,9 @@ function assistantRow(previous,shape,text,thread){
   message.text=text;
   return previous;
 }
-function deltaRow(label){
-  const row=el("section",null,"delta");
-  row.append(el("b",label),el("pre"));
+function deltaRow(role){
+  const row=el("section",null,role==="assistant"?"delta replyDelta":"delta");
+  row.append(el("b"),el("pre"));
   return row;
 }
 // Keep the plain stream fast. When math closes, reuse the final renderer but
