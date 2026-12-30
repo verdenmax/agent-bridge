@@ -4842,6 +4842,10 @@ async def offline_history(b,link):
                 await asyncio.wait_for(started.wait(),6)
                 await expect(app.locator("#empty")).to_be_visible()
                 await expect(app.locator("#emptyTitle")).to_contain_text(await app.evaluate("computers.title()"))
+                await app.set_viewport_size({"width":730,"height":260})
+                for selector in ("#emptyTitle", "#emptyBody"):
+                    await expect(app.locator(selector)).to_be_in_viewport(ratio=.98)
+                await app.set_viewport_size({"width":377,"height":730})
                 await expect(app.locator("#create")).to_be_hidden()
             finally:
                 release.set()

@@ -56,10 +56,13 @@ function icon(name) {
 }
 for (const n of document.querySelectorAll("[data-icon]")) n.prepend(icon(n.dataset.icon));
 for (const n of document.querySelectorAll(".brand")) n.append($("brand").content.cloneNode(true),"Agent Bridge");
-for (const n of document.querySelectorAll(".illustration")) n.append($("art").content.cloneNode(true));
 const ios = window.webkit?.messageHandlers?.bridge;
 const mobile = Boolean(window.BridgeNative || ios);
 document.body.classList.toggle("mobile",mobile);
+// Keep the first phone status cheap to paint even with software rendering.
+// The pairing screen already has its own artwork.
+if(mobile)$("empty").querySelector(".illustration").append(icon("devices"));
+else for(const n of document.querySelectorAll(".illustration"))n.append($("art").content.cloneNode(true));
 let sequence = 0, target, current, snapshot, about, online=false, version=0, cycle=0;
 let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null, singleSession;
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();

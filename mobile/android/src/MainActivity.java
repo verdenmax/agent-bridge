@@ -383,6 +383,23 @@ public final class MainActivity extends Activity {
             default:return null;
         }
     }
+    // Keep Android's launch surface over the unpainted local WebView. Let
+    // rendering proceed normally and never wait for the paired computer.
+    private static final class LaunchFrame extends WebView.VisualStateCallback {
+        private boolean ready;
+        private Runnable dismiss;
+        LaunchFrame(Activity activity){
+            activity.getSplashScreen().setOnExitAnimationListener(surface->{
+                if(ready){surface.remove();return;}
+                dismiss=surface::remove;
+                surface.postDelayed(()->onComplete(0),2000);
+            });
+        }
+        @Override public void onComplete(long id){
+            ready=true;
+            if(dismiss!=null){dismiss.run();dismiss=null;}
+        }
+    }
     @Override public void onCreate(Bundle state) {
         boolean night=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
@@ -419,8 +436,13 @@ public final class MainActivity extends Activity {
         // Allow pinch magnification without legacy buttons covering the composer.
         web.getSettings().setBuiltInZoomControls(true);
         web.getSettings().setDisplayZoomControls(false);
+        LaunchFrame launch=Build.VERSION.SDK_INT>=31?new LaunchFrame(this):null;
         web.setWebViewClient(new WebViewClient(){
+            @Override public void onPageFinished(WebView v,String url){
+                if(v==web&&launch!=null)v.postVisualStateCallback(0,launch);
+            }
             @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
+                if(launch!=null)launch.onComplete(0);
                 if(v==web)showRecovery(v);
                 return true;
             }

@@ -230,6 +230,8 @@ summary{cursor:pointer;color:var(--accent);overflow-wrap:anywhere}
 body.mobile{--gutter:clamp(16px,5vw,24px);--canvas:#fff;background:var(--canvas);position:relative;overflow:hidden}
 .mobile #switcher{display:flex}
 .mobile #create{display:flex}
+.mobile #empty .illustration svg{width:44px;height:44px;color:var(--secondary);margin-bottom:14px;stroke-width:1.4}
+@media(max-height:440px){.mobile #empty .illustration{display:none}}
 .mobile #empty :is(#create,#showSessions){min-height:48px}
 .mobile #footer{padding-bottom:8px}
 .mobile #receipt:empty{padding:0}
