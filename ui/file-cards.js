@@ -211,7 +211,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     let referenced=!f.implicit;
     if(!referenced)box.addEventListener("focusin",()=>{referenced=true;},{once:true});
     let version,sampled=false;
-    function sync(snapshot){
+    function sync(snapshot,retryChange=true){
       cancel();
       version=undefined;
       sampled=!!snapshot;
@@ -271,6 +271,12 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         }catch(e){
           if(!live())return;
           version=undefined;
+          // A build can replace an image between its header and body.
+          // Re-enter the visibility queue once with a fresh version.
+          if(e.message==="FILE_CHANGED"&&f.path&&!snapshot){
+            if(retryChange)return sync(null,false);
+            if(referenced)update(box,live,()=>info(failure(e),null,true));
+          }
           if(connectionInterrupted(e))target.dataset.retryPreview=started;
           if(e.message==="FILE_TOO_LARGE")update(box,live,()=>{
             if(f.path)refresh(f,{tooLarge:true});

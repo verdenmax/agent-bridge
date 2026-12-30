@@ -77,7 +77,10 @@ const messageFiles=(()=>{
     const inside=s=>fold(s)===fold(base)||fold(s).startsWith(fold(base)+"/");
     const uri=kind!=="path"&&path.match(localScheme);
     if(uri)path=path.slice(uri[0].length);
-    const suffix=kind!=="path"&&path.match(lineSuffix);
+    // A native citation carries its line separately. A literal #L2 may
+    // distinguish two files in the same directory.
+    const native=kind==="path"||kind==="citation"&&!uri;
+    const suffix=!native&&path.match(lineSuffix);
     if(suffix)path=path.slice(0,-suffix[0].length);
     // Decode link destinations only. A native filename like "a%20b" is literal.
     if(kind==="link"||uri){
@@ -105,7 +108,9 @@ const messageFiles=(()=>{
     // The wire limit is on the decoded, project-relative UTF-8 path.
     if(!fitsBytes(path,2048))return;
     const parts=path.split("/");
-    if(parts.some(p=>!p||p==="."||p===".."||/[:\x00-\x1f]/.test(p)))return;
+    // A colon may be part of a POSIX timestamp in a structured path.
+    if(path.includes(":")&&(windows||!native&&!uri||/^[a-z][\w+.-]*:/i.test(path)))return;
+    if(parts.some(p=>!p||p==="."||p===".."||/[\x00-\x1f]/.test(p)))return;
     return {project:root,fileSession:thread.session,path,name:parts.at(-1),line:suffix?Number(suffix[1]):null};
   }
 
@@ -1145,7 +1150,7 @@ const messageFiles=(()=>{
     box.value=draft;returnToChat();
   }
   function bindMenu(row,f,live){
-    const available=()=>live()&&row.isConnected;
+    const available=()=>live()&&row.isConnected&&!row.closest("[hidden]");
     // Fresh directory metadata supersedes a limit learned from a message.
     const limitedFile=()=>Number.isInteger(f.size)?overLimit(f.size):displays.limited(f);
     messageActions.bindHold(row,at=>{

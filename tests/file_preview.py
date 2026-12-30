@@ -152,6 +152,7 @@ async def reply_references(page):
         "https://example.org/path/sandbox:/work/a.png","`cat 报告.docx`","[坏路径](file:///work/%7f.txt)"];
       return [
         cards("node_modules/@pkg/logo.png ./target/test/a@2x.png sandbox:/work/lib/@scope/b.svg"),
+        cards(':codex-file-citation{path="a.txt#L2"} :codex-file-citation{path="out/18:16:30.log"}'),
         cards(links+" "+cite+"\n"+cite),cards(source),
         cards("file://localhost/work/docs/a%2520b.pdf `sandbox:/work/src/lib.rs#L9`"),
         cards(":codex-file-citation{path=\"C:\\\\work\\\\文件.pptx\"} [报告](sandbox:/C:/work/a.pdf)","C:\\work"),
@@ -160,6 +161,7 @@ async def reply_references(page):
       ];
     }""")
     assert actual==[["node_modules/@pkg/logo.png","target/test/a@2x.png","lib/@scope/b.svg"],
+        ["a.txt#L2","out/18:16:30.log"],
         ["图 1.png","after.png","验收 清单.docx"],["src/a%20b.rs · 第 8 行"],
         ["docs/a%20b.pdf","src/lib.rs · 第 9 行"],["文件.pptx","a.pdf"],["报告.docx"],
         ["分析.ipynb","Dockerfile"],[],["说明.md","打包.7z"],"验收 清单.docx（不在当前任务目录）",[]],actual
