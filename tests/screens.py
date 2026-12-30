@@ -6804,6 +6804,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(rows.first).to_contain_text("文件 000.md")
         await expect(app.locator(".fileStatus button")).to_have_text("加载更多")
         assert 0<await rows.count()<60
+        # A file can outgrow its listing. Recycling the button must not
+        # restore the old size or offer an export that already failed.
+        growing=pages/"文件 001.md"
+        stamp=growing.stat()
+        entry=app.locator('.fileEntry[title="文件 001.md"]')
+        with growing.open("wb") as out:out.truncate(64*1024*1024+1)
+        await entry.press("Enter")
+        await expect(viewer).to_contain_text("超过 64 MiB")
+        await app.keyboard.press("Escape")
+        await app.get_by_label("搜索当前目录").focus()
+        scroll=app.locator(".fileScroll")
+        await scroll.evaluate("s=>s.scrollTop=s.scrollHeight/2")
+        await expect(entry).to_have_count(0)
+        await scroll.evaluate("s=>s.scrollTop=0")
+        await expect(entry).to_contain_text("超过 64 MiB")
+        await entry.press("Shift+F10")
+        await expect(app.locator("#choicePanel button")).to_have_text(["文件信息","复制路径","引用路径"])
+        await app.keyboard.press("Escape")
+        # Even restoring the exact original listing needs fresh metadata.
+        growing.write_bytes(b"")
+        os.utime(growing,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+        await app.locator(".fileTrail [aria-current]").click()
+        await expect(entry).to_contain_text("0 B")
         # A changed sort key can bring the same name back on page two.
         moving=pages/"文件 499.md"
         with moving.open("wb") as out:out.truncate(64*1024*1024+1)

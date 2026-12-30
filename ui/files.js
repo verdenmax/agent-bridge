@@ -602,6 +602,7 @@ const messageFiles=(()=>{
     if(active.delete(box)&&queued.size)queueMicrotask(pump);
   }
   const displays=createFileCards({source:byteSource,inspect,schedule,unschedule,size:listedSize,type});
+  const directorySize=f=>f.size!=null?listedSize(f.size):displays.limited(f)?"超过 64 MiB":"";
   // An empty relative folder is a project copy at the root. An absent
   // folder belongs to a local file, even if the name and size are identical.
   function localAttachments(files){
@@ -1194,6 +1195,7 @@ const messageFiles=(()=>{
         // stale small size until the directory or the file is opened again.
         if(!overLimit(f.size))delete f.size;
         displays.refresh(f,{tooLarge:true});
+        f.updateSize?.(f.size);
         status.textContent=[failure(e),origin,f.path].filter(Boolean).join(" · ");
         pathActions();
         body.append(actions,result);
@@ -1322,7 +1324,10 @@ const messageFiles=(()=>{
       if(!folder&&!blob&&office&&f.local&&source.size<=filePreview.cardLimit)
         blob=f.local;
       if(!live())return;
-      if(f.path&&!folder)displays.refresh(f,{blob,size:source.size,version:source.version});
+      if(f.path&&!folder){
+        displays.refresh(f,{blob,size:source.size,version:source.version});
+        f.updateSize?.(source.size);
+      }
       // A direct Web download still uses the authorized versioned reader.
       // Do not mount Markdown, images, or a large text layout just to save.
       if(direct){
@@ -1449,7 +1454,7 @@ const messageFiles=(()=>{
       if(intent==="share"&&mobile)share?.click();
     }
   }
-  return {size,listedSize,projectRef,card,cards,localAttachments,copyLabel,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
+  return {size,directorySize,projectRef,card,cards,localAttachments,copyLabel,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
     syncReferences,syncDisplay:displays.syncDisplay,reconnect,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 
@@ -1588,6 +1593,15 @@ function directoryCache(){
   function forget(directory){
     for(const [id,page] of saved)if(page.directory===directory)drop(id);
   }
+  function updateSize(directory,name,size){
+    for(const page of saved.values()){
+      if(page.directory!==directory)continue;
+      const entry=page.items.find(item=>item.name===name&&!item.directory);
+      if(!entry||entry.size===size)continue;
+      // Edited display metadata can no longer validate the original page.
+      entry.size=size;page.listing_revision=null;
+    }
+  }
   // A completed search can be empty. Widen it from the latest compatible
   // listing of this directory, without borrowing its cursor or revision.
   function preview(directory,{sort,query=""},current){
@@ -1605,7 +1619,7 @@ function directoryCache(){
     }
     return items;
   }
-  return {get,forget,preview,put(directory,options,page){
+  return {get,forget,updateSize,preview,put(directory,options,page){
     const id=key(directory,options);
     drop(id);
     if(page.items.length>5000)return;
@@ -1801,18 +1815,18 @@ function fileBrowser({session,project,back,choose}={}){
     delete state.visit;
     function item(entry,prior){
       const path=(folder?folder+"/":"")+entry.name;
-      const detail=[!entry.directory&&entry.size!=null?messageFiles.listedSize(entry.size):"",clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
       // Preserve the menu anchor and the preview's return target on a reorder.
-      if(prior&&prior.fileItem.directory===entry.directory){
-        prior.fileItem.size=entry.size;
+      if(prior&&prior.fileItem.directory!==entry.directory)prior=null;
+      const file=prior?.fileItem||{path,project,fileSession:session,root:location?.id,rootLabel,
+        displayRoot:location?.label?location.path:undefined,name:entry.name,directory:entry.directory};
+      file.size=entry.size;
+      const detail=[!entry.directory&&messageFiles.directorySize(file),clockLabel(entry.modified,true)].filter(Boolean).join(" · ");
+      if(prior){
         const label=prior.querySelector("small");
         if(label)label.textContent=detail;
         else if(detail)prior.querySelector("div").append(el("small",detail));
         return prior;
       }
-      const file={path,project,fileSession:session,root:location?.id,rootLabel,
-        displayRoot:location?.label?location.path:undefined,
-        name:entry.name,size:entry.size,directory:entry.directory};
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
@@ -1820,7 +1834,18 @@ function fileBrowser({session,project,back,choose}={}){
         directory({folder:path,location,parent:state,sort:sort.value});
       });
       open.fileItem=file;
-      if(!entry.directory)messageFiles.bindMenu(open,file,live);
+      if(!entry.directory){
+        // The row can unmount while scrolling. Keep the size learned on
+        // open (or the absence of a usable size) on its listing record.
+        file.updateSize=size=>{
+          if(!open.isConnected||open.record.size===size)return;
+          cache.updateSize(directoryKey(),entry.name,size);
+          revision=null;
+          open.record.size=size;
+          item(open.record,open);
+        };
+        messageFiles.bindMenu(open,file,live);
+      }
       return open;
     }
     const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
@@ -1836,12 +1861,15 @@ function fileBrowser({session,project,back,choose}={}){
       }else foot.replaceChildren(el("p",progress));
       const options=filters(),grant=catalog;
       if(visit&&!after){visit.pending=new Map();visit.extended=false;}
-      let scopeKey,saved;
+      let scopeKey,saved,base;
       const read=()=>{
         scopeKey=directoryKey();
         saved=!after&&cache.get(scopeKey,options);
+        // A preview can retire a provisional row's size while we wait.
+        // Check this reply against the version actually sent.
+        base=saved?.listing_revision;
         return rpc("files",{...selector,folder,after,...options,
-          ...(saved?.listing_revision&&{listing_base:saved.listing_revision})});
+          ...(base&&{listing_base:base})});
       };
       let checked=false;
       try{
@@ -1863,7 +1891,7 @@ function fileBrowser({session,project,back,choose}={}){
         if(!live()||request!==seq)return;
         const unchanged=page.unchanged;
         if(unchanged){
-          if(!saved?.listing_revision||saved.listing_revision!==page.listing_revision)throw Error("BAD_FRAME");
+          if(!base||base!==page.listing_revision)throw Error("BAD_FRAME");
           page=saved;
         }
         if(page.next&&page.next===after)throw Error("BAD_CURSOR");
