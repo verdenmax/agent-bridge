@@ -721,8 +721,14 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
   border:2px solid currentColor;border-top-color:transparent;color:var(--muted);
   animation:task-spin .9s steps(18) infinite;
 }
+.taskSpinner.taskPending{
+  margin-inline:0;width:20px;height:20px;border:none;animation:none;
+  position:relative;color:var(--warning);font-size:12px;font-weight:600;line-height:1
+}
+.taskPending::before{content:"";position:absolute;inset:-1px;border-radius:50%;border:2px solid currentColor}
+.taskPending.pendingActive::before{border-top-color:transparent;animation:task-spin .9s steps(18) infinite}
 @keyframes task-spin{to{transform:rotate(1turn)}}
-@media(prefers-reduced-motion:reduce){.taskSpinner{animation:none}}
+@media(prefers-reduced-motion:reduce){.taskSpinner,.taskPending.pendingActive::before{animation:none}}
 /* Leave room for the title and its fixed controls. The status and actions
    can wrap when a sidebar or a read-aloud control narrows the header. */
 header{flex-wrap:wrap;row-gap:0;flex:none}

@@ -595,19 +595,26 @@ function taskDot(button,key){
 }
 function taskActivity(button,r){
   const running=online&&(executing(r)||r.desktop_running);
+  // A project and collision code can use the entire subtitle. Keep the
+  // pending count in the same fixed slot as the running indicator.
+  const pending=online&&r.pending_count&&!taskOffline(r)?r.pending_count:0;
   const indicator=button.querySelector(".taskSpinner");
-  if(!running){
+  if(!running&&!pending){
     indicator?.remove();
     if(r.session)taskDot(button,threadKey(r));
     return;
   }
   button.querySelector(".taskUnread")?.remove();
-  if(indicator)return;
-  const ring=el("i",null,"taskSpinner");
+  const title=pending?(running?"正在执行 · ":"")+pending+" 项待处理":r.desktop_running?"Codex 正在执行 · 仅观察到本地记录":"正在执行";
+  if(indicator?.title===title)return;
+  const ring=indicator||el("i",null,"taskSpinner");
   ring.setAttribute("role","img");
-  ring.setAttribute("aria-label","正在执行");
-  ring.title=r.desktop_running?"Codex 正在执行 · 仅观察到本地记录":"正在执行";
-  button.append(ring);
+  ring.setAttribute("aria-label",pending?title:"正在执行");
+  ring.title=title;
+  ring.classList.toggle("taskPending",!!pending);
+  ring.classList.toggle("pendingActive",!!pending&&!!running);
+  ring.textContent=pending>9?"9+":pending||"";
+  if(!indicator)button.append(ring);
 }
 const folderName=path=>path?.split(/[\\/]/).filter(Boolean).pop()||path;
 // Expand duplicate directory names only as far as needed. Count reversed

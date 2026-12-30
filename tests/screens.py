@@ -840,6 +840,18 @@ async def check_running_order(page):
         const expected=height(ordinary.session);
         if(!expected||[left,right,other].some(r=>Math.abs(height(r.session)-expected)>1))
           throw Error("duplicate rows changed task height");
+        // Long folders and disambiguation codes can hide a pending subtitle.
+        const question={...left,title:long,project:"/"+long,pinned:true};
+        const working={...question,session:right.session};
+        for(const count of [2,12,0]){
+          draw({...question,pending_count:count},working);
+          const row=subtitle(left).closest("button"),mark=row.querySelector(".taskSpinner");
+          if(!mark?.offsetWidth||mark.offsetWidth>20||
+             mark.textContent!==(count>9?"9+":String(count||""))||
+             mark.getAttribute("aria-label")!==(count?"正在执行 · "+count+" 项待处理":"正在执行")||
+             subtitle(right).closest("button").querySelector(".taskPending")||
+             Math.abs(height(left.session)-expected)>1)throw Error("ambiguous pending task");
+        }
         draw({...left,title:long},ordinary);
         if(tags()||height(left.session)!==expected)throw Error("list jumped when collision cleared");
         // Identical native titles can survive a fork. Use the creation day,
