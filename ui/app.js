@@ -1070,7 +1070,7 @@ compactWindow.addEventListener("change",()=>{
     focus?.matches("#disconnect")?$("settings"):focus?.matches(".drawerTools button")?$("new"):
     focus?.matches("#drawerFiles")?$("computerFiles"):focus?.matches("#switcher,.navDrawer #close")?$("filter"):null;
   openingFocus=null;
-  if($("modal").classList.contains("navDrawer"))dismiss();
+  if($("modal").matches("[open].navDrawer"))dismiss();
   mountSidebar(selector);controls();
   if($("resetRail"))desktopLayout.syncReset();
   if(sidebar){
@@ -1158,31 +1158,59 @@ function caretNearEnd(field){
   const em=parseFloat(getComputedStyle(field).fontSize);
   return (field.value.length-at)*em<field.clientWidth-em*2&&!field.value.includes("\n",at);
 }
-// A keyboard or a narrower window can hide the selected last line
-// inside a textarea. Follow the end only when it was already in view.
+function draftView(box){
+  const {width,padding,fontSize,lineHeight,fontFamily,fontWeight,letterSpacing,overflowWrap,borderWidth}=getComputedStyle(box);
+  return {style:{width,padding,fontSize,lineHeight,fontFamily,fontWeight,letterSpacing,overflowWrap,borderWidth},width:box.clientWidth,height:box.clientHeight,top:box.scrollTop};
+}
+// A keyboard, rotation or a turn change can rewrap a long draft.
+// Measure the active end without focusing the editor or opening the IME.
+function revealDraft(box,prior,view=draftView(box)){
+  if(!view.height||box.scrollHeight<=view.height)return;
+  if(prior&&prior.height<=view.height&&json(prior.style)===json(view.style))return;
+  const at=box.selectionDirection==="backward"?box.selectionStart:box.selectionEnd;
+  if(!prior&&at===box.value.length){box.scrollTop=box.scrollHeight;return;}
+  const prefix=el("textarea");
+  prefix.rows=1;prefix.inert=true;
+  Object.assign(prefix.style,{position:"fixed",top:"0",left:"0",visibility:"hidden",minHeight:"0"});
+  prefix.value=box.value.slice(0,at);
+  document.body.append(prefix);
+  try{
+    if(prior){
+      // Do not follow a selection the user scrolled away from.
+      Object.assign(prefix.style,prior.style);
+      const end=prefix.scrollHeight-prior.top;
+      if(end<=0||end-prefix.clientHeight>=prior.height)return;
+    }
+    Object.assign(prefix.style,view.style);
+    const bottom=prefix.scrollHeight,top=bottom-prefix.clientHeight;
+    view.top=box.scrollTop=Math.max(bottom-view.height,Math.min(view.top,top));
+  }finally{prefix.remove();}
+}
+// Follow the active end across keyboard, padding and width changes.
+// Keep a deliberate scroll away from the selection, even on the last line.
 {
-  let width,height,line,following=false;
-  function remember(field){
-    width=field.clientWidth;height=field.clientHeight;
-    line=parseFloat(getComputedStyle(field).lineHeight)||0;
-    following=field.scrollHeight-field.scrollTop<=height+line;
-  }
+  let prior;
   const size=new ResizeObserver(([{target:field}])=>{
-    if(field!==document.activeElement||!field.clientHeight)return;
-    // Closing a landscape keyboard restores taller lines in the task
-    // prompt. Its contents can grow faster than the editor itself.
-    if(following&&caretNearEnd(field)&&
-       (field.clientHeight<height||field.clientWidth!==width||
-        parseFloat(getComputedStyle(field).lineHeight)>line))field.scrollTop=field.scrollHeight;
-    remember(field);
+    if(field!==document.activeElement||!prior||!field.clientHeight)return;
+    const view=draftView(field);
+    if(prior.following&&field.selectionDirection!=="backward"&&caretNearEnd(field)){
+      if(view.height<prior.height||json(view.style)!==json(prior.style))
+        view.top=field.scrollTop=field.scrollHeight;
+    }else revealDraft(field,prior,view);
+    remember(field,view);
   });
+  function remember(field,view){
+    prior=view;
+    prior.top=field.scrollTop;
+    prior.following=field.scrollHeight-prior.top<=view.height+(parseFloat(view.style.lineHeight)||0);
+  }
   document.addEventListener("focusin",({target})=>{
-    if(target.matches("textarea")){remember(target);size.observe(target);}
+    if(target.matches("textarea")){remember(target,draftView(target));size.observe(target);}
   });
-  document.addEventListener("focusout",()=>size.disconnect());
+  document.addEventListener("focusout",()=>{prior=null;size.disconnect();});
   document.addEventListener("scroll",({target})=>{
-    if(target===document.activeElement&&target.matches("textarea")&&
-       target.clientWidth===width&&target.clientHeight===height)remember(target);
+    if(prior&&target===document.activeElement&&target.matches("textarea")&&
+       target.clientWidth===prior.width&&target.clientHeight===prior.height)remember(target,prior);
   },true);
 }
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
@@ -1656,6 +1684,9 @@ function saveEditorDraft(session,text,store=drafts){
   const mode=$("reviewer");
   const warning=withdrawnReview||(mode.value&&text.trim()&&!outgoingReview()?mode.selectedOptions[0].text:"");
   saveDraft(session,text,warning,store);
+  const box=$("text");
+  if(text&&text===box.value&&session===current?.session)
+    store.get(session).cursor={range:[box.selectionStart,box.selectionEnd,box.selectionDirection],view:draftView(box)};
   const proof=text&&historyDraftProof(session);
   if(proof)store.get(session).history=proof;
 }
@@ -2604,6 +2635,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
   rejectedSelection=false;
+  const changeEditor=current?.session!==row?.session;
   current=row;snapshot=null;observing=null;watchError="";historyModels=null;modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
@@ -2614,7 +2646,8 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   }
   firstDraft=initialText;
   const saved=firstDraft?null:drafts.get(row?.session);
-  $("text").value=saved?.text||"";
+  const editor=changeEditor?fitDraft.renew():$("text");
+  editor.value=saved?.text||"";
   withdrawnReview=saved?.warning||"";
   $("model").replaceChildren(new Option("默认模型",""));
   if(row&&!initialText&&!resuming)restoreDraftModel(row,$("text").value);
@@ -2624,6 +2657,11 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   $("empty").hidden=!!row;
   drawer?.syncAccess?.();
   banner("");header();renderList();resize();subagents();quota.sync();
+  if(saved?.cursor){
+    editor.setSelectionRange(...saved.cursor.range);
+    editor.scrollTop=saved.cursor.view.top;
+    revealDraft(editor,saved.cursor.view);
+  }
   if(row&&row.state!=="history"){
     // Reuse the form’s confirmed project models, even for an empty task.
     // A second app-server can race the first turn on a cold Windows host.
@@ -3079,7 +3117,8 @@ $("model").onchange=()=>{
   efforts($("effort"),modelOptions,$("model").value);controls();
 };
 const fitDraft=(()=>{
-  const box=$("text"),nativeSize=CSS.supports("field-sizing:content");
+  let box=$("text");
+  const nativeSize=CSS.supports("field-sizing:content");
   function followCaret(){
     if(box===document.activeElement&&box.selectionStart===box.value.length)
       box.scrollTop=box.scrollHeight;
@@ -3097,13 +3136,28 @@ const fitDraft=(()=>{
     followCaret();
   }
   let width;
-  new ResizeObserver(([entry])=>{
+  const observer=new ResizeObserver(([entry])=>{
     // The shared textarea observer owns keyboard-only resizes. Leave a
     // reader who has deliberately scrolled away from the caret in place.
     const next=entry.contentRect.width;
     if(!nativeSize&&next&&next!==width)requestAnimationFrame(fit);
     width=next;
-  }).observe(box);
+  });
+  observer.observe(box);
+  // Assigning the same string does not reset native undo. A different
+  // conversation must not inherit edits from the previous editor.
+  fit.renew=()=>{
+    const old=box;
+    observer.unobserve(old);
+    box=old.cloneNode(false);
+    box.oninput=old.oninput;
+    box.onkeydown=old.onkeydown;
+    box.onpaste=old.onpaste;
+    old.replaceWith(box);
+    width=undefined;
+    observer.observe(box);
+    return box;
+  };
   return fit;
 })();
 function resize(){

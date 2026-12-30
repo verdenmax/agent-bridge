@@ -77,7 +77,8 @@ const pickers=(()=>{
       const next=e.key==="Home"?0:e.key==="End"?choices.length-1:(i+(e.key==="ArrowDown"?1:-1)+choices.length)%choices.length;
       choices[next]?.focus();e.preventDefault();
     };
-    window.addEventListener("resize",resize);
+    // Wait for the sidebar breakpoint to move the trigger before measuring.
+    window.addEventListener("resize",()=>requestAnimationFrame(resize));
     window.visualViewport?.addEventListener("resize",resize);
     window.visualViewport?.addEventListener("scroll",position);
     document.addEventListener("visibilitychange",()=>{if(document.hidden)close();});

@@ -261,7 +261,7 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .filePreview{max-width:100%;max-height:48dvh;display:block;margin:0 auto}
 .filePreview>.sourceLines{display:block;width:max-content;min-width:100%;content-visibility:auto;contain-intrinsic-inline-size:auto 0}
 /* A nested viewer would otherwise blur the entire desktop twice. */
-body:not(.mobile) :is(#modal.fileBrowser,#fileViewer)::backdrop{backdrop-filter:none}
+body:not(.mobile) :is(#modal.fileBrowser,#fileViewer,#modal.navDrawer)::backdrop{backdrop-filter:none}
 body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .copyAnswer{padding:6px 3px;color:#747474;font-size:12px}
 .copyAnswer svg{width:16px;height:16px}
@@ -679,7 +679,7 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .taskSpinner{
   margin-inline:3px;flex:none;width:14px;height:14px;border-radius:50%;
   border:2px solid currentColor;border-top-color:transparent;color:var(--muted);
-  animation:task-spin .9s linear infinite;
+  animation:task-spin .9s steps(18) infinite;
 }
 @keyframes task-spin{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.taskSpinner{animation:none}}
@@ -702,7 +702,7 @@ header .readStop{margin-left:auto}
 .mobile #live.resuming:before{width:4px;height:4px;background:currentColor;box-shadow:-7px 0,7px 0}
 .mobile #live.working:before{
   box-sizing:border-box;width:18px;height:18px;border:2px solid currentColor;
-  border-top-color:transparent;background:none;animation:task-spin .9s linear infinite;
+  border-top-color:transparent;background:none;animation:task-spin .9s steps(18) infinite;
 }
 .mobile #live.subscribed:before{width:14px;height:14px}
 .mobile #live.subscribed:not(.working):before{transform:scale(.5)}
@@ -934,6 +934,9 @@ body:not(.mobile) #agents[open]{
 }
 .mobile #switcher svg{width:24px;height:24px}
 .mobile header{padding:4px var(--gutter) 4px calc(var(--gutter) - 8px);column-gap:5px}
+/* The shaded backdrop already separates full-size sheets. A large blurred
+   shadow on a sliding drawer is particularly costly in mobile WebKit. */
+.mobile #modal[open],#modal.navDrawer[open]{box-shadow:none}
 #modal.navDrawer[open]{
   --gutter:clamp(16px,5vw,24px);
   container:taskDrawer / size;
