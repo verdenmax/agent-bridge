@@ -441,7 +441,7 @@ const messageFiles=(()=>{
         if(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project)throw Error("DENIED");
         return rpc("file_chunk",{...fileTarget(f),offset,version,length,...representation});
       }
-      const source=fileSnapshots.source(f,request,zipHeader);
+      const source=fileSnapshots.source(f,request);
       async function derived(entry,signal){
         const pdf=entry==="office";
         if(!pdf&&!catalog?.file_policy?.archive_entries)throw Error("请更新电脑端后再按需浏览此压缩包。");
@@ -450,7 +450,7 @@ const messageFiles=(()=>{
           const reply=await request(offset,length,pinned,null,null,pdf?{office_pdf:true}:{archive_entry:entry});
           if(!pinned||(pdf?reply.source_version:reply.version)!==pinned)throw Error("FILE_CHANGED");
           return reply;
-        },zipHeader,[pinned,entry]);
+        },[pinned,entry]);
         return reader.read(0,undefined,()=>!signal.aborted);
       }
       if(f.path){
@@ -464,13 +464,13 @@ const messageFiles=(()=>{
     function expectRange(start,view){
       ranges.set(start,new Uint8Array(view.buffer,view.byteOffset,view.byteLength));
     }
-    async function read(start,length,live,progress,detectZip=false){
+    async function read(start,length,live,progress,probe){
       if(!live())throw Error("CANCELLED");
       if(changed)throw Error("FILE_CHANGED");
       if(overLimit(total))throw Error("FILE_TOO_LARGE");
-      if(detectZip){
-        const head=await localBytes(f.local.slice(0,4),f.name);
-        if(zipHeader(new Uint8Array(head)))return null;
+      if(probe){
+        const head=await localBytes(f.local.slice(0,12),f.name);
+        if(probe(new Uint8Array(head),total))return null;
       }
       if(length===undefined){
         const copy=await localCopy(f.local,f.name,fileLimit);
@@ -799,8 +799,7 @@ const messageFiles=(()=>{
 
   // Detect content from bytes. Never give a file URL, HTML, SVG or PDF an
   // executable context inside the privileged console or its WebView.
-  async function inspect(blob,upload=false){
-    const head=Array.from(new Uint8Array(await blob.slice(0,12).arrayBuffer()));
+  function signature(head){
     const starts=(...sig)=>sig.every((b,i)=>head[i]===b);
     if(starts(137,80,78,71,13,10,26,10))return {mime:"image/png"};
     if(starts(255,216,255))return {mime:"image/jpeg"};
@@ -808,6 +807,10 @@ const messageFiles=(()=>{
     if(starts(82,73,70,70)&&String.fromCharCode(...head.slice(8))==="WEBP")return {mime:"image/webp"};
     if(starts(37,80,68,70,45))return {mime:"application/pdf"};
     if(zipHeader(head))return {mime:"application/zip"};
+  }
+  async function inspect(blob,upload=false){
+    const kind=signature(new Uint8Array(await blob.slice(0,12).arrayBuffer()));
+    if(kind)return kind;
     if(blob.size<=(upload?textLimit:filePreview.textLimit)){
       const bytes=await blob.arrayBuffer();
       try{
@@ -1325,8 +1328,18 @@ const messageFiles=(()=>{
         }
         kind={mime:"application/zip"};
       }else{
-        blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
-        if(!direct)kind=blob?await inspect(blob):{mime:"application/zip"};
+        // Use the same signature as full inspection. A binary prefix
+        // or an over-limit text cannot become previewable later. Never
+        // offer the prefix itself as an attachment, download or share.
+        const probe=!f.id&&intent==="preview"&&((head,size)=>{
+          const known=signature(head);
+          if(known?.mime==="application/zip")kind=known;
+          else if(!known&&(size>filePreview.textLimit||head.includes(0)))
+            kind={mime:"application/octet-stream"};
+          return !!kind;
+        });
+        blob=await source.read(0,undefined,live,progress,probe);
+        if(!direct&&blob)kind=await inspect(blob);
       }
       if(!folder&&!blob&&office&&f.local&&source.size<=filePreview.cardLimit)
         blob=f.local;
@@ -1379,7 +1392,7 @@ const messageFiles=(()=>{
       }
       const view=el("div",null,"documentView");
       body.append(view);
-      preview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line,live,report,loadImage:relatedImage(f,parent,live),
+      preview=filePreview.mount({view,blob,size:source.size,text,mime,archive,canExport,name:f.name,line,live,report,loadImage:relatedImage(f,parent,live),
         source:()=>textPreview(text,line,detail),picture:(openHint,signal)=>picture(blob,mime,openHint,signal),
         sendImage:(image,signal)=>{
           if(!image.size||image.size>fileLimit)throw Error("IMAGE_SIZE");
@@ -1426,7 +1439,7 @@ const messageFiles=(()=>{
       let share;
       if(f.path){
         const image=view.querySelector(".fileCanvas img");
-        const attachable=!archive&&blob.size&&blob.size<=8*MiB&&(image||text!==undefined&&blob.size<=textLimit);
+        const attachable=!archive&&blob?.size&&blob.size<=8*MiB&&(image||text!==undefined&&blob.size<=textLimit);
         pathActions(attachable?blob:null,mime,image);
       }
       if(f.path||mobile&&saved){

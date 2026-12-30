@@ -56,7 +56,7 @@ const fileSnapshots=(()=>{
       if(parts[0]==="file"&&typeof parts[3]==="string")return parts[3];
     }catch{} // The display label is optional in earlier indexes.
   }
-  function source(f,request,zipHeader,member){
+  function source(f,request,member){
     // Prefix and tail belong to one reader, including across a manual clear.
     // A decoded stream must never replace its archive in the offline store.
     const key=member?JSON.stringify(["member",identity(f),...member]):identity(f);
@@ -83,7 +83,7 @@ const fileSnapshots=(()=>{
       }finally{if(pending.get(key)===owner)pending.delete(key);}
     }
     const hasRanges=()=>!!catalog?.file_policy?.ranges||!!(f.id&&catalog?.attachment_ranges);
-    async function fill(start,length,owner,progress=()=>{},detectZip=false,{cap,whole=false,checked}={}){
+    async function fill(start,length,owner,progress=()=>{},probe,{cap,whole=false,checked}={}){
       const {live}=owner,ranges=hasRanges();
       if(f.path&&!ranges&&length!==undefined)throw Error("请更新电脑端后再按需浏览 ZIP。");
       if(!ranges&&cap&&!whole)return null;
@@ -146,7 +146,8 @@ const fileSnapshots=(()=>{
       if(!verify&&((whole&&ranges)||(!same&&spans.length&&spans[0][0]<=offset)))await get(0,0);
       if(whole&&total>cap)return null;
       const end=()=>total===undefined?goal:Math.min(goal??total,total);
-      let sniff=detectZip&&ranges&&!start;
+      let sniff=probe&&!start;
+      const header=12; // Longest supported signature, including WebP.
       while(total===undefined||offset<end()){
         if(!live())throw Error("CANCELLED");
         if(total!==undefined){
@@ -162,15 +163,18 @@ const fileSnapshots=(()=>{
           parts.push(pos===offset&&pos+blob.size===until?blob:blob.slice(offset-pos,until-pos));
           spans.shift();offset=until;
         }else{
-          const until=Math.min(sniff?4:Infinity,pos??Infinity,goal??Infinity);
+          const until=Math.min(sniff&&ranges?header:Infinity,pos??Infinity,goal??Infinity);
           const bytes=await get(offset,Number.isFinite(until)?until-offset:undefined);
           if(whole&&total>cap)return null;
-          if(detectZip&&!ranges&&!offset&&zipHeader(bytes))return null;
           parts.push(bytes);offset+=bytes.length;
         }
-        if(sniff&&(offset>=4||offset===total)){
-          const head=new Blob(parts).slice(0,4);
-          if(zipHeader(new Uint8Array(await head.arrayBuffer())))return null;
+        if(sniff&&(offset>=header||offset===total)){
+          const head=new Blob(parts).slice(0,header);
+          if(probe(new Uint8Array(await head.arrayBuffer()),total)){
+            // An explicit export can continue from these checked bytes.
+            owner.checkpoint?.();
+            return null;
+          }
           sniff=false;
         }
         progress(offset-start,end()-start);

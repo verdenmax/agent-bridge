@@ -5868,6 +5868,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store["plan_reads"].append(len(base64.b64decode(result["data"]["data"])))
             if op=="file_chunk" and "archive_reads" in store and v["body"]["path"].endswith("资料.tar.gz") and result.get("ok"):
                 store["archive_reads"].append((v["body"].get("archive_entry"),len(base64.b64decode(result["data"]["data"]))))
+            if op=="file_chunk" and "binary_reads" in store and result.get("ok") and v["body"]["path"]==binary.name:
+                store["binary_reads"].append(len(base64.b64decode(result["data"]["data"])))
             if op=="file_chunk" and "zip_reads" in store and result.get("ok") and v["body"]["path"]==package.name:
                 part=result["data"]
                 store["zip_reads"].append((part["offset"],len(base64.b64decode(part["data"]))))
@@ -6409,6 +6411,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await change_scope(True)
         await app.evaluate("queryScope()")
         await expect(viewer).to_be_hidden()
+        # An unsupported prefix should not transfer an entire file. An
+        # explicit export must still produce every byte of the original.
+        binary=b.project/"原始数据.bin"
+        binary.write_bytes(b"\0"+b"data"*50000)
+        reads=store["binary_reads"]=[]
+        await app.evaluate("""name=>messageFiles.open({name,path:name,
+            project:current.project,fileSession:current.session})""",binary.name)
+        await expect(viewer.locator(".unavailable")).to_contain_text("无法预览")
+        assert 0<sum(reads)<=64,reads
+        save=viewer.get_by_role("button",name="保存到设备")
+        await save.click()
+        await expect(save).to_be_enabled()
+        assert device_ui.exports.pop(binary.name)==binary.read_bytes()
+        assert sum(reads)==binary.stat().st_size
+        del store["binary_reads"]
+        await app.locator("#fileClose").click()
         # A replaced archive must never satisfy a member read from the old index.
         await app.evaluate("""name=>messageFiles.open({name,path:name,
             project:current.project,fileSession:current.session})""",package.name)
