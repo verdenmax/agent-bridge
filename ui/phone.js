@@ -843,9 +843,15 @@ const phone=(()=>{
       relayUsage?.(routeCurrent);
       const label=({lan:"局域网直连",ipv6:"IPv6 直连",p2p:"公网 P2P 直连",forward:connection&&automatic?"自有服务器转发 · 后台尝试直连":"自有服务器转发",relay:"中继"})[data?.connection_path];
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
-      probe.hidden=!automatic||data?.connection_path!=="forward"||!reason;
-      probe.textContent=probe.hidden?"":"上次直连尝试 · "+reason;
-      pathText.textContent=isConnecting()?"正在检查连接…":(connection?"本次连接 · ":"")+(label||unknownPath);
+      const diagnostic=automatic&&data?.connection_path==="forward"&&reason?"上次直连尝试 · "+reason:"";
+      const path=isConnecting()?"正在检查连接…":(connection?"本次连接 · ":"")+(label||unknownPath);
+      if(probe.textContent===diagnostic&&pathText.textContent===path)return;
+      // A route change can add several lines above a visible policy action.
+      const restore=connection&&automatic?readingAnchor(routeChoice.children,$("dialogBody")):null;
+      probe.hidden=!diagnostic;
+      probe.textContent=diagnostic;
+      pathText.textContent=path;
+      restore?.();
     }
     const routeChoice=el("div",null,"routeChoice");
     if(connection){
