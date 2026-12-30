@@ -56,8 +56,8 @@ const htmlPreview=(()=>{
   }
   // Observe placeholders only in the open reader, never in message excerpts.
   // Only bytes from the authorized loader or inline raster data reach an img.
-  function pictures(reader,slots,load,signal){
-    const pending=[],seen=new Map(),urls=[];
+  function pictures(reader,slots,load,signal,changed){
+    const pending=[],seen=new Map(),urls=[],interrupted=new Set();
     let running=false,remaining=12*1024*1024;
     const observer=new IntersectionObserver(entries=>{
       for(const item of entries)if(item.isIntersecting){
@@ -65,6 +65,12 @@ const htmlPreview=(()=>{
       }
       pump();
     },{root:reader,rootMargin:"160px"});
+    // Only interrupted references rejoin the visibility queue. Rechecking a
+    // repeated image still uses a single authorized read in this document.
+    function reconnect(){
+      for(const [slot,raw] of slots)if(interrupted.has(raw))observer.observe(slot);
+      interrupted.clear();
+    }
     signal.addEventListener("abort",()=>{
       observer.disconnect();pending.length=0;
       for(const url of urls)URL.revokeObjectURL(url);
@@ -95,19 +101,32 @@ const htmlPreview=(()=>{
       try{
         while(pending.length&&!signal.aborted){
           const slot=pending.shift(),raw=slots.get(slot);
-          if(!slot.isConnected||!slot.getClientRects().length||getComputedStyle(slot).visibility==="hidden")continue;
-          if(!seen.has(raw))seen.set(raw,await resolve(raw).catch(()=>null));
+          // Switching to source can detach the reader while a sibling loads.
+          if(!slot.isConnected){observer.observe(slot);continue;}
+          if(interrupted.has(raw)||!slot.getClientRects().length||getComputedStyle(slot).visibility==="hidden")continue;
+          if(!seen.has(raw)){
+            const started=fileConnection;
+            try{seen.set(raw,await resolve(raw));}
+            catch(e){
+              if(!signal.aborted&&connectionInterrupted(e)){
+                interrupted.add(raw);
+                if(online&&started!==fileConnection)reconnect();
+              }else seen.set(raw,null);
+              continue;
+            }
+          }
           const url=seen.get(raw);
           if(!url||signal.aborted)continue;
           const img=el("img");img.decoding="async";img.alt=slot.textContent;
           img.style.cssText="max-width:100%;height:auto;vertical-align:middle";
           img.src=url;
           try{await img.decode();}catch{continue;}
-          if(!signal.aborted)slot.replaceChildren(img);
+          if(!signal.aborted){slot.replaceChildren(img);changed();}
         }
       }finally{running=false;}
     }
     for(const slot of slots.keys())observer.observe(slot);
+    return reconnect;
   }
   function render(text,load,signal){
     // A template fragment discards the opening body tag. Parse in an HTML
@@ -180,7 +199,7 @@ const htmlPreview=(()=>{
     page.append(body);root.append(page);
     const sheet=stylesheet(root,styles);
     reader.setAttribute("role","region");
-    return {reader,attached(){
+    return {reader,attached(changed){
       // WebKit can defer adopted rules on a detached shadow tree until after
       // the first text measurement, enabling Copy for an empty document.
       if(sheet)root.adoptedStyleSheets=[sheet];
@@ -192,12 +211,12 @@ const htmlPreview=(()=>{
       const transparent=[...root.querySelectorAll(selectors.join(","))]
         .filter(node=>getComputedStyle(node).opacity==="0");
       for(const node of transparent)node.style.setProperty("display","none","important");
-      if(slots.size&&signal&&!signal.aborted)pictures(reader,slots,load,signal);
       // Carry an opaque page color into the margins and over wide lines.
       for(const node of [page,body]){
         const color=getComputedStyle(node).backgroundColor;
         if(color.startsWith("rgb(")){reader.style.backgroundColor=color;break;}
       }
+      if(slots.size&&signal&&!signal.aborted)return pictures(reader,slots,load,signal,changed);
     }};
   }
   return {render};

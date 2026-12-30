@@ -214,12 +214,17 @@ async def stream_archive(page,project,store):
     import tarfile, os
     with TemporaryDirectory(dir=project) as tmp:
         path=Path(tmp)/"资料.tar.gz"
-        (path.parent/"图.png").write_bytes(PIXEL)
+        chart=path.parent/"图.png"
+        chart.write_bytes(PIXEL)
         report=path.parent/"新闻"/"摘要.html"
         report.parent.mkdir()
         report.write_text(REPORT,encoding="utf-8")
+        interrupted=asyncio.Event()
+        store["offline_picture"]=(chart.relative_to(project).as_posix(),interrupted)
         await page.evaluate("""path=>messageFiles.open({name:"摘要.html",path,
             project:current.project,fileSession:current.session})""",report.relative_to(project).as_posix())
+        await asyncio.wait_for(interrupted.wait(),6)
+        await page.evaluate("messageFiles.reconnect()")
         await check_picture(page.locator("#fileViewer"))
         await page.locator("#fileClose").click()
         text="读取已选文件".encode()
@@ -637,6 +642,11 @@ async def preview_contract(pc,app,device,capture):
         await show("未发布.html",b"<style>.draft{display:none}</style><p class=draft>draft</p>")
         await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
         await expect(popup.locator(".previewHint")).to_contain_text("静态正文")
+        await close.click()
+        # A loaded image can replace the last copyable text on the page.
+        await show("插图.html",b'<img src="data:image/png;base64,'+base64.b64encode(PIXEL)+b'">')
+        await expect(popup.locator(".fileHtml img")).to_have_js_property("naturalWidth",1)
+        await expect(popup.get_by_role("button",name="复制正文")).to_be_disabled()
         await close.click()
         # Closing the last section cannot leave a copy action that writes empty text.
         await show("详情.html",b"<details><summary></summary><p>Details</p></details>")

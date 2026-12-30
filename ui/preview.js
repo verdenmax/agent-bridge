@@ -837,7 +837,14 @@ const filePreview=(()=>{
         toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
         // Detaching a scroller resets its offsets in both WebKit and Chromium.
         const positions=new Map();
-        let formatted,attached,rendered=false;
+        let formatted,attached,rendered=false,pending=false;
+        // Folded details and image placeholders can supply the last visible
+        // words on the page. Measure once per frame as the content changes.
+        function queueBodyCopy(){
+          if(pending)return;
+          pending=true;
+          requestAnimationFrame(()=>{pending=false;if(rendered&&live())bodyCopy(true);});
+        }
         function bodyCopy(changed=false){
           const article=html?formatted.shadowRoot.firstElementChild:formatted;
           // innerText on a hidden body can return its entire textContent.
@@ -847,7 +854,11 @@ const filePreview=(()=>{
           view.querySelector(".previewHint")?.remove();
           copy("复制正文",available?()=>{
             const restore=markDeletions(article);
-            try{return visibleText();}finally{restore();}
+            try{
+              const body=visibleText();
+              if(!body.trim())throw staleCopy;
+              return body;
+            }finally{restore();}
           }:null);
           if(available||html&&article.querySelector('[data-tag="img"] img'))return;
           if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
@@ -871,15 +882,7 @@ const filePreview=(()=>{
               else formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
               if(md||html)followParagraph(formatted);
-              if(html){
-                // Opening several details at once should measure the text once.
-                let pending=false;
-                formatted.shadowRoot.addEventListener("toggle",()=>{
-                  if(pending)return;
-                  pending=true;
-                  requestAnimationFrame(()=>{pending=false;if(rendered&&live())bodyCopy(true);});
-                },{capture:true,signal});
-              }
+              if(html)formatted.shadowRoot.addEventListener("toggle",queueBodyCopy,{capture:true,signal});
               formatted.tabIndex=0;
               if(sheet){formatted.setAttribute("role","region");fitTableHeader(formatted,signal);}
               formatted.setAttribute("aria-label",html?"HTML 静态预览":sheet?"表格预览":"Markdown 预览");
@@ -909,8 +912,10 @@ const filePreview=(()=>{
           rendered=preview;
           view.replaceChildren(next);
           if(preview&&attached){
-            try{attached();}
-            catch{
+            try{
+              const reconnect=attached(queueBodyCopy);
+              if(reconnect)viewer.addEventListener("reconnect",reconnect,{signal});
+            }catch{
               toggle.hidden=true;
               report("此文件无法排版，已显示原文。");
               return switchMode(false);

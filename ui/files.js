@@ -575,6 +575,7 @@ const messageFiles=(()=>{
   }
   function reconnect(){
     ++fileConnection;
+    $("fileViewer").dispatchEvent(new Event("reconnect"));
     // Both thumbnails and excerpts rejoin the normal visibility queue.
     for(const box of document.querySelectorAll("[data-retry-preview]")){
       const start=jobs.get(box);

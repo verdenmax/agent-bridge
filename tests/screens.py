@@ -5476,6 +5476,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":False,"error":"OFFLINE"}
             if op=="files" and store.pop("offline_directory",False):
                 return {"ok":False,"error":"OFFLINE"}
+            if op=="file_chunk" and (picture:=store.get("offline_picture")) and v["body"]["path"]==picture[0]:
+                store.pop("offline_picture")[1].set()
+                return {"ok":False,"error":"OFFLINE"}
             if op=="file_chunk" and v["body"]["path"]=="plan.md" and store.pop("offline_plan",False):
                 return {"ok":False,"error":"OFFLINE"}
             if (op=="file_chunk" and v["body"]["path"]=="plan.md" and
