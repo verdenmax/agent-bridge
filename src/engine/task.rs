@@ -1586,9 +1586,9 @@ async fn codex_models(cfg: &Config) -> Result<Vec<Value>> {
 pub(super) async fn standalone_quota(cfg: &Config) -> Result<Value> {
     // A moved or deleted project cannot invalidate an account-level query.
     let home = PathBuf::from(crate::platform::home());
-    // Only the primary read must finish in four seconds. Its result must
-    // survive a slow account classification or a child slow to exit on EOF.
-    let deadline = Instant::now() + Duration::from_secs(4);
+    // The primary budget includes CLI startup. Keep the extra second for
+    // account classification and a child slow to exit on EOF.
+    let deadline = Instant::now() + Duration::from_secs(12);
     let request = standalone_read(cfg, &home, async |w, r| {
         let report = timeout_at(
             deadline,

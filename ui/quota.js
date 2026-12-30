@@ -135,7 +135,8 @@ const quota=(()=>{
   const recheckable=data=>data.live_error||["missing","unavailable","sign_in","no_plan"].includes(data.status);
   const lastReading=data=>hasReading(data)&&!data.stale?{...data,stale:true}:data;
   function schedule(entry,old,data,now){
-    entry.until=now+(entry.retry?5000:45000);
+    const seconds=entry.retry?5:data.retry_after||45;
+    entry.until=now+seconds*1000;
     function limit(seconds,minimum=0){
       if(!seconds)return;
       const deadline=seconds*1000;
@@ -149,14 +150,14 @@ const quota=(()=>{
     }
     // A second viewer can receive a nearly expired host sample. The host
     // reports whole seconds. Allow for rounding and leave a floor for skew.
-    if(data.checked)limit(data.checked+46,5000);
+    if(data.checked)limit(data.checked+seconds+1,seconds<45?1000:5000);
     for(const w of data.windows||[])limit(w.resets);
     if(data.observed)limit(data.observed+86400);
   }
-  function fetchQuota(harness,verified=false){
+  function fetchQuota(harness,verified=false,refresh=false){
     if(!quotaDisplay.enabled().includes(harness))return;
     const old=cache.get(harness);
-    if(old&&(!online||old.until>Date.now()))return old.promise;
+    if(old&&(!online||old.until===Infinity||!refresh&&old.until>Date.now()))return old.promise;
     // A fresh scope reply can arrive before the first roster. Opening
     // a cached drawer during an outage is not evidence of a usable link.
     if(!online&&!verified){
@@ -166,7 +167,7 @@ const quota=(()=>{
     }
     const next={until:Infinity,view:usable(old?.view)};
     if(old?.view!==next.view&&harness===selected())paint(next.view);
-    next.promise=rpc("quota",{harness}).catch(e=>{
+    next.promise=rpc("quota",refresh?{harness,refresh:true}:{harness}).catch(e=>{
       next.retry=true;
       return {status:e.message==="DENIED"?"denied":connectionInterrupted(e)?"offline":"unavailable"};
     }).then(data=>{
@@ -233,7 +234,8 @@ const quota=(()=>{
     const head=node.querySelector("h3");
     head.querySelector("small")?.remove();
     if(data.plan)head.append(el("small",data.plan[0].toUpperCase()+data.plan.slice(1)+" 套餐"));
-    node.replaceChildren(head);
+    // Preserve focus on the refresh control while replacing only the reading.
+    while(node.childElementCount>1)node.lastElementChild.remove();
     const problem=errors[launchErrors[data.live_error]]||liveErrors[data.live_error];
     if(data.status==="limited"){
       node.append(el("p","当前套餐额度已受限"));
@@ -286,17 +288,37 @@ const quota=(()=>{
       const node=el("section"),head=el("h3",names[key]);
       node.dataset.harness=key;
       head.prepend(badge(key));
-      node.append(head,el("p","正在读取…"));
+      const top=el("div",null,"quotaTop");
+      top.append(head);
+      if(catalog?.quota_refresh){
+        const reload=button("","quotaRefresh",()=>{
+          if(online&&allowed()&&inDialog(node))update(node,{refresh:true});
+        });
+        reload.title="刷新 "+names[key]+" 额度";
+        reload.setAttribute("aria-label",reload.title);
+        reload.append(icon("refresh"));
+        top.append(reload);
+      }
+      node.append(top,el("p","正在读取…"));
       list.append(node);
       update(node,{opening:true,verified});
     }
   }
-  function update(node,{opening=false,verified=false}={}){
-    const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key,verified);
+  function refreshState(node,entry){
+    const reload=node?.querySelector(".quotaRefresh");
+    if(!reload)return;
+    const pending=online&&entry.until===Infinity;
+    reload.setAttribute("aria-disabled",String(!online||pending));
+    reload.setAttribute("aria-busy",String(pending));
+  }
+  function update(node,{opening=false,verified=false,refresh=false}={}){
+    const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key,verified,refresh);
     if(!read)return;
     const entry=cache.get(key),pending=entry.view,list=node.parentElement;
+    refreshState(node,entry);
     function show(){
       if(id!==cycle||cache.get(key)!==entry||!inDialog(list)||!allowed())return;
+      refreshState(node,entry);
       if(list.contains(node))render(node,entry.view);
       else if(entry.view.status!=="offline"&&list.querySelector(".quotaOffline"))populate(list);
     }
@@ -316,6 +338,7 @@ const quota=(()=>{
     const now=Date.now();
     for(const [key,entry] of cache){
       if(online&&entry.until!==Infinity)continue;
+      refreshState(visibleCard(key),entry);
       const valid=usable(entry.view,now);
       const value=online?valid:lastReading(valid)||{status:"offline"};
       if(value===entry.view)continue;
@@ -344,7 +367,9 @@ const quota=(()=>{
     // An old read can report a network failure after the roster reconnects.
     // A replacement request or device change already retired its cache entry.
     for(const [key,entry] of cache)entry.promise.then(()=>{
-      if(!online||cache.get(key)!==entry||!entry.view?.stale&&entry.view?.status!=="offline")return;
+      if(!online||cache.get(key)!==entry)return;
+      refreshState(visibleCard(key),entry);
+      if(!entry.view?.stale&&entry.view?.status!=="offline")return;
       entry.until=0;
       tick();
     });

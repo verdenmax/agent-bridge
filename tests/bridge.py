@@ -51,6 +51,9 @@ for line in sys.stdin:
             print(json.dumps({"id":req["id"],"error":{"code":-32601,"message":"unsupported"}}),flush=True)
             continue
         with Path("quota-reads").open("a") as out: print(req["method"],file=out)
+        if Path("slow-quota").exists():
+            import time
+            time.sleep(4.4)
         if reply:=Path("quota-live").read_text():
             print(json.dumps({"id":req["id"],**json.loads(reply)}),flush=True)
             continue

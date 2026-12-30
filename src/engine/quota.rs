@@ -13,7 +13,15 @@ use tokio::{
     time::timeout,
 };
 
+// The owner transport has a 30 s deadline. Leave room for child shutdown,
+// history fallback and the reply, even when both live routes time out.
+const CODEX_BUDGET: Duration = Duration::from_secs(24);
+const SHARED_BUDGET: Duration = Duration::from_secs(8);
+
 type Sample = Option<(Instant, Value)>;
+fn cache_seconds(view: &Value) -> u64 {
+    view["retry_after"].as_u64().unwrap_or(45)
+}
 #[derive(Default)]
 struct Slot {
     sample: Mutex<Sample>,
@@ -89,20 +97,28 @@ impl Quotas {
         cfg: &Config,
         library: &library::Library,
         engine: &str,
+        refresh: bool,
     ) -> Result<Value> {
         let i = task::ENGINES
             .iter()
             .position(|&h| h == engine)
             .context("BAD_INPUT")?;
         // Collapse duplicate probes of one account without serializing unrelated engines.
+        let requested = Instant::now();
         let mut slot = self.0[i].lock().await;
         if let Some((at, view)) = &*slot
-            && at.elapsed() < Duration::from_secs(45)
+            && (!refresh || *at >= requested)
+            && at.elapsed() < Duration::from_secs(cache_seconds(view))
             && current(view, seconds())
         {
             return Ok(view.clone());
         }
-        let mut view = match timeout(Duration::from_secs(8), probe(cfg, library, engine)).await {
+        let budget = if engine == "codex" {
+            CODEX_BUDGET
+        } else {
+            Duration::from_secs(8)
+        };
+        let mut view = match timeout(budget, probe(cfg, library, engine)).await {
             Ok(Ok(view)) => view,
             Ok(Err(e)) if e.to_string() == "AUTH_REQUIRED" => json!({"status":"sign_in"}),
             Ok(Err(e))
@@ -118,6 +134,14 @@ impl Quotas {
             }),
             Err(_) => json!({"status":"unavailable","live_error":"timeout"}),
         };
+        // Retry transient readings sooner, including a successful history
+        // fallback. Repeated probes won't fix a missing CLI or credentials.
+        if matches!(
+            view["live_error"].as_str(),
+            Some("timeout" | "unavailable" | "empty" | "launch")
+        ) {
+            view["retry_after"] = json!(5);
+        }
         view["harness"] = json!(engine);
         view["checked"] = json!(seconds());
         *slot = Some((Instant::now(), view.clone()));
@@ -144,7 +168,7 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             // The desktop package can run a private stdio server even when
             // no shared control socket exists. Reserve time for both routes.
             let started = Instant::now();
-            let shared = timeout(Duration::from_secs(2), codex::quota(cfg)).await;
+            let shared = timeout(SHARED_BUDGET, codex::quota(cfg)).await;
             if let Ok(Ok(data)) = &shared
                 && let Some(mut view) = live_codex(data, seconds())
             {
@@ -184,8 +208,8 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             let mut view = json!({"status":"unavailable"});
             let history =
                 library.codex_limits(cfg, |at, limits| codex_report(limits, Some(at), seconds()));
-            let budget = Duration::from_millis(7750)
-                .saturating_sub(started.elapsed())
+            let budget = CODEX_BUDGET
+                .saturating_sub(started.elapsed() + Duration::from_millis(250))
                 .min(Duration::from_millis(1500));
             if !budget.is_zero()
                 && let Ok(Ok(Some(sample))) = timeout(budget, history).await
