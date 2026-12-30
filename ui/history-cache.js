@@ -860,7 +860,12 @@ const historyCache=(()=>{
     if(s.busy){await s.ready;if(!active())return;}
     const row=heads().find(r=>same(r,key));
     if(current&&same(key,identity(current))&&snapshot&&!snapshot.readFailed||
-        pages.local&&same(pages.local.row,key)&&(!row||!pages.local.prompt))return dismiss();
+        pages.local&&same(pages.local.row,key)&&(!row||!pages.local.prompt)){
+      dismiss();
+      // Only the live snapshot can confirm which reply was actually seen.
+      if(taskReplies.unread(threadKey(item)))end();
+      return;
+    }
     const events=row?await read(s,row):null;
     if(!active())return;
     const hint=s.known.get(key.session)||retained(s)?.get(key.session);

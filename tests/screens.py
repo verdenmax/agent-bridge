@@ -3100,7 +3100,17 @@ async def offline_history(b,link):
             await search.fill("")
             await expect(app.locator("#dialogBody .entry").first).to_have_attribute("data-session",session)
             await expect(saved_task.locator(".pinMark")).to_be_visible()
+            # A list can announce a reply before its body arrives. Jump to
+            # the last available message without acknowledging that reply.
+            await app.evaluate("""()=>{
+                $("scroll").scrollTop-=400;
+                taskReplies.observe([{...current,reply_at:Date.now(),reply_ref:"newer"}]);
+            }""")
+            await app.wait_for_function("()=>!pages.following")
+            await expect(saved_task.locator(".taskUnread")).to_be_visible()
             await saved_task.click()
+            await app.wait_for_function("()=>pages.following")
+            assert await app.evaluate("taskReplies.unread(threadKey(current))")
             await expect(text).to_have_value("切换会话前的草稿")
             await expect(send).to_be_disabled()
             reads=len(requests)
