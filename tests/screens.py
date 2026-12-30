@@ -2380,7 +2380,21 @@ async def check_composer(page):
           }finally{applyScope(saved,true);}
         }
         const request={kind:"approval",title:"Read file",reason:"Check a file. ".repeat(250)};
-        draw({...snapshot,pending:[{...request,request:"check-1"}]});
+        const blocked={...snapshot,pending:[{...request,request:"check-1"}]};
+        // Refocusing a detached editor restores its selection but loses
+        // the unfinished IME candidate. Keep the same field in both directions.
+        for(const next of [blocked,snapshot]){
+          const parent=editing.closest("#decisions,#messages");
+          editing.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
+          draw(next);
+          if(!parent.contains(editing)||document.activeElement!==editing||
+             !!box.querySelector("fieldset")!==!!next.pending?.length)
+            throw Error("approval interrupted composition or was hidden");
+          editing.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));
+          draw(next);
+          if(parent.contains(editing))throw Error("answer stayed behind after composition");
+        }
+        draw(blocked);
         if(!$("messages").contains(editing)||document.activeElement!==editing||editing.value!=="Second"||
            editing.selectionStart!==1||editing.selectionEnd!==4)throw Error("answer interrupted by approval");
         // An adjacent decision can move into the first one's coordinates.

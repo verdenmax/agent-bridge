@@ -1826,10 +1826,20 @@ function draw(view,settled){
     if(activeReply?.isConnected)activeReply.retireFor?.(latest);
   }
   const q=latest&&!answeredFollowups.has(followupKey(current,latest))?latest:null;
-  const prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
+  let prompt=q&&current.state!=="history"&&!view.pending?.length&&!view.waiting_on&&catalog?.write!==false&&
     !deferredQuestions.has(json([current.session,q.id]))?q:null;
   const replies=new Map(Array.from(document.querySelectorAll("#messages .replyCard,#decisions .replyCard"),
     node=>[node.dataset.request,node]));
+  // Reparenting an active IME can commit its preedit as literal text.
+  // Hold only this question in place, without delaying a new approval.
+  if(q&&catalog?.write!==false&&activeReply?.composing&&activeReply.contains(editing)&&
+     replies.get(json([current.session,q.id]))===activeReply){
+    const inPanel=$("decisions").contains(activeReply);
+    if(inPanel!==!!prompt){
+      activeReply.pendingMove=true;
+      prompt=inPanel?q:null;
+    }
+  }
   const afterRows=restore&&!held?[]:null;
   const out=messageNodes(events,{...view,prompt,question:q},{container,replies,afterRows,liveWindow:true});
   if(view.readFailed){
@@ -2292,6 +2302,17 @@ function retireSavedAnswers(thread,next){
 function followupCard(q,thread){
   const body=el("section",null,"decision replyCard");
   body.dataset.request=json([thread.session,q.id]);
+  body.addEventListener("compositionstart",()=>{body.composing=true;});
+  body.addEventListener("compositionend",()=>{
+    body.composing=false;
+    if(!body.pendingMove)return;
+    // Let the IME finish the input event. Re-read the current request set.
+    requestAnimationFrame(()=>{
+      if(activeReply!==body||!body.isConnected||body.composing||!body.pendingMove||!snapshot)return;
+      body.pendingMove=false;
+      draw(snapshot);controls();
+    });
+  });
   const title=el("b","回复提问");
   body.append(title);
   const status=el("small","");
@@ -2405,6 +2426,9 @@ const repeatDecision=event=>repeatTap(lastDecisionTap,event);
 function decisions(items,followup,waiting,replies){
   const notice=!items.length&&waiting&&({question:"回答问题",approval:"审批",both:"审批和回答问题"})[waiting];
   const subscribe=notice&&has("observe");
+  // controls() may refresh the terminal notice independently of draw().
+  if(notice&&!replies&&activeReply?.composing&&$("decisions").contains(activeReply))
+    followup=latestFollowup(snapshot.events);
   const panel=$("decisions"),key=json([current?.session,items.map(q=>q.request),followup?.id,notice,subscribe]);
   if(key===decisionKey)return syncApprovalTools(panel,items);
   const existing=new Map(Array.from(panel.children,node=>[node.dataset.request,node]));
@@ -2419,10 +2443,6 @@ function decisions(items,followup,waiting,replies){
     body.append(el("b","原终端正在等待"+notice),el("p","当前连接没有收到可回答的请求。请在原终端处理。"));
     if(subscribe)body.append(button("接收审批与提问","border",()=>commandMenu("observe")));
     rows.push(body);
-  }
-  if(followup){
-    const id=json([current.session,followup.id]);
-    rows.push(existing.get(id)||replies?.get(id)||followupCard(followup,current));
   }
   for(const q of items){
     if(existing.has(q.request)){rows.push(existing.get(q.request));continue;}
@@ -2523,6 +2543,10 @@ function decisions(items,followup,waiting,replies){
       bar.append(b);
     }
     body.append(bar,alert);rows.push(body);
+  }
+  if(followup){
+    const id=json([current.session,followup.id]);
+    rows.push(existing.get(id)||replies?.get(id)||followupCard(followup,current));
   }
   // Keep a surviving request in place as earlier cards disappear. A new
   // set starts at its title instead of inheriting the previous actions' offset.
