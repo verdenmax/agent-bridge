@@ -422,14 +422,18 @@ const conversationNav=(()=>{
     $("jumpIndex").title=boundary()==null?"对话目录":"已载入的消息 · 查看更多";
   }
   function remember(){
-    const top=root.scrollTop,{width,anchor}=pages;
-    const currentAnchor=pages.top===top&&!reflowing(root,pages)&&anchor;
+    const top=root.scrollTop,{width,height,anchor}=pages;
+    // At the end of a long reply, remember its final line, not a later reply.
+    const last=pages.following&&$("flow").hidden&&$("outgoing").hidden&&$("messages").lastElementChild;
+    const currentAnchor=pages.top===top&&!reflowing(root,pages)&&
+      (anchor||last&&{row:last,offset:1,align:1});
     const restore=readingAnchor([...$("previous").children,...$("messages").children],root,false,node=>
       ()=>node.isConnected?node:node.readPosition!=null?
         [...$("previous").children,...$("messages").children].find(other=>other.readPosition===node.readPosition):null);
     return ()=>{
       // Pixel offsets inside a long reply become stale when the text rewraps.
-      if(currentAnchor&&width!==root.clientWidth&&root.contains(currentAnchor.row))
+      if(currentAnchor&&root.contains(currentAnchor.row)&&
+         (width!==root.clientWidth||last&&height!==root.clientHeight))
         reflowReader(root,{width,anchor:currentAnchor,following:false});
       else{root.scrollTop=top;restore?.();}
       trackTranscript();

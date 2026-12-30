@@ -673,7 +673,7 @@ async def check_spawn_return(page):
 def history_line(index):
     # Some rows must rewrap when the reader narrows.
     suffix=" 重新排版后仍能找到上一段文字。" * 8 if index<160 and index%4==1 else ""
-    if index==209:suffix=" 核对每个段落的换行和阅读位置。"*160
+    if index==215:suffix=" 核对每个段落的换行和阅读位置。"*160
     return f"History line {index}"+suffix
 
 
@@ -1127,7 +1127,8 @@ async def check_live_pages(pc,append):
       rememberReading($("jumpWindow"),state,true);
       return !state.following&&state.anchor?.row===row;
     }""")
-    for viewport in ({"width":650,"height":360},pc.viewport_size):
+    size=pc.viewport_size
+    for viewport in (size,{"width":650,"height":360}):
         await pc.set_viewport_size(viewport)
         await expect(older_target.locator(".bubble")).to_be_in_viewport(ratio=.95)
         # Scrolling the menu to the reader midpoint must leave its hit area
@@ -1139,8 +1140,10 @@ async def check_live_pages(pc,append):
     await expect(pc.locator("#text")).to_have_value(draft)
     await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
     # Returning to a rewrapped reply must show the part we were reading.
-    long_reply=pc.locator("#messages .bubble").filter(has_text="History line 209")
-    size=pc.viewport_size
+    await expect(pc.locator("#latest")).to_be_hidden()
+    await pc.set_viewport_size(size)
+    await pc.wait_for_function("()=>!reflowing($('scroll'),pages)")
+    long_reply=pc.locator("#messages .bubble").last
     await long_reply.evaluate("row=>row.scrollIntoView({block:'center'})")
     await pc.wait_for_function("()=>pages.top===$('scroll').scrollTop")
     await pc.locator("#outlineButton").click()
