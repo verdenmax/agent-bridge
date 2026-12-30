@@ -1772,6 +1772,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileTrail{display:flex;gap:3px;align-items:center;overflow-x:auto;scrollbar-width:none;margin-bottom:6px;flex:1 1 74px;min-width:0}
 .fileTrail>*{flex:none;color:var(--muted)}
 .fileTrail .quiet{display:block;max-width:75%;padding:4px 9px;overflow:hidden;white-space:pre;text-overflow:ellipsis}
+.fileTrail .quiet.splitName{display:flex;align-items:center;gap:0;min-width:0}
 .fileTrail .quiet[aria-current]{color:var(--ink);font-weight:600}
 .mobile .fileTrail .quiet{min-height:48px;min-width:48px}
 .filePane .fileEntry{min-height:58px;gap:14px;padding:10px 8px;border-radius:13px;margin:0;justify-content:flex-start;text-align:left}
@@ -1831,8 +1832,8 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .fileToolbar:has(.wide) .fileTrail{margin:0}
 }
 @container phoneFiles (max-height:360px) and (width < 440px){
-  .mobile #modal.fileBrowser:has(.fileToolbar .wide) #dialogTitle{height:1px;clip-path:inset(50%)}
-  .fileToolbar:has(.wide) .fileTrail{position:absolute;top:6px;inset-inline:calc(var(--gutter) + 52px)}
+  .mobile #modal.fileBrowser:has(.fileToolbar) #dialogTitle{height:1px;clip-path:inset(50%)}
+  .fileToolbar .fileTrail{position:absolute;top:6px;inset-inline:calc(var(--gutter) + 52px);margin:0}
 }
 
 /* Local first-connection guide. The cutout never owns the action underneath. */

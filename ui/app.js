@@ -463,13 +463,20 @@ function repeatComposer(action,last){
   // Starting another dictation is intentional unless Send or Stop disappeared.
   return action==="mic"?["send","stop"].includes(last?.composer):action&&last?.composer;
 }
+// A mouse can intentionally navigate into another directory after scrolling
+// the new list. Touch platforms can label both taps of a double tap as 1.
+function archiveStep(event,last,press,button){
+  return last?.archiveStep&&press?.mouse&&event.detail===1&&button?.closest(".archiveList");
+}
 document.addEventListener("mousedown",event=>{
   const button=event.target.closest?.("button"),last=lastSurfaceTap;
   // A second press must not put keyboard focus on the replacement Stop or
   // Remove button. Pressing Enter there would bypass the click guard.
   if(!tour.active()&&last&&(last.held||repeatTap(last,event))&&
       (repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)||
-       last.submenu&&button?.matches(".actionRow")))
+       last.submenu&&button?.matches(".actionRow")||
+       last.layer==="fileViewer"&&last.page!==sheetPage&&button?.closest("#fileViewer")&&
+         !archiveStep(event,last,pressedSurface,button)))
     event.preventDefault();
   if(!mobile&&document.activeElement===$("text")&&button?.matches("#send,#stop,#attachments .chip button.quiet"))
     event.preventDefault();
@@ -532,14 +539,14 @@ document.addEventListener("click",event=>{
   // may intentionally overlap the next step in a small window.
   const composer=composerButton(control),guided=tour.active();
   const last=guided?null:lastSurfaceTap;
-  // Consecutive navigation inside the same dialog is intentional. Archive
-  // folders share a page, but Retry replaces it with a fresh list.
+  // Desktop forms allow consecutive navigation. File and archive folders
+  // replace their rows and can put unrelated actions under the pointer.
   const back=control?.id==="dialogBack";
   // Desktop forms can put the next step at identical coordinates. A double
   // click on a folder must not open a new row that appeared in its place.
   const fileDoubleClick=event.detail>1&&control?.matches(".filePane .fileEntry");
   const navigate=(layer==="modal"||layer==="choicePanel"&&!last?.submenu)&&pressed?.mouse&&!fileDoubleClick||
-    back&&last?.back||control?.matches(".cancel");
+    back&&last?.back||control?.matches(".cancel")||archiveStep(event,last,pressed,control);
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";
@@ -567,6 +574,7 @@ document.addEventListener("click",event=>{
     submenu:control?.matches(".actionRow[aria-haspopup]"),checkingEngines:control?.id==="recheckEngines",
     checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate,#phoneRecheck"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
+    archiveStep:!!control?.closest(".archiveList .archiveRow,.archiveBar"),
     composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);

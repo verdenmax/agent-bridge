@@ -312,17 +312,25 @@ async def stream_archive(page,project,store):
         await page.evaluate("""path=>messageFiles.open({name:"资料.tar.gz",path,
             project:current.project,fileSession:current.session})""",relative)
         viewer=page.locator("#fileViewer")
-        await viewer.get_by_text("目录",exact=True).click()
+        # A double click enters a folder once, even when a new row or
+        # Download appears at exactly the same coordinates.
+        await viewer.get_by_text("目录",exact=True).dblclick(delay=70)
+        await expect(viewer.locator(".archiveRow")).to_have_count(1)
+        assert not await viewer.locator(".archiveRow:focus,.fileActions button:focus").count()
         assert len(reads)==2 and reads[0]==(None,0) and reads[1][0]==0 and 0<reads[1][1]<512,reads
         for _ in range(2):
-            await viewer.get_by_text("说明.txt",exact=True).click()
+            await viewer.get_by_text("说明.txt",exact=True).press("Enter")
             await expect(viewer.locator("pre")).to_have_text(text.decode())
             await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
             await viewer.get_by_label("返回压缩包").click()
         assert reads[2:]==[(2,len(text)),(2,0)],reads
-        path.write_bytes(b"changed")
-        await viewer.get_by_text("说明.txt",exact=True).click()
+        with tarfile.open(path,"w:gz") as out:
+            out.addfile(tarfile.TarInfo("新版本.txt"))
+        await viewer.get_by_text("说明.txt",exact=True).press("Enter")
         await expect(viewer.locator(".problem")).to_contain_text("文件已更新")
+        await expect(viewer.get_by_role("button",name="保存到设备")).to_be_hidden()
+        await viewer.get_by_role("button",name="重新打开").click()
+        await expect(viewer.locator(".archiveRow")).to_contain_text("新版本.txt")
         await page.locator("#fileClose").click()
         del store["archive_reads"]
         return reads

@@ -181,8 +181,8 @@ const archivePreview=(()=>{
     return extract(file.entry||file.blob?input:input.group?.()||input,file,signal);
   }
   async function extract(input,file,signal){
+    if(file.size>filePreview.fileLimit)throw Error("单个文件解压后不能超过 64 MiB。");
     if(file.entry||file.blob){
-      if(file.size>filePreview.fileLimit)throw Error("FILE_TOO_LARGE");
       const blob=file.blob||await input.member(file.entry,signal);
       if(blob.size!==file.size)throw Error("FILE_CHANGED");
       return blob;
@@ -190,7 +190,6 @@ const archivePreview=(()=>{
     const {offset,limit,flags,method,raw,size,packed,crc}=file;
     if(flags&0x41||method===99)throw Error("无法预览加密文件。");
     if(method!==0&&method!==8)throw Error("暂不支持这个文件的压缩方式。");
-    if(size>filePreview.fileLimit)throw Error("单个文件解压后不能超过 64 MiB。");
     if(offset+30+raw.length>limit)throw invalid();
     const header=await bytes(input,offset,30+raw.length,signal);
     const start=offset+30+raw.length+u16(header,28);
@@ -346,13 +345,18 @@ const archivePreview=(()=>{
   }
 
   async function mount({view,signal,copy,report,archive,openHint,intro}){
+    // Downloading the same stale version will fail too. Only recommend
+    // another reader when we can still open the original archive.
+    const explain=e=>failure(e)+(connectionInterrupted(e)||
+      ["FILE_CHANGED","DENIED","FILE_EXPIRED","FILE_TOO_LARGE"].includes(e.message)?"":openHint);
     const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
     view.append(list);list.append(hint);
     let index=archive.index;
     try{index??=await (archive.stream?streams(archive,signal):directory(archive.opening||archive.source,signal));}
     catch(e){
       if(signal.aborted)return;
-      hint.textContent=failure(e)+(connectionInterrupted(e)?"":openHint);
+      hint.textContent=explain(e);
+      archive.invalidate?.(e);
       if(connectionInterrupted(e)){
         list.append(button("重试","border",archive.reopen));
         archive.offerCopy?.(list);
@@ -396,6 +400,8 @@ const archivePreview=(()=>{
     list.addEventListener("focusin",remember,{signal});
     signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
     function draw(folder,focus,visit=focus&&folder.visit){
+      // The next row (or Download) may move under the first click.
+      if(current!==folder)++sheetPage;
       cancelRead();clearError?.();current=folder;list.replaceChildren();
       // Keep macOS sidecars available after the ordinary files and folders.
       const auxiliary=entry=>entry.children?folder===root&&entry.name==="__MACOSX":
@@ -442,7 +448,7 @@ const archivePreview=(()=>{
             });
           }catch(e){
             if(!request.signal.aborted)
-              clearError=report(failure(e)+(connectionInterrupted(e)||e.message==="FILE_CHANGED"?"":openHint),e);
+              clearError=report(explain(e),e);
           }finally{
             if(reading===request)reading=null;
             row.removeAttribute("aria-busy");

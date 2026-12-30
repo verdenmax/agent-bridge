@@ -7948,14 +7948,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await locations.last.click()
         crumb=app.locator(".fileTrail [aria-current]")
         await expect(crumb).to_have_text(extra_root.name)
-        deep=extra_root/("子目录"*15)
+        deep=extra_root/("子目录"*15+"测试版")
         deep.mkdir()
         await crumb.click()
         await app.locator(".fileEntry").get_by_text(deep.name,exact=True).click()
         portrait=app.viewport_size
-        for viewport in [{"width":850,"height":390},portrait]:
+        await expect(crumb).to_have_accessible_name(deep.name)
+        for viewport in [{"width":850,"height":390},{"width":320,"height":305},portrait]:
             await app.set_viewport_size(viewport)
             await expect(crumb).to_be_in_viewport(ratio=0.98)
+            assert await crumb.evaluate("""b=>{
+              const suffix=b.lastElementChild||b;
+              return suffix.scrollWidth<=suffix.clientWidth+1;
+            }""")
         await app.locator("#dialogBack").click()
         await app.locator("#dialogBack").click()
         await expect(locations.last).to_be_focused()

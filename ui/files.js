@@ -11,6 +11,14 @@ function distinctFileRoot(path,paths){
 // An interrupted read can finish after the roster has already reconnected.
 let fileConnection=0;
 const uploadLimits=Object.freeze({count:8,file:4*1024*1024,total:32*1024*1024});
+// Keep the distinguishing suffix when labels share a long prefix.
+function splitFileName(title,name,extension=0){
+  const stem=Array.from(name.slice(0,name.length-extension));
+  if(stem.length<=10){title.textContent=name;return;}
+  const start=stem.slice(0,-4).join("");
+  title.classList.add("splitName");
+  title.replaceChildren(el("bdi",start),el("bdi",name.slice(start.length)));
+}
 const messageFiles=(()=>{
   const MiB=1024*1024, fileLimit=filePreview.fileLimit, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const overLimit=n=>Number.isInteger(n)&&n>fileLimit;
@@ -674,12 +682,7 @@ const messageFiles=(()=>{
   function fileName(f,similar){
     if(similar)return el("b",f.name,"similarName");
     const title=el("b"),ext=type(f),name=f.name;
-    const stem=Array.from(ext==="文件"?name:name.slice(0,-ext.length-1));
-    if(stem.length>10){
-      const start=stem.slice(0,-4).join("");
-      title.className="splitName";
-      title.append(el("bdi",start),el("bdi",name.slice(start.length)));
-    }else title.textContent=name;
+    splitFileName(title,name,ext==="文件"?0:ext.length+1);
     return title;
   }
   // A download or folder request can finish before the second click.
@@ -1277,7 +1280,8 @@ const messageFiles=(()=>{
       titleObserver=new ResizeObserver(()=>requestAnimationFrame(update));
       titleObserver.observe(status);
     }
-    let source;
+    const exports=[];
+    let source,invalidated=false;
     render().catch(e=>{
       if(!live())return;
       const offline=connectionInterrupted(e),interrupted=remote&&offline;
@@ -1322,11 +1326,22 @@ const messageFiles=(()=>{
         if(live()&&!offlineFiles.openIfSaved(f))throw Error("此副本已移除，请重新打开离线文件。");
       }));
     }
+    function invalidate(error){
+      // Reopen the root at its current version, never a member or a
+      // pending export from the old version.
+      if(!live()||!f.path||invalidated||!["FILE_CHANGED","FILE_TOO_LARGE"].includes(error?.message))return;
+      invalidated=true;
+      const reload=button("重新打开","border",()=>{if(live())open(f);});
+      actions.append(reload);
+      if(exports.includes(document.activeElement))reload.focus({preventScroll:true});
+      for(const control of exports)control.hidden=true;
+    }
     function report(message,error){
       lineObserver?.disconnect();
       const line=el("span",message);
       result.replaceChildren(line);
       if(error&&connectionInterrupted(error))offerCopy(result);
+      invalidate(error);
       body.scrollTop=body.scrollHeight;
       return ()=>{if(live()&&line.parentNode===result)result.replaceChildren();};
     }
@@ -1451,7 +1466,8 @@ const messageFiles=(()=>{
       let archive;
       if(!parent&&mime==="application/zip"){
         const input=blob?byteSource({local:blob,name:f.name}):source;
-        archive={...folder,source:input,opening,stream:stream&&f.name,inspect,size:listedSize,offerCopy,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
+        archive={...folder,source:input,opening,stream:stream&&f.name,inspect,size:listedSize,offerCopy,invalidate,
+          reopen:()=>{if(live())open(f);},show(name,member,kind,position){
           if(!live())return;
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
@@ -1497,7 +1513,6 @@ const messageFiles=(()=>{
       // A rotation can expose the full name and resize the observed status.
       if(path===f.name&&!parent)titleObserver.observe(title);
       // Both actions use the same native transfer slot, including the OS picker.
-      const exports=[];
       let clearExportError;
       function exportButton(kind,action,run){
         const label=el("span",action);
@@ -1861,6 +1876,10 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
       });
       // Allow a swipe to reveal the distinguishing part of a long root label.
       if(!p.folder&&rootLabel)crumb.style.maxWidth="none";
+      if(p.folder){
+        splitFileName(crumb,name);
+        crumb.setAttribute("aria-label",name);
+      }
       if(p===state)crumb.setAttribute("aria-current","page");
       crumb.title=p.folder||location?.path||project||name;
       trail.append(crumb);
@@ -1974,10 +1993,18 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
       return open;
     }
     const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
+    // A reflow can move scrollTop by a pixel while the original row stays
+    // put. Retry and a successful first read must agree on that position.
+    const atVisit=()=>visit&&(scroll.scrollTop===(visit.restoredTop||0)||
+      Math.abs(viewport.insetOf(visit.name)-(visit.restoredInset??visit.inset))<2);
     async function load(after){
       const request=++seq,started=fileConnection,trigger=foot.querySelector("button");
-      const atTrigger=()=>trigger&&document.activeElement===trigger&&
-        (nearEnd()||visit&&scroll.scrollTop===(visit.restoredTop||0));
+      // Someone reading a cached list during an outage may have moved on.
+      // Anchor a retry to that row rather than the folder originally left.
+      if(!after&&trigger&&visit&&!atVisit()){
+        visit={...viewport.location(),refresh:true,restoredTop:scroll.scrollTop};
+      }
+      const atTrigger=()=>trigger&&document.activeElement===trigger&&(visit?atVisit():nearEnd());
       loading=true;next=null;
       // Tabbing to the button also scrolls it into view and can start the read.
       if(trigger){
@@ -2055,7 +2082,7 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
         const found=visit&&(visit.refresh?received.has(visit.name):received.get(visit.name)?.directory);
         if(next&&visit&&(visit.refresh||!found)){
           if(received.size<visit.count)return load(next);
-          if(!visit.refresh&&visit.name&&!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
+          if(!found&&visit.name&&!visit.extended&&(visit.refresh||entries.at(-1)?.directory)&&document.activeElement===$("dialogTitle")){
             visit.extended=true;return load(next);
           }
         }
@@ -2064,10 +2091,7 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
         // Rechecking the same incomplete prefix adds no rows. Promoting it
         // would hide a later search hit beyond that prefix during an outage.
         if(!unchanged||!next)cache.put(scopeKey,options,{items,next,listing_revision:revision});
-        // Measuring wrapped names and removing the retry footer can move
-        // scrollTop even though the reader stayed on exactly the same row.
-        const resume=visit&&document.activeElement===$("dialogTitle")&&
-          (scroll.scrollTop===(visit.restoredTop||0)||Math.abs(viewport.insetOf(visit.name)-(visit.restoredInset??visit.inset))<2);
+        const resume=document.activeElement===$("dialogTitle")&&atVisit();
         foot.replaceChildren();
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
