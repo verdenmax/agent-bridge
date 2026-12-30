@@ -3996,6 +3996,39 @@ async def directory_return(page,project):
         await page.locator(f'.fileEntry[title="{folder.name}"]').click()
         scroll=page.locator(".fileScroll")
         target=page.locator('.fileEntry[title="item 1004"]')
+        # Confirming the unchanged first page must not hide a search hit
+        # on page three. A changed listing must retire that provisional hit.
+        status=page.locator(".fileStatus")
+        search=page.get_by_label("搜索当前目录")
+        await expect(status).to_have_text("加载更多")
+        await search.fill("1004")
+        await expect(target).to_be_visible()
+        restore=await page.evaluate_handle("""()=>{
+          const send=rpc;
+          rpc=(op,args)=>op==="files"&&args.query&&args.sort==="name"?
+            Promise.reject(Error("OFFLINE")):send(op,args);
+          return ()=>{rpc=send;};
+        }""")
+        try:
+            for changed in (False,True):
+                if changed:(folder/"item 1004").rename(folder/"item moved")
+                await search.press("Escape")
+                await expect(status).to_have_text("加载更多")
+                await search.fill("1004")
+                await expect(status).to_contain_text("重试")
+                await expect(target).to_have_count(0 if changed else 1)
+            # An empty result in another sort also supersedes the old name.
+            sort=page.get_by_label("文件排序")
+            await sort.select_option("size")
+            await expect(status).to_have_text("没有匹配的项目")
+            await sort.select_option("name")
+            await expect(status).to_contain_text("重试")
+            await expect(target).to_have_count(0)
+        finally:
+            await restore.evaluate("finish=>finish()")
+            await restore.dispose()
+        (folder/"item moved").rename(folder/"item 1004")
+        await search.press("Escape")
         for first in ("0500","1000"):
             await page.locator(".fileStatus button").wait_for()
             await scroll.evaluate("""s=>{

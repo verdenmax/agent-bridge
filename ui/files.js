@@ -1594,8 +1594,9 @@ function directoryCache(){
     const term=query.toLowerCase();
     const latest=[...saved.values()].reverse().find(page=>
       page.directory===directory&&term.includes(page.query?.toLowerCase()||""));
-    // A different sort may have loaded only its first page.
-    const source=latest&&(get(directory,{sort,query:latest.query})||latest);
+    // Prefer the requested sort's loaded pages over a partial prefix.
+    // A complete newer result also tells us which names disappeared.
+    const source=(latest?.next&&get(directory,{sort,query:latest.query}))||latest;
     const items=(source?.items||[...current.values()]).filter(entry=>entry.name.toLowerCase().includes(term));
     if(sort&&source?.sort!==sort){
       const value=entry=>sort==="name"?0:entry[sort]||0;
@@ -1860,7 +1861,8 @@ function fileBrowser({session,project,back,choose}={}){
           page=await read();
         }
         if(!live()||request!==seq)return;
-        if(page.unchanged){
+        const unchanged=page.unchanged;
+        if(unchanged){
           if(!saved?.listing_revision||saved.listing_revision!==page.listing_revision)throw Error("BAD_FRAME");
           page=saved;
         }
@@ -1906,7 +1908,9 @@ function fileBrowser({session,project,back,choose}={}){
         }
         byName=received;
         const items=[...byName.values()];
-        cache.put(scopeKey,options,{items,next,listing_revision:revision});
+        // Rechecking the same incomplete prefix adds no rows. Promoting it
+        // would hide a later search hit beyond that prefix during an outage.
+        if(!unchanged||!next)cache.put(scopeKey,options,{items,next,listing_revision:revision});
         // Measuring wrapped names and removing the retry footer can move
         // scrollTop even though the reader stayed on exactly the same row.
         const resume=visit&&document.activeElement===$("dialogTitle")&&
