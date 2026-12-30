@@ -560,6 +560,7 @@ impl Task {
             managed: true,
             project: None,
             title: s.name.clone(),
+            message_preview: s.events.message_preview(s.name.as_deref()),
             thread_origin: s
                 .origin
                 .as_ref()

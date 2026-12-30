@@ -712,6 +712,7 @@ impl Managed {
             project: None,
             thread_origin: None,
             title: v.meta.title.clone(),
+            message_preview: v.events.message_preview(v.meta.title.as_deref()),
             reply_at: v.events.reply_at,
             turn_started_at: v.active.as_ref().map(|_| v.events.turn_started_at),
             updated: v

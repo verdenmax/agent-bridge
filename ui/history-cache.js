@@ -128,7 +128,7 @@ const historyCache=(()=>{
   // a high surrogate at the end of longer fallback message previews.
   const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
   function summary(item){
-    const {title,updated,pinned}=item;
+    const {updated,pinned}=item,title=item.title||item.message_preview;
     return {...identity(item),title:title&&cacheTitle(title),updated,pinned,thread_origin:threadOrigin(item),
       rank:priority(item),origin:item.state==="history"?"history":undefined};
   }
@@ -744,7 +744,7 @@ const historyCache=(()=>{
        Number(page.event_version.split(":")[0])===page.events.length&&!page.events.some(e=>e.streaming)){
       const latest=book.rows.find(r=>r.session===row.session&&r.before===before);
       if(!latest||latest.seq<=seq){
-        const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||unnamedTask;
+        const title=page.name||current.title||current.message_preview||page.events.find(e=>e.role==="user")?.text||unnamedTask;
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
         const hints=before===null?{pinned:current.pinned,updated:page.updated||current.updated,
           thread_origin:threadOrigin(current)??old?.thread_origin}:{};

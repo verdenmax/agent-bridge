@@ -1056,6 +1056,7 @@ async def acp_options(b,remote,root):
     row=next(r for r in await remote("list") if r["session"]==key)
     assert "compact" in row["actions"] and "review" not in row["actions"] and "mode" not in row["actions"]
     assert "rename" in row["actions"]
+    assert row["title"]=="Options task" and "message_preview" not in row
     title="议"*110+"🌷上海末尾"
     rename=("control",key,"rename","--argument",title,"--id","rename-options")
     receipt=await remote(*rename)
@@ -1723,6 +1724,7 @@ async def main(root):
         assert (await b.call("send",session,"wait","--id","1"))["state"]=="submitted"
         assert (await b.call("send",session,"no","--id","2"))["detail"]=="BUSY"
         rows={r["session"]:r for r in await b.call("list")}
+        assert rows[session]["message_preview"]=="wait" and "title" not in rows[session]
         started=rows[session]["turn_started_at"]
         assert started>0 and "upload" in rows[other]["actions"]
         photo=await b.call("upload",other,"sample.png","iVBORw0KGgo=","--finish")
@@ -1733,6 +1735,7 @@ async def main(root):
         rows={r["session"]:r for r in await b.call("list")}
         assert rows[session]["turn_started_at"]==started and "turn_started_at" not in rows[other]
         assert rows[other]["reply_at"]==reply
+        assert rows[other]["message_preview"]=="check" and "sample.png" not in str(rows[other])
         file=next(e["attachments"][0] for e in s["events"] if e.get("attachments"))
         assert file["name"]=="sample.png" and (await b.call("attachment",other,file["id"]))["data"]=="iVBORw0KGgo="
         assert "used b" in str(s) and "FOREIGN" not in str(s) and "PRIVATE" not in str(s)

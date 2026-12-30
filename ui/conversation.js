@@ -631,7 +631,7 @@ function projectLabels(paths){
 const namesByThread=new Map();
 const unnamedTask="未命名任务";
 function knownTaskTitle(r){
-  return r.title||namesByThread.get(threadKey(r))?.title||previews.get(r.session);
+  return r.title||namesByThread.get(threadKey(r))?.title||r.message_preview||previews.get(r.session);
 }
 function taskTitle(r){return knownTaskTitle(r)||unnamedTask;}
 function taskTime(r){

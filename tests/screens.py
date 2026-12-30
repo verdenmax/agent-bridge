@@ -753,6 +753,11 @@ async def check_running_order(page):
           throw Error("ambiguous task labels");
         folderFirst(left,"sample");folderFirst(right,"sample");folderFirst(other,"other");
         const unnamed={...left,title:null};
+        const preview={...unnamed,message_preview:"窗口二可搜索"};
+        draw(preview,{...right,message_preview:"已有标题"});
+        if(subtitle(unnamed).previousElementSibling.textContent!==preview.message_preview||
+           subtitle(right).previousElementSibling.textContent!==right.title)
+          throw Error("missing managed prompt preview or native title lost");
         draw(unnamed);
         if(tags()||subtitle(unnamed).previousElementSibling.textContent!=="未命名任务")
           throw Error("unexpected ID in the untitled task");

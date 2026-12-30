@@ -614,7 +614,7 @@ fn indexed(
     let title = title
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("{engine} · {}", native.chars().take(8).collect::<String>()));
+        .unwrap_or_else(|| "未命名任务".to_owned());
     let active_root = path
         .ancestors()
         .take(5)

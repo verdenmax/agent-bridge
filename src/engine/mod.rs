@@ -225,6 +225,10 @@ pub struct Info {
     pub reply_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    // The first prompt helps a second client find an unnamed managed task.
+    // It never takes precedence over an engine title or a later rename.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message_preview: Option<String>,
     pub session: String,
     pub managed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,6 +260,7 @@ impl Info {
         Self {
             project: None,
             title: None,
+            message_preview: None,
             thread_origin: None,
             updated: None,
             turn_started_at: None,
@@ -335,6 +340,7 @@ pub(crate) struct Timeline {
     // Independent of updates to the title, streaming text and tool rows.
     reply_at: Option<u64>,
     replying: bool,
+    first_prompt: Option<String>,
     tail: Vec<Value>,
     older: std::collections::VecDeque<(Value, usize)>,
     // Only live, turn-scoped tools have an index. Imported history is immutable.
@@ -344,6 +350,13 @@ pub(crate) struct Timeline {
     origin: Option<(library::Origin, u64)>,
 }
 impl Timeline {
+    fn message_preview(&self, title: Option<&str>) -> Option<String> {
+        if title.is_some() {
+            return None;
+        }
+        self.first_prompt.clone()
+    }
+
     fn finish_reply(&mut self, completed: bool) {
         if std::mem::take(&mut self.replying) && completed {
             self.reply_at = Some(now_millis());
@@ -379,6 +392,19 @@ impl Timeline {
         self.tail.get_mut(index)
     }
     pub(crate) fn append(&mut self, event: Value) {
+        // Store a bounded display hint once. Polling list must not scan a
+        // transcript or start showing a different prompt after eviction.
+        if self.first_prompt.is_none()
+            && event["role"] == "user"
+            && event["kind"] == "text"
+            && let Some(text) = event["text"].as_str()
+        {
+            let text = files::title_preview(text.trim_start());
+            let label = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
+            if !label.is_empty() {
+                self.first_prompt = Some(label.chars().take(44).collect());
+            }
+        }
         if event["role"] == "assistant" && event["text"].as_str().is_some_and(|s| !s.is_empty()) {
             self.replying = true;
         }
