@@ -7380,6 +7380,10 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
     return;
   }
   appliedActivity=read;
+  // Collect the completed directory on an existing foreground heartbeat.
+  // Do not leave a pending first page on the normal 16-second activity cycle.
+  if(page.antigravity_history==="pending")nextActivity=Date.now()+1500;
+  else if(["stale","retrying"].includes(page.antigravity_history))nextActivity=Date.now()+5000;
   taskReplies.observe(page.items);
   // Even a filtered index can report a finished turn in the open log.
   // Do not infer freshness from the unread flag or another binding of this thread.

@@ -3804,9 +3804,20 @@ async def check_acp_history(b, link, browser):
     (root/"acp-startup").write_text("archive")
     old=(await b.call("new"))["session"]
     initial=await browser.new_page()
+    # The first unfiltered library request precedes the full catalog. A cold
+    # ACP index must join the live rows without user input or a full poll cycle.
+    slow=root/"acp-handshake-delay"
+    slow.write_text("4.6")
+    requests=[]
+    initial.on("request",lambda request:requests.append(request.post_data_json)
+               if request.url.endswith("/rpc") and request.method=="POST" else None)
     try:
         await check_initial_quota(initial,link,"list")
+        first=next(r for r in requests if r["op"]=="library")
+        assert first.get("defer_acp")
+        await expect(initial.locator('aside [data-session^="log-agy-"]')).to_be_visible(timeout=12500)
     finally:
+        slow.unlink()
         await initial.close()
     await b.call("configure","antigravity","--model","b")
     await b.call("close",old)
