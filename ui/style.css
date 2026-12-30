@@ -95,21 +95,21 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
   body.mobile:has(>#modal[open] :is(.messageEdit,#pairInput)),
   body:has(>#modal[open] .sharePreview){container:sheetScreen / size}
 }
-/* Keep editors usable even with the landscape keyboard open. */
-.mobile #modal:is(.taskEditor,.manualPair,:has(.rename,#forgetDetails)){
+/* Reserve a complete input or confirmation action above landscape keyboards. */
+.mobile #modal:is(.taskEditor,.manualPair,.commandSheet,:has(.rename,#forgetDetails)){
   --extra:calc(var(--visible-height,100dvh) - 240px);
   padding-block:clamp(12px,var(--extra),18px) clamp(6px,var(--extra),18px)
 }
-.mobile #modal:is(.taskEditor,.manualPair,:has(.rename,#forgetDetails)) .dialogTop{
+.mobile #modal:is(.taskEditor,.manualPair,.commandSheet,:has(.rename,#forgetDetails)) .dialogTop{
   padding-top:clamp(0px,var(--extra),9px);margin-bottom:clamp(0px,var(--extra),13px)
 }
-.mobile #modal:is(.taskEditor,.manualPair,:has(.rename,#forgetDetails)) #dialogError:not(:empty){
+.mobile #modal:is(.taskEditor,.manualPair,.commandSheet,:has(.rename,#forgetDetails)) #dialogError:not(:empty){
   margin-top:clamp(4px,var(--extra),12px);max-height:calc(var(--visible-height,100dvh) / 4)
 }
 .mobile #modal:has(.rename,#forgetDetails) #dialogTitle{line-height:1.25}
-.mobile #modal:is(.manualPair,:has(.rename,#forgetDetails)) #dialogBody{min-height:48px;scroll-padding-block:6px}
-.mobile #modal:is(.manualPair,:has(.rename,#forgetDetails)) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
-.mobile #modal[open]:is(.manualPair,:has(.rename,#forgetDetails)){overflow-y:auto}
+.mobile #modal:is(.manualPair,.commandSheet,:has(.rename,#forgetDetails)) #dialogBody{min-height:48px;scroll-padding-block:6px}
+.mobile #modal:is(.manualPair,.commandSheet,:has(.rename,#forgetDetails)) #dialogError:not(:empty){flex-shrink:1;line-height:1.25;min-height:1.25em}
+.mobile #modal[open]:is(.manualPair,.commandSheet,:has(.rename,#forgetDetails)){overflow-y:auto}
 /* Leave one editable line above validation feedback on landscape keyboards. */
 .mobile.shortViewport #modal.taskEditor:has(#prompt,.msg.me),
 .mobile.shortViewport #modal:has(#quotaRetry){

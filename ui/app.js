@@ -747,7 +747,7 @@ function modal(title,...children) {
   parentPage(null);
   drawer=null;
   pickers.close();
-  $("modal").classList.remove("toolSheet","liveTool","recordSheet","manualPair","textSheet","taskEditor",
+  $("modal").classList.remove("toolSheet","liveTool","recordSheet","manualPair","commandSheet","textSheet","taskEditor",
     "navDrawer","settingsPage","settingsReport","quotaPage","fileBrowser");
   // A new page clears transient feedback. Live updates on this page keep it.
   $("modal").querySelectorAll(":scope > .toast").forEach(tip=>tip.remove());
@@ -8414,6 +8414,7 @@ function commandMenu(chosen,arg="",draft=""){
       };
       sessionModal(name,...body,guardRepeat(confirm));
     }
+    $("modal").classList.add("commandSheet");
     return;
   }
   if(!["status","help"].includes(chosen)){

@@ -362,6 +362,14 @@
     }finally{box.style.maxHeight=height;}
     subscribe.click();controls();
     if(!$("modal").open)throw Error("poll dismissed subscription confirmation");
+    if(mobile){
+      const dialog=$("modal");
+      try{
+        dialog.style.setProperty("--visible-height","134px");
+        if($("dialogBody").clientHeight<$("dialogBody").querySelector("button").offsetHeight)
+          throw Error("confirmation cannot fit in scroll area");
+      }finally{dialog.style.removeProperty("--visible-height");}
+    }
     online=false;controls();online=true;controls();
     if($("modal").open)throw Error("subscription confirmation survived an outage");
     box.querySelector(".terminalWait button").click();
