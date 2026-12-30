@@ -1615,6 +1615,19 @@ async def check_composer(page):
         const notice=unsentRow(attempts.get("card").unsent[0]).textContent;
         if(!notice?.includes("1 个附件未保留")||!notice.includes(errors.BAD_ATTACHMENT)||selected.length)
           throw Error("lost an earlier attachment-only refusal");
+        // A previous lock may still be visible when the lost receipt arrives.
+        // Keep the missing-file warning now and the past refusal after release.
+        current={...current,readonly_reason:"WRITER_BUSY"};
+        const held={session:"card",id:"held",op:"send",generation:cycle,check:true,
+          outgoing:{text:"",files:1,dispatched:true}};
+        attempts.set("card",held);controls();
+        response={state:"rejected",detail:"WRITER_BUSY"};await checkReceipt(held);
+        const result=$("receipt");
+        if($("writerNotice").hidden||!result.textContent.includes("1 个附件未保留")||result.textContent.includes("占用"))
+          throw Error("lock hid a missing attachment or duplicated the warning");
+        delete current.readonly_reason;controls();
+        if(!$("writerNotice").hidden||!result.textContent.includes("上次发送时"))
+          throw Error("old lock reported as current");
         attempts.delete("card");
         calls.length=0;
         // A previous send can settle after the status sheet is closed.

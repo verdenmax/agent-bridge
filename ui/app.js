@@ -1975,7 +1975,8 @@ function receipt(){
   // A watch tick must not replace a focused button, even mid-click.
   // A manual query can finish before watch. Show its result immediately.
   const occupied=r?.rejection==="WRITER_BUSY"&&!$("writerNotice").hidden;
-  const shown=occupied||r?.outgoing&&!r.check&&!r.accepted&&!echoAboveFlow(r.outgoing)?null:r;
+  // Suppress only the duplicate lock message. A lost attachment still needs a warning.
+  const shown=occupied?{...r,message:""}:r?.outgoing&&!r.check&&!r.accepted&&!echoAboveFlow(r.outgoing)?null:r;
   const key=json([version,r?.id,r?.op==="interrupt"&&receiptCaption(r),shown?.message,shown?.failed,shown?.check,
     shown?.missingAttachments,shown?.removedProjects,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
@@ -2409,8 +2410,8 @@ function record(r,res,queried=false){
     setTimeout(()=>{if(!r.check){r.message="";if(attempts.get(current?.session)===r)receipt();}},3200);
   }
   r.message=({accepted:"引擎已接收",submitted:r.op==="interrupt"?"已提交":"已提交，等待引擎更新",recorded:"已写入历史",dispatching:"正在派发",rejected:errors[res.detail]||"引擎拒绝了操作"})[res.state]||"请核对原终端";
-  if(r.failed&&r.outgoing&&r.rejection==="BUSY")r.message=busySend;
-  if(r.failed&&r.resume)r.message=resumeFailure(r.rejection);
+  if(r.failed&&(r.resume||r.outgoing&&["BUSY","WRITER_BUSY","ARCHIVED"].includes(r.rejection)))
+    r.message=resumeFailure(r.rejection);
   if(r.creation&&r.rejection==="PROJECT_UNAVAILABLE")r.message=projectError;
   if(r.failed&&r.rejection==="STALE_TURN"){
     // A status query for an earlier turn may arrive while another is running.
@@ -3708,7 +3709,7 @@ async function submit(op,reply){
       busy.add(session);setAttempt(session,r);
     }catch(e){
       if(r.generation!==cycle)return;
-      if(version===guard&&e.message==="WRITER_BUSY"){markOccupied(r);return;}
+      if(e.message==="WRITER_BUSY"){markOccupied(r,guard);return;}
       // Keep the outcome on the originating attempt even after the user leaves.
       // Only controls() for that task may display it.
       r.rejection=e.message;
@@ -3759,7 +3760,7 @@ async function submit(op,reply){
     if(op==="send"&&guard===version&&awaitingSettings&&r.accepted){
       awaitingSettings.sending=false;awaitingSettings.turn=res.detail;
     }
-    if(res.state==="rejected"&&res.detail==="WRITER_BUSY"&&guard===version){markOccupied(r);return;}
+    if(res.state==="rejected"&&res.detail==="WRITER_BUSY"){markOccupied(r,guard);return;}
     if(linked&&res.state==="rejected")r.message+=" · 草稿已保留";
     if(linked&&r.accepted){
       if(guard===version&&writeAtStart===writeRevision&&(!resumeGrant||resumeGrant===grantKey(catalog))){
@@ -6378,11 +6379,11 @@ function writerBusy(row,page){
   if(live&&(terminal(live)||live.state==="active"||row.engine==="antigravity"&&live.managed))return false;
   return !!page.writer_busy||live?.readonly_reason==="WRITER_BUSY";
 }
-function markOccupied(r){
+function markOccupied(r,guard){
   // A writer may release immediately. The failed send still needs a receipt
   // after the retry/branch panel disappears. Never replay it automatically.
   r.failed=true;r.rejection="WRITER_BUSY";r.message=resumeFailure(r.rejection);
-  delete r.problem;
+  if(guard!==version)return;
   if(current.state==="history"){
     snapshot.writer_busy=true;
     delete snapshot.observation; // Force a fresh probe even if the file did not change.
