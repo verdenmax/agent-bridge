@@ -1909,7 +1909,9 @@ function draw(view,settled){
   if(pages.resuming)resetPages();
   let displaced;
   // The reader can lose a page to a burst before ever reaching the lazy loader.
-  if(!bottom&&view.before!=null&&pages.tail?.[0]?.position!=null&&
+  // A tool record can still be open after its call leaves the live window.
+  // Preserve the source and its detail cursor even when opened at the end.
+  if((!bottom||$("modal").toolSource?.isConnected)&&view.before!=null&&pages.tail?.[0]?.position!=null&&
      events[0]?.position!=null&&events[0].position!==pages.tail[0].position)pages.paging=true;
   // Retain the rows displaced from the current window when a new turn arrives.
   if(!pages.paging)pages.cursor=view.before;

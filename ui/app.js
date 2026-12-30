@@ -615,6 +615,7 @@ function presentDialog(dialog){
   if(dialog.matches("#modal,#agentDialog,#fileViewer")&&action&&scroll.contains(origin)){
     const relativeTop=()=>origin.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
     const offset=relativeTop();
+    if(origin.matches(".activity,.toolRecord"))dialog.toolSource=origin;
     dialog.restoreMessage=()=>{
       if(!scroll.contains(origin)||origin.hidden||origin.disabled)return;
       const group=origin.closest(".steps");
@@ -673,6 +674,7 @@ function closeReaderDialog(dialog){
   dialog.close();
   dialog.restoreMessage?.();
   delete dialog.restoreMessage;
+  delete dialog.toolSource;
 }
 // Only editors with an explicit, still valid scope survive a narrower grant.
 function editorModal(allowed,...args){

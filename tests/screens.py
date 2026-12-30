@@ -3240,7 +3240,7 @@ async def check_composer(page):
             // remains open. The next detail read must use the older page.
             const tail={kind:"text",role:"assistant",text:"done",position:52};
             draw({events:[{...next,status:"done"},tail]});
-            pages.paging=true;
+            end();
             draw({events:[tail],before:52});
             if(!$("previous").contains(source))throw Error("tool did not move to older history");
           }
