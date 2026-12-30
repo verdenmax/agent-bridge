@@ -129,6 +129,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         length: Option<usize>,
+        /// Read a virtual stream from a pinned archive. Zero selects its JSON directory.
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        archive_entry: Option<usize>,
     },
     /// Subscribe to live Codex items or managed Antigravity replies.
     Stream {

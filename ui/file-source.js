@@ -56,9 +56,11 @@ const fileSnapshots=(()=>{
       if(parts[0]==="file"&&typeof parts[3]==="string")return parts[3];
     }catch{} // The display label is optional in earlier indexes.
   }
-  function source(f,request,zipHeader){
+  function source(f,request,zipHeader,member){
     // Prefix and tail belong to one reader, including across a manual clear.
-    const key=identity(f),save=mobile&&offlineFiles.writer(f,key);
+    // A decoded stream must never replace its archive in the offline store.
+    const key=member?JSON.stringify(["member",identity(f),...member]):identity(f);
+    const save=!member&&mobile&&offlineFiles.writer(f,key);
     let total,stamp;
     // A visible excerpt, a second mention and a tap can race for the same
     // bytes. Join only the transfer, never a caller's permission or failure.
@@ -114,7 +116,7 @@ const fileSnapshots=(()=>{
       }
       // A saved copy may fill the range only after the host confirms its
       // current version. Partial previews must not load a large file from disk.
-      const local=mobile&&ranges&&await offlineFiles.saved(key);
+      const local=!member&&mobile&&ranges&&await offlineFiles.saved(key);
       const last=local&&Math.min(goal??local.size,local.size);
       const verify=local&&last>start&&!(cached&&[...cached.ranges].some(
         ([pos,part])=>pos<=start&&pos+part.size>=last));

@@ -17,7 +17,7 @@ from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, FileStore, agent_contract, touch_targets
-from file_preview import download_once,preview_contract,reply_cards,reply_file_limits,reply_references
+from file_preview import download_once,preview_contract,reply_cards,reply_file_limits,reply_references,stream_archive
 
 
 async def hold_key(page,key):
@@ -5294,6 +5294,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await release.wait()
             if op=="file_chunk" and "plan_reads" in store and v["body"]["path"]=="plan.md" and result.get("ok"):
                 store["plan_reads"].append(len(base64.b64decode(result["data"]["data"])))
+            if op=="file_chunk" and "archive_reads" in store and v["body"]["path"].endswith("资料.tar.gz") and result.get("ok"):
+                store["archive_reads"].append((v["body"].get("archive_entry"),len(base64.b64decode(result["data"]["data"]))))
             if op=="file_chunk" and "zip_reads" in store and result.get("ok") and v["body"]["path"]==package.name:
                 part=result["data"]
                 store["zip_reads"].append((part["offset"],len(base64.b64decode(part["data"]))))
@@ -5790,6 +5792,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
         viewer=app.locator("#fileViewer")
+        await stream_archive(app,b.project,store)
         # Message paths and older hosts omit size. Keep the host's limit
         # authoritative and allow only a copy under the preview-only grant.
         await app.evaluate("""name=>messageFiles.open({name,path:name,

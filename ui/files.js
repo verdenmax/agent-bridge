@@ -189,7 +189,7 @@ const messageFiles=(()=>{
   const local=localScheme.source.slice(1)+String.raw`/(?:[a-z]:/)?[${word}./-]+`;
   const standalone=String.raw`(?:${local}|${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|\b[a-z][\w+.-]*://\S+`,"giu");
-  const documentName=/\.(?:md|mdown|markdown|mkd|txt|[ct]sv|jsonl?|docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|xz|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
+  const documentName=/\.(?:md|mdown|markdown|mkd|txt|[ct]sv|jsonl?|docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|zstd|tzst|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
   // Inline code may contain an entire command or a glob. Offer ambiguous
   // paths with spaces through explicit ./ paths or Markdown destinations.
   function codePath(raw){
@@ -433,11 +433,23 @@ const messageFiles=(()=>{
   // A source outlives a particular view. Each read supplies its own liveness check.
   function byteSource(f){
     if(!f.local){
-      return fileSnapshots.source(f,(offset,length,version,live,recovery)=>{
+      function request(offset,length,version,live,recovery,archive_entry){
         if(!f.path)return attachment(f,offset,live,recovery,length);
         if(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project)throw Error("DENIED");
-        return rpc("file_chunk",{...fileTarget(f),offset,version,length});
-      },zipHeader);
+        return rpc("file_chunk",{...fileTarget(f),offset,version,length,archive_entry});
+      }
+      const source=fileSnapshots.source(f,request,zipHeader);
+      if(f.path)source.member=async(entry,signal)=>{
+        if(!catalog?.file_policy?.archive_entries)throw Error("请更新电脑端后再按需浏览此压缩包。");
+        const pinned=source.version;
+        const reader=fileSnapshots.source(f,async(offset,length)=>{
+          const reply=await request(offset,length,pinned,null,null,entry);
+          if(!pinned||reply.version!==pinned)throw Error("FILE_CHANGED");
+          return reply;
+        },zipHeader,[pinned,entry]);
+        return reader.read(0,undefined,()=>!signal.aborted);
+      };
+      return source;
     }
     const total=f.local.size,ranges=new Map();
     let changed=false;
@@ -1183,6 +1195,7 @@ const messageFiles=(()=>{
       }
       source=folder?.source||byteSource(f);
       const office=filePreview.officeName.test(f.name);
+      const stream=!parent&&archivePreview.streamName.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
       const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
@@ -1194,7 +1207,7 @@ const messageFiles=(()=>{
         // Large Office documents must not require a full transfer to open.
         blob=await source.smallFile(filePreview.cardLimit,live,progress);
         kind={mime:"application/zip"};
-      }else if(folder||isZip&&!fullExport){
+      }else if(folder||(isZip||stream)&&!fullExport){
         // No speculative file payload. Resolve the exact size and version even
         // when a listing supplied an earlier size for this path.
         if(!folder)await source.read(0,0,live);
@@ -1211,7 +1224,7 @@ const messageFiles=(()=>{
       let archive;
       if(!parent&&mime==="application/zip"){
         const input=blob?byteSource({local:blob,name:f.name}):source;
-        archive={...folder,source:input,inspect,size:listedSize,offerCopy,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
+        archive={...folder,source:input,stream:stream&&f.name,inspect,size:listedSize,offerCopy,reopen:()=>{if(live())open(f);},show(name,member,kind,position){
           if(!live())return;
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.

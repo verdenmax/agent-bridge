@@ -232,7 +232,7 @@ fn manifest() -> Value {
         "upload":"session name data [offset token finish]","file_roots":"",
         "files":"[session root project folder after sort query listing_base]",
         "read_file":"path [session root project]","reveal_file":"path [session root project]",
-        "file_chunk":"path [session root project offset version length]","attachment":"session id [offset length]"
+        "file_chunk":"path [session root project offset version length archive_entry]","attachment":"session id [offset length]"
     });
     actions
         .as_object_mut()

@@ -2,6 +2,7 @@
 //! Untrusted phone bytes never become a host path. Host reads use a separate capability.
 use super::*;
 mod access;
+mod archive;
 use crate::store::Access;
 pub use access::{FilePolicy, location, roots};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -469,10 +470,18 @@ pub fn browse(root: &Path, op: &Op, access: &Access) -> Result<Browse> {
             offset,
             version,
             length,
+            archive_entry,
             ..
         } = op
         {
-            return project_chunk(f, *offset, version.as_deref(), *length).map(Browse::Data);
+            return project_chunk(
+                f,
+                *offset,
+                version.as_deref(),
+                *length,
+                archive_entry.map(|entry| (path, entry)),
+            )
+            .map(Browse::Data);
         }
         ensure!(f.metadata()?.len() <= PREVIEW as u64, "DENIED");
         let mut data = vec![];
@@ -593,6 +602,7 @@ fn project_chunk(
     offset: usize,
     version: Option<&str>,
     length: Option<usize>,
+    member: Option<(&str, usize)>,
 ) -> Result<Value> {
     use std::io::Seek;
     let stamp = crate::platform::file_stamp(&file)?;
@@ -602,6 +612,12 @@ fn project_chunk(
         "{}:{}:{}:{:?}:{:?}",
         stamp.dev, stamp.ino, size, stamp.changed, stamp.modified
     ));
+    if let Some((name, entry)) = member {
+        ensure!(version == Some(key.as_str()), "FILE_CHANGED");
+        let response = archive::read(&file, name, &key, entry, offset, chunk_limit(length))?;
+        ensure!(crate::platform::file_stamp(&file)? == stamp, "FILE_CHANGED");
+        return Ok(response);
+    }
     ensure!(version.map_or(offset == 0, |v| v == key), "FILE_CHANGED");
     ensure!(offset == 0 || offset < size, "BAD_CURSOR");
     let mut bytes = vec![0; chunk_limit(length).min(size - offset)];

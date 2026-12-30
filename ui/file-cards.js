@@ -31,7 +31,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     else if(/\.(?:[ct]sv|xlsx?|ods)$/i.test(name)){kind="sheet";sign="grid";}
     else if(code.test(name)||/\.html?$/i.test(name)){kind="code";sign="code";}
     else if(/\.(?:md|markdown|mdown|mkd)$/i.test(name)){kind="markdown";sign="M↓";}
-    else if(/\.(zip|7z|tar|gz)$/i.test(name))sign="layers";
+    else if(/\.(zip|7z)$/i.test(name)||archivePreview.streamName.test(name))sign="layers";
     mark.dataset.kind=kind;
     mark.setAttribute("aria-hidden","true");
     mark.replaceChildren(["PDF","M↓"].includes(sign)?el("span",sign):icon(sign));

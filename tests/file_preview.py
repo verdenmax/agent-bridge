@@ -197,6 +197,38 @@ async def reply_file_limits(page,project):
             await row.evaluate("row=>row.remove()")
 
 
+async def stream_archive(page,project,store):
+    """A complete round trip must not send an unselected TAR sibling."""
+    import tarfile, os
+    with TemporaryDirectory(dir=project) as tmp:
+        path=Path(tmp)/"资料.tar.gz"
+        text="读取已选文件".encode()
+        with tarfile.open(path,"w:gz") as out:
+            for name,data in [("unused.bin",os.urandom(590000)),("目录/说明.txt",text)]:
+                item=tarfile.TarInfo(name)
+                item.size=len(data)
+                out.addfile(item,io.BytesIO(data))
+        relative=path.relative_to(project).as_posix()
+        reads=store["archive_reads"]=[]
+        await page.evaluate("""path=>messageFiles.open({name:"资料.tar.gz",path,
+            project:current.project,fileSession:current.session})""",relative)
+        viewer=page.locator("#fileViewer")
+        await viewer.get_by_text("目录",exact=True).click()
+        assert len(reads)==2 and reads[0]==(None,0) and reads[1][0]==0 and 0<reads[1][1]<512,reads
+        for _ in range(2):
+            await viewer.get_by_text("说明.txt",exact=True).click()
+            await expect(viewer.locator("pre")).to_have_text(text.decode())
+            await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
+            await viewer.get_by_label("返回压缩包").click()
+        assert reads[2:]==[(2,len(text)),(2,0)],reads
+        path.write_bytes(b"changed")
+        await viewer.get_by_text("说明.txt",exact=True).click()
+        await expect(viewer.locator(".problem")).to_contain_text("文件已更新")
+        await page.locator("#fileClose").click()
+        del store["archive_reads"]
+        return reads
+
+
 async def preview_contract(pc,app,device,capture):
     # Print a real PDF locally. The second page deliberately has no text layer.
     printer=await pc.context.browser.new_page()

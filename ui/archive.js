@@ -26,6 +26,99 @@ const archivePreview=(()=>{
       try{return new TextDecoder("gb18030",{fatal:true}).decode(raw);}catch{return "";}
     }
   }
+  const streamName=/\.(?:tar|gz|tgz|bz2|tbz2?|xz|txz|zst|zstd|tzst)$/i;
+  // One folder model for ZIP, host-indexed streams and local picker files.
+  function tree(skipped=0){
+    const index={root:{name:"",children:new Map()},skipped};
+    let nodes=0;
+    function add(decoded,folder,info){
+      const path=decoded.replaceAll("\\","/").replace(/^(?:\.\/)+/,"");
+      if(decoded&&!path)return;
+      const parts=path.replace(/\/$/,"").split("/");
+      if(parts.length>24||parts.some(s=>!s||s==="."||s===".."||/[:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(s))){
+        index.skipped++;return;
+      }
+      let parent=index.root;
+      for(const [j,name] of parts.entries()){
+        const dir=j<parts.length-1||folder;
+        let child=parent.children.get(name);
+        if(child&&(!dir||!child.children)){index.skipped++;break;}
+        if(!child){
+          if(++nodes>4096)throw Error("压缩包目录层级过多。");
+          child=dir?{name,parent,children:new Map()}:{name,...info};
+          parent.children.set(name,child);
+        }
+        parent=child;
+      }
+    }
+    return {index,add};
+  }
+
+  async function streams({source,stream},signal){
+    if(!source.member)return localStream(source,stream,signal);
+    const manifest=await source.member(0,signal);
+    if(manifest.size>2*1024*1024)throw Error("ARCHIVE_LIMIT");
+    const {items,skipped}=JSON.parse(utf8.decode(await manifest.arrayBuffer()));
+    if(!Array.isArray(items)||items.length>maxEntries)throw Error("BAD_ARCHIVE");
+    const files=tree(skipped);
+    for(const {path,folder,entry,size} of items){
+      if(typeof path!=="string"||!folder&&(!Number.isSafeInteger(entry)||entry<1||
+        !Number.isSafeInteger(size)||size<0))throw Error("BAD_ARCHIVE");
+      files.add(path,folder,{entry,size});
+    }
+    return files.index;
+  }
+
+  // Picker files never leave the device. For a local TAR only read headers
+  // and slice the chosen body. GZIP must first be streamed to a bounded Blob.
+  async function localStream(source,name,signal){
+    if(!/\.(?:gz|tgz|tar)$/i.test(name))throw Error("请联网从电脑打开此压缩包。");
+    const files=tree(),live=()=>!signal.aborted;
+    let blob=await source.read(0,source.size,live);
+    if(!/\.tar$/i.test(name)){
+      const reader=blob.stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+      const cancel=()=>reader.cancel().catch(()=>{});
+      signal.addEventListener("abort",cancel,{once:true});
+      const parts=[];
+      let size=0;
+      try{
+        while(live()){
+          const {done,value}=await reader.read();
+          if(done)break;
+          if((size+=value.length)>96*1024*1024){cancel();throw Error("ARCHIVE_LIMIT");}
+          parts.push(value);
+        }
+      }finally{signal.removeEventListener("abort",cancel);}
+      blob=new Blob(parts);
+      if(!/\.(?:tar\.gz|tgz)$/i.test(name)){
+        files.add(name.slice(0,-3)||"内容",false,{blob,size});
+        return files.index;
+      }
+    }
+    for(let at=0,count=0;live();){
+      const header=new Uint8Array(await blob.slice(at,at+512).arrayBuffer());
+      if(header.length!==512)throw Error("BAD_ARCHIVE");
+      if(!header.some(Boolean))break;
+      if(++count>maxEntries)throw Error("ARCHIVE_LIMIT");
+      function field(i,n){
+        const raw=header.subarray(i,i+n),zero=raw.indexOf(0);
+        return filename(zero<0?raw:raw.subarray(0,zero),0);
+      }
+      const sum=header.reduce((s,b,i)=>s+(i>=148&&i<156?32:b),0);
+      const size=parseInt(field(124,12),8),type=header[156],prefix=field(345,155);
+      at+=512;
+      if(sum!==parseInt(field(148,8),8)||!Number.isSafeInteger(size)||size<0||at+size>blob.size)
+        throw Error("BAD_ARCHIVE");
+      if(type===120||type===76)throw Error("扩展 TAR 目录请从电脑端打开。");
+      if([0,48,53].includes(type)){
+        const path=(prefix?prefix+"/":"")+field(0,100);
+        files.add(path,type===53,{blob:blob.slice(at,at+size),size});
+      }else files.index.skipped++;
+      at+=Math.ceil(size/512)*512;
+    }
+    return files.index;
+  }
+
   async function directory(source,signal){
     // A normal archive ends in exactly 22 bytes. Only a ZIP comment
     // requires a backwards search, bounded by its 16-bit length.
@@ -55,46 +148,28 @@ const archivePreview=(()=>{
       const prefix=await bytes(source,at,length-end,signal);
       index=end?prepend(prefix,tail,end):prefix;
     }
-    const root={name:"",children:new Map()};
-    let cursor=0,skipped=0,nodes=0;
+    const files=tree();
+    let cursor=0;
     for(let i=0;i<count;i++){
       const row=cursor;
       if(row+46>length||u32(index,row)!==0x02014b50||u16(index,row+34))throw invalid();
       const n=u16(index,row+28),flags=u16(index,row+8),mode=u16(index,row+40)&0xf000;
       cursor+=46+n+u16(index,row+30)+u16(index,row+32);
       if(cursor>length)throw invalid();
-      if(n>1024||mode&&mode!==0x4000&&mode!==0x8000){skipped++;continue;}
+      if(n>1024||mode&&mode!==0x4000&&mode!==0x8000){files.index.skipped++;continue;}
       const raw=new Uint8Array(index.buffer,index.byteOffset+row+46,n);
       // bsdtar includes "./" for the root. Keep raw names for local header checks.
       const decoded=filename(raw,flags).replaceAll("\\","/");
-      const path=decoded.replace(/^(?:\.\/)+/,"");
-      if(decoded&&!path)continue;
-      const folder=path.endsWith("/")||mode===0x4000;
-      const parts=path.replace(/\/$/,"").split("/");
-      if(parts.length>24||parts.some(s=>!s||s==="."||s===".."||/[:\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(s))){
-        skipped++;continue;
-      }
-      let parent=root;
-      for(const [j,name] of parts.entries()){
-        const dir=j<parts.length-1||folder;
-        let child=parent.children.get(name);
-        if(child&&(!dir||!child.children)){skipped++;break;}
-        if(!child){
-          if(++nodes>4096)throw Error("压缩包目录层级过多。");
-          child=dir?{name,parent,children:new Map()}:{name,raw,flags,limit:at,
-            crc:u32(index,row+16),packed:u32(index,row+20),size:u32(index,row+24),
-            method:u16(index,row+10),offset:u32(index,row+42)};
-          parent.children.set(name,child);
-        }
-        parent=child;
-      }
+      files.add(decoded,decoded.endsWith("/")||mode===0x4000,{raw,flags,limit:at,
+        crc:u32(index,row+16),packed:u32(index,row+20),size:u32(index,row+24),
+        method:u16(index,row+10),offset:u32(index,row+42)});
     }
     if(cursor!==length)throw invalid();
     // A local file picker can reopen the path for the final download.
     // Retain the bounded directory and end record for that comparison.
     source.expectRange?.(at,index);
     source.expectRange?.(source.size-tail.byteLength,tail);
-    return {root,skipped};
+    return files.index;
   }
 
   const crcTable=Uint32Array.from({length:256},(_,x)=>{
@@ -102,6 +177,12 @@ const archivePreview=(()=>{
     return x;
   });
   async function extract(input,file,signal){
+    if(file.entry||file.blob){
+      if(file.size>filePreview.fileLimit)throw Error("FILE_TOO_LARGE");
+      const blob=file.blob||await input.member(file.entry,signal);
+      if(blob.size!==file.size)throw Error("FILE_CHANGED");
+      return blob;
+    }
     const {offset,limit,flags,method,raw,size,packed,crc}=file;
     if(flags&0x41||method===99)throw Error("无法预览加密文件。");
     if(method!==0&&method!==8)throw Error("暂不支持这个文件的压缩方式。");
@@ -287,7 +368,7 @@ const archivePreview=(()=>{
     const list=el("section",null,"archiveList"),hint=el("p","正在读取目录…","archiveHint");
     view.append(list);list.append(hint);
     let index=archive.index;
-    try{index??=await directory(archive.source,signal);}
+    try{index??=await (archive.stream?streams(archive,signal):directory(archive.source,signal));}
     catch(e){
       if(signal.aborted)return;
       hint.textContent=failure(e)+(connectionInterrupted(e)?"":openHint);
@@ -407,5 +488,5 @@ const archivePreview=(()=>{
     draw(current,archive.focus);
     if(!archive.focus&&archive.top)list.scrollTop=archive.top;
   }
-  return {mount,worksheet,sheetLimit,wordText};
+  return {mount,worksheet,sheetLimit,wordText,streamName};
 })();
