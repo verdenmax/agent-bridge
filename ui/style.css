@@ -1017,6 +1017,8 @@ body:not(.mobile) #agents[open]{
 @keyframes drawer-in{from{transform:translateX(-100%)}to{transform:translateX(0)}}
 /* Suppress transient loading text during the slide. Results have no delay. */
 @keyframes drawer-hint{from{opacity:0}}
+/* The history count already indicates the pending read when cached rows are visible. */
+#modal.navDrawer .historyPanel:has(>.results>.entry)>.connectionPath.drawerHint{display:none}
 #modal.navDrawer .drawerHint{animation:drawer-hint 90ms 180ms backwards;color:var(--muted)}
 #modal.navDrawer .dialogTop{flex:none;margin:0;padding:6px 8px 6px calc(var(--gutter) + 10px);touch-action:pan-y pinch-zoom}
 #modal.navDrawer .dialogTop:before{display:none}

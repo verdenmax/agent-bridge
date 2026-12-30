@@ -6961,14 +6961,31 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(previous&&previous!==next)highlightTask(previous,false);
     if(next)highlightTask(next,true);
   };
-  function group(row,binding){
-    if(groupBy==="project")return binding.project;
-    if(groupBy==="title")return "";
+  function group(row,binding,order){
+    if(order==="project")return binding.project;
+    if(order==="title")return "";
     // History pages follow the indexed date even when the terminal has moved.
     const now=new Date(),then=clockInstant(row.updated);
     if(!Number.isFinite(then.valueOf()))return "";
     const days=(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())-Date.UTC(then.getFullYear(),then.getMonth(),then.getDate()))/86400000;
     return days<=0?"今天":days===1?"昨天":days<7?"过去 7 天":days<30?"过去 30 天":then.getFullYear()+" 年 "+(then.getMonth()+1)+" 月";
+  }
+  // Keep the same group labels and row positions while the host confirms
+  // the directory. A supplementary current row sits above the groups.
+  function headingsFor(nodes,order,folder){
+    const headings=list.querySelectorAll(".period");
+    let previous="",period=0;
+    return (row,r)=>{
+      const label=group(row,r,order);
+      if(label&&label!==previous){
+        const heading=headings[period++]||el("div",null,"period");
+        const path=order==="project"?label:"";
+        syncPlainText(heading,path?folder(path):label);
+        if(heading.title!==path)heading.title=path;
+        nodes.push(heading);
+      }
+      previous=label;
+    };
   }
   function rememberLogs(items,revision){
     // Recent activity can advance a reply while search or paging keeps
@@ -7072,7 +7089,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     }
     supplemental=extra?.session;
     const prefix=extra?[extra]:[],entries=[];
-    let previous="",shown=total-ahead,period=0;
+    let shown=total-ahead;
     // The live title can precede the Codex search index. A history search
     // may supplement a finished page only with the actual live binding.
     const renamed=(binding,log)=>binding?.engine==="codex"&&binding.title&&log&&
@@ -7104,17 +7121,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     markers=taskMarkers([...leading,...prefix,...entries.map(({r})=>r)]);
     const taskEntry=taskEntries(list,markers);
     for(const r of prefix)nodes.push(taskEntry(r,folder(r.project),r===extra?r:null));
-    const headings=list.querySelectorAll(".period");
+    const addHeading=headingsFor(nodes,groupBy,folder);
     for(const {r,binding,row} of entries){
-      const label=group(row,r);
-      if(label&&label!==previous){
-        const heading=headings[period++]||el("div",null,"period");
-        const path=groupBy==="project"?label:"";
-        syncPlainText(heading,path?folder(path):label);
-        if(heading.title!==path)heading.title=path;
-        nodes.push(heading);
-      }
-      previous=label;
+      addHeading(row,r);
       const source=binding&&priority(binding)>=priority(r)?binding:r;
       nodes.push(taskEntry(r,folder(r.project),r===binding?null:source));
     }
@@ -7228,11 +7237,14 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(extra)items.unshift(extra);
     const places=projectLabels([...new Set(items.map(r=>r.project).filter(Boolean))]);
     const entry=taskEntries(list,taskMarkers(items));
-    return items.map(r=>{
+    const nodes=[],addHeading=headingsFor(nodes,sort.value,path=>places.get(path)||folderName(path));
+    for(const r of items){
+      if(r!==extra)addHeading(r,r);
       const b=entry({...r,preview:true},places.get(r.project),r);
       highlightTask(b,r.session===(current?.session||pages.local?.row.session));
-      return b;
-    });
+      nodes.push(b);
+    }
+    return nodes;
   }
   function preview(show=true){
     previewAllowed=show;
@@ -7240,6 +7252,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // The local sort already works. Keep its place above the first row
     // while the host checks the grant and reports the actual total.
     caption.hidden=!nodes.length;
+    if(nodes.length)syncPlainText(count,"更新中…");
     replaceTaskRows(list,nodes);
   }
   function localPage(keepTop,depth=60){

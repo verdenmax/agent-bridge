@@ -5172,11 +5172,16 @@ async def offline_history(b,link):
             try:
                 await app.locator("#switcher").tap()
                 await expect(saved_task).to_have_attribute("aria-current","true")
+                row_y=(await saved_task.bounding_box())["y"]
                 await app.set_viewport_size({"width":640,"height":180})
                 await expect(saved_task).to_be_in_viewport(ratio=.98)
                 await app.locator("#close").tap()
                 await app.locator("#switcher").tap()
                 await expect(saved_task).to_be_in_viewport(ratio=.98)
+                await app.set_viewport_size(portrait)
+                scope_gate.set()
+                await expect(app.locator("#dialogBody .caption > span")).to_have_text(re.compile(r"^\d+$"))
+                assert abs((await saved_task.bounding_box())["y"]-row_y)<=1
                 await app.locator("#close").tap()
             finally:
                 scope_gate.set()
