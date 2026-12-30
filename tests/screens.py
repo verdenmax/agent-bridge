@@ -1436,6 +1436,33 @@ async def check_composer(page):
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
           }
+          // Removing a delta must not select the unpicked suffix of the
+          // published reply, even when one end is in a preceding message.
+          if(!mobile)for(const mode of ["forward","backward","heading","all","changed","truncated","clipped","inserted"]){
+            snapshot=prior;draw(snapshot);end();
+            const text="## "+needle+"\\n"+plain;
+            await tick(stream,{parts:[{...first,text,clipped:mode==="clipped"}]});
+            const block=$("flow").querySelector(".replyDelta pre"),stop=3+needle.length;
+            const user=$("messages").querySelector(".me .bubble").firstChild;
+            if(mode==="all")selection.selectAllChildren(block);
+            else if(mode==="heading")selection.setBaseAndExtent(block.firstChild,0,block.firstChild,stop);
+            else if(mode==="backward")selection.setBaseAndExtent(block.firstChild,stop,user,1);
+            else selection.setBaseAndExtent(user,1,block.firstChild,stop);
+            const shown=mode==="changed"?"replacement":mode==="truncated"?text.slice(0,7):
+              mode==="clipped"?"unseen prefix "+text:text;
+            const record={...older,position:4,text:shown,truncated:mode==="truncated",message_ref:first.message_ref};
+            const extra=mode==="inserted"?[{...older,position:3,text:"another reply"}]:[];
+            await tick(watch,{snapshot:{events:[...prior.events,...extra,record]}});
+            if(["changed","truncated","clipped","inserted"].includes(mode)){
+              if(!selection.isCollapsed)throw Error("selection expanded into unseen content");
+            }else if(mode==="all"){
+              if(!selection.toString().endsWith(lines.at(-1)))throw Error("lost a whole selected block");
+            }else if(!selection.toString().endsWith(needle)||
+              mode==="heading"&&selection.toString()!==needle||
+              mode==="forward"&&selection.anchorNode!==user||mode==="backward"&&selection.focusNode!==user)
+              throw Error("stream selection changed at publication: "+mode);
+            selection.removeAllRanges();await tick(stream,{parts:[]});
+          }
           // The first watch may precede the first stream on a slow connection.
           {
             current={...current,managed:true};
