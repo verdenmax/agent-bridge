@@ -1861,3 +1861,15 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
   body:not(.mobile) .settingsPage .settingSelect>span{min-width:90px}
   .settingSelect select{margin-left:auto}
 }
+
+/* Office previews use the reader toolbar and the current device palette. */
+.wordText .wordBullet::before{content:"• ";color:var(--secondary)}
+.wordText p:empty{min-height:.5em}
+.officeImage img{display:block;max-width:100%;height:auto;object-fit:contain;margin-inline:auto}
+.slideNumber{min-height:44px;width:auto;max-width:45%;text-align:center;padding-inline:8px;background:var(--hot);color:var(--ink);border:0;border-radius:10px;font:inherit}
+.mobile .slideNumber{min-height:48px}
+.slideViewer{flex:none;width:100%;min-width:0;overflow:auto;overscroll-behavior:contain}
+.slidePaper{position:relative;width:100%;container-type:inline-size;border-radius:10px;background:white;color:#17191d;overflow:hidden;box-shadow:inset 0 0 0 1px #8883}
+.slideShape{position:absolute;overflow:hidden;white-space:pre-wrap;line-height:1.2;overflow-wrap:anywhere;display:flex;flex-direction:column;justify-content:center}
+.slideShape>div{padding-inline:.4cqw}
+.slideShape :is(.officeImage,img){width:100%;height:100%;display:block}

@@ -54,7 +54,62 @@ const htmlPreview=(()=>{
     }
     return output;
   }
-  function render(text){
+  // Observe placeholders only in the open reader, never in message excerpts.
+  // Only bytes from the authorized loader or inline raster data reach an img.
+  function pictures(reader,slots,load,signal){
+    const pending=[],seen=new Map(),urls=[];
+    let running=false,remaining=12*1024*1024;
+    const observer=new IntersectionObserver(entries=>{
+      for(const item of entries)if(item.isIntersecting){
+        observer.unobserve(item.target);pending.push(item.target);
+      }
+      pump();
+    },{root:reader,rootMargin:"160px"});
+    signal.addEventListener("abort",()=>{
+      observer.disconnect();pending.length=0;
+      for(const url of urls)URL.revokeObjectURL(url);
+    },{once:true});
+    async function resolve(raw){
+      const limit=Math.min(4*1024*1024,remaining);
+      if(!limit)return;
+      let blob;
+      const data=/^data:image\/(?:png|jpeg|webp|gif);base64,/i.exec(raw);
+      if(data){
+        if(raw.length>limit*4/3+100)return;
+        blob=new Blob([fileSnapshots.decode(raw.slice(data[0].length))]);
+      }else blob=await load?.(raw,limit,signal);
+      if(signal.aborted||!blob?.size||blob.size>limit)return;
+      remaining-=blob.size;
+      const h=new Uint8Array(await blob.slice(0,12).arrayBuffer());
+      const type=h[0]===137&&h[1]===80&&h[2]===78&&h[3]===71?"png":
+        h[0]===255&&h[1]===216&&h[2]===255?"jpeg":
+        h[0]===71&&h[1]===73&&h[2]===70?"gif":
+        String.fromCharCode(...h.slice(0,4),...h.slice(8,12))==="RIFFWEBP"?"webp":null;
+      if(signal.aborted||!type)return;
+      const url=URL.createObjectURL(blob.slice(0,blob.size,"image/"+type));
+      urls.push(url);return url;
+    }
+    async function pump(){
+      if(running)return;
+      running=true;
+      try{
+        while(pending.length&&!signal.aborted){
+          const slot=pending.shift(),raw=slots.get(slot);
+          if(!slot.isConnected||!slot.getClientRects().length||getComputedStyle(slot).visibility==="hidden")continue;
+          if(!seen.has(raw))seen.set(raw,await resolve(raw).catch(()=>null));
+          const url=seen.get(raw);
+          if(!url||signal.aborted)continue;
+          const img=el("img");img.decoding="async";img.alt=slot.textContent;
+          img.style.cssText="max-width:100%;height:auto;vertical-align:middle";
+          img.src=url;
+          try{await img.decode();}catch{continue;}
+          if(!signal.aborted)slot.replaceChildren(img);
+        }
+      }finally{running=false;}
+    }
+    for(const slot of slots.keys())observer.observe(slot);
+  }
+  function render(text,load,signal){
     // A template fragment discards the opening body tag. Parse in an HTML
     // context in the template's inert owner document to retain its attributes.
     const inert=document.createElement("template").content.ownerDocument;
@@ -64,7 +119,7 @@ const htmlPreview=(()=>{
     const original=source.querySelector(":scope > body");
     if(!original)throw Error("EMPTY");
     const reader=el("section",null,"fileHtml"),root=reader.attachShadow({mode:"open"});
-    const body=document.createElement("body"),styles=[];
+    const body=document.createElement("body"),styles=[],slots=new Map();
     let nodes=0,styleSize=0;
     const scratch=document.createElement("div").style;
     function attributes(node,clean){
@@ -95,6 +150,8 @@ const htmlPreview=(()=>{
         if(tag==="img"){
           const description=el("span","〔"+(node.getAttribute("alt")||"图片")+"〕");
           attributes(node,description);parent.append(description);
+          const raw=node.getAttribute("src")?.trim();
+          if(signal&&raw&&slots.size<48)slots.set(description,raw);
           continue;
         }
         const clean=document.createElement(tags.has(tag)?tag:"span");
@@ -135,6 +192,7 @@ const htmlPreview=(()=>{
       const transparent=[...root.querySelectorAll(selectors.join(","))]
         .filter(node=>getComputedStyle(node).opacity==="0");
       for(const node of transparent)node.style.setProperty("display","none","important");
+      if(slots.size&&signal&&!signal.aborted)pictures(reader,slots,load,signal);
       // Carry an opaque page color into the margins and over wide lines.
       for(const node of [page,body]){
         const color=getComputedStyle(node).backgroundColor;

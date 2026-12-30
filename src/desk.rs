@@ -232,7 +232,7 @@ fn manifest() -> Value {
         "upload":"session name data [offset token finish]","file_roots":"",
         "files":"[session root project folder after sort query listing_base]",
         "read_file":"path [session root project]","reveal_file":"path [session root project]",
-        "file_chunk":"path [session root project offset version length archive_entry]","attachment":"session id [offset length]"
+        "file_chunk":"path [session root project offset version length archive_entry office_pdf]","attachment":"session id [offset length]"
     });
     actions
         .as_object_mut()
@@ -499,6 +499,14 @@ impl Console {
             (&Method::GET, "/archive.js") => (
                 "text/javascript; charset=utf-8",
                 Bytes::from_static(include_bytes!("../ui/archive.js")),
+            ),
+            (&Method::GET, "/office-binary.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/office-binary.js")),
+            ),
+            (&Method::GET, "/office.js") => (
+                "text/javascript; charset=utf-8",
+                Bytes::from_static(include_bytes!("../ui/office.js")),
             ),
             (&Method::GET, "/html-preview.js") => (
                 "text/javascript; charset=utf-8",

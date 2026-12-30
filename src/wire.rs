@@ -133,6 +133,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         archive_entry: Option<usize>,
+        /// Render this version of a Word document or presentation for viewing.
+        #[arg(long, conflicts_with = "archive_entry")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        office_pdf: bool,
     },
     /// Subscribe to live Codex items or managed Antigravity replies.
     Stream {

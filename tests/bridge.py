@@ -284,6 +284,14 @@ async def file_chunks(call,project):
     with tempfile.TemporaryDirectory(dir=project,prefix="目录 ") as tmp:
         folder=Path(tmp)
         (folder/"子目录").mkdir()
+        sample=folder/"计划.pptx"
+        sample.write_bytes(b"original")
+        op=("file-chunk",sample.relative_to(project).as_posix())
+        stamp=(await call(*op,"--length","0"))["version"]
+        await call(*op,"--office-pdf",error="FILE_CHANGED")
+        sample.write_bytes(b"new original")
+        await call(*op,"--version",stamp,"--office-pdf",error="FILE_CHANGED")
+        sample.unlink()
         names=[f"{n:03}.md" for n in range(501)]
         if os.name=="nt":
             names.append("文"*90+".md")

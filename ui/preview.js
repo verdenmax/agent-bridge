@@ -576,14 +576,14 @@ const filePreview=(()=>{
     return Promise.race([job,cancelled]).finally(()=>{signal.removeEventListener("abort",stop);stop();});
   }
 
-  const officeName=/\.(?:docx|xlsx)$/i;
+  const officeName=/\.(?:docx?|pptx?|xlsx)$/i;
   const codeNames=/\.(?:[cm]?[jt]sx?|py|rs|go|java|kts?|swift|c|cpp|cc|cxx|h|hpp|cs|jsonl?|css|scss|vue|sql|rb|php|sh|ps1|toml|ya?ml|xml|svg|ini)$/i;
   async function excerpt({blob,name,line,partial,signal}){
     try{
       if(signal.aborted||!blob?.size||blob.size>cardLimit)return null;
-      if(/\.docx$/i.test(name)){
+      if(officePreview.supported.test(name)){
         if(partial)return null;
-        const text=await archivePreview.wordText(blob,signal);
+        const text=await officePreview.excerpt(blob,name,signal);
         return signal.aborted?null:paragraph("text","",text);
       }
       if(/\.xlsx$/i.test(name)){
@@ -611,24 +611,6 @@ const filePreview=(()=>{
 
   async function archiveView(options,blob,name,tools){
     const {view,signal,archive,copy}=options;
-    if(/\.docx$/i.test(name)){
-      const wait=el("p","正在读取文档…","previewWait");
-      wait.setAttribute("role","status");view.append(wait);
-      let text;
-      try{if(blob)text=await archivePreview.wordText(blob,signal);}
-      catch{/* Invalid or unsupported Word documents remain available for export. */}
-      wait.remove();
-      if(signal.aborted)return;
-      if(!text){
-        const reason=archive.source.size>cardLimit?"文档超过 2 MiB。":"无法提取此文档的正文。";
-        view.append(el("p",reason+options.openHint,"unavailable"));return;
-      }
-      const body=el("article",text,"fileMarkdown wordText");
-      body.tabIndex=0;body.setAttribute("aria-label","Word 正文");
-      view.append(el("small","仅显示正文文本，未还原排版和图片。","workbookHint"),body);
-      copy("复制正文",()=>text);
-      return;
-    }
     const returning=!!archive.index;
     if(!/\.xlsx$/i.test(name)||returning&&!archive.worksheet)return archivePreview.mount(options);
     if(archive.source.size===0){
@@ -691,7 +673,7 @@ const filePreview=(()=>{
     if(returning)showDirectory();else showSheet();
   }
 
-  function mount({view,blob,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report}){
+  function mount({view,blob,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report,loadImage}){
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
     const original=archive&&!officeName.test(name)?"压缩包":"原件";
@@ -825,7 +807,13 @@ const filePreview=(()=>{
       transfer=value;
       if(isImage)copyButton.disabled=!read||transfer;
     },dispose(){controller.abort();reset();tools.replaceChildren();}};
-    if(archive){
+    if(officePreview.supported.test(name)){
+      officePreview.mount({view,signal,copy,report,openHint,name,source:blob||archive?.source,
+        showPages:bytes=>{
+          view.classList.add("pdfView");
+          return pdf(view,bytes,signal,copy,openHint,preview);
+        }});
+    }else if(archive){
       archiveView({view,signal,copy,report,archive,openHint},blob,name,tools);
     }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
@@ -860,7 +848,7 @@ const filePreview=(()=>{
             const restore=markDeletions(article);
             try{return visibleText();}finally{restore();}
           }:null);
-          if(available)return;
+          if(available||html&&article.querySelector('[data-tag="img"] img'))return;
           if(!article.offsetHeight||!article.childElementCount)formatted.hidden=true;
           const folded=html&&article.querySelector("details:not([open])")?.offsetHeight;
           const hint=el("p",folded?"展开详情后可复制正文。":
@@ -878,7 +866,7 @@ const filePreview=(()=>{
               toggle.textContent="源码";copy("复制正文");
             }else toggle.setAttribute("aria-disabled","true");
             try{
-              if(html)({reader:formatted,attached}=htmlPreview.render(text));
+              if(html)({reader:formatted,attached}=htmlPreview.render(text,loadImage,signal));
               else formatted=md?await markdown(text,signal):tableView(text,/\.tsv$/i.test(name)?"\t":",");
               if(!live())return;
               if(md||html)followParagraph(formatted);

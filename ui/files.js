@@ -433,22 +433,27 @@ const messageFiles=(()=>{
   // A source outlives a particular view. Each read supplies its own liveness check.
   function byteSource(f){
     if(!f.local){
-      function request(offset,length,version,live,recovery,archive_entry){
+      function request(offset,length,version,live,recovery,representation){
         if(!f.path)return attachment(f,offset,live,recovery,length);
         if(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project)throw Error("DENIED");
-        return rpc("file_chunk",{...fileTarget(f),offset,version,length,archive_entry});
+        return rpc("file_chunk",{...fileTarget(f),offset,version,length,...representation});
       }
       const source=fileSnapshots.source(f,request,zipHeader);
-      if(f.path)source.member=async(entry,signal)=>{
-        if(!catalog?.file_policy?.archive_entries)throw Error("请更新电脑端后再按需浏览此压缩包。");
+      async function derived(entry,signal){
+        const pdf=entry==="office";
+        if(!pdf&&!catalog?.file_policy?.archive_entries)throw Error("请更新电脑端后再按需浏览此压缩包。");
         const pinned=source.version;
         const reader=fileSnapshots.source(f,async(offset,length)=>{
-          const reply=await request(offset,length,pinned,null,null,entry);
-          if(!pinned||reply.version!==pinned)throw Error("FILE_CHANGED");
+          const reply=await request(offset,length,pinned,null,null,pdf?{office_pdf:true}:{archive_entry:entry});
+          if(!pinned||(pdf?reply.source_version:reply.version)!==pinned)throw Error("FILE_CHANGED");
           return reply;
         },zipHeader,[pinned,entry]);
         return reader.read(0,undefined,()=>!signal.aborted);
-      };
+      }
+      if(f.path){
+        source.member=derived;
+        if(catalog?.file_policy?.office_pdf)source.pages=signal=>derived("office",signal);
+      }
       return source;
     }
     const total=f.local.size,ranges=new Map();
@@ -1046,6 +1051,35 @@ const messageFiles=(()=>{
   }
   // Opening the modal is synchronous. Its read must never disable the
   // trigger that the browser restores focus to when the user presses Esc.
+  // Resolve only against the current file binding or its archive directory.
+  // A missing archive member must never fall through to a host path.
+  function relatedImage(f,parent,live){
+    const base=parent?.memberPath||f.path;
+    if(!base||f.local&&!parent||f.saved)return;
+    return async(raw,limit,signal)=>{
+      const path=raw.split(/[?#]/,1)[0];
+      if(!path||path.length>4096)return;
+      const decoded=decodeURIComponent(path);
+      if(!validHint(decoded)||/^\/|[:\\]/.test(decoded)||!/\.(?:png|jpe?g|gif|webp)$/i.test(decoded))return;
+      const parts=base.split("/").slice(0,-1);
+      for(const piece of decoded.split("/")){
+        if(piece===".")continue;
+        if(!piece)return;
+        if(piece===".."){
+          if(!parts.length||f.root&&!parent)return;
+          parts.pop();
+        }else parts.push(piece);
+      }
+      if(!parts.length||!live()||signal.aborted)return;
+      if(parent)return parent.readMember(parts,limit,signal);
+      // Reuse the task/global selector, but never a sibling's inline bytes,
+      // cached size or implicit permission.
+      const {project,fileSession,root}=f;
+      const target={project,fileSession,root,path:parts.join("/"),name:parts.at(-1)};
+      if(!inScope(target)||!catalog?.file_policy?.ranges||!fitsBytes(target.path,2048))return;
+      return byteSource(target).smallFile(limit,()=>live()&&!signal.aborted);
+    };
+  }
   function open(f,intent="preview",parent=null,folder=null){
     // A fallback always opens a labelled preview. Exporting an older version
     // needs another explicit tap, even if the original intent was to share.
@@ -1195,6 +1229,8 @@ const messageFiles=(()=>{
       }
       source=folder?.source||byteSource(f);
       const office=filePreview.officeName.test(f.name);
+      const legacy=officePreview.legacy.test(f.name);
+      const parts=office&&(!legacy||source.pages)&&!/\.xlsx$/i.test(f.name);
       const stream=!parent&&archivePreview.streamName.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
@@ -1202,12 +1238,12 @@ const messageFiles=(()=>{
       let blob,kind;
       if(parent){
         blob=f.local;kind=parent.kind;
-      }else if(!folder&&office&&!fullExport&&source.smallFile){
+      }else if(!folder&&office&&!parts&&!fullExport&&source.smallFile){
         // Size, permission and cached version are checked in a single RPC.
         // Large Office documents must not require a full transfer to open.
-        blob=await source.smallFile(filePreview.cardLimit,live,progress);
+        blob=await source.smallFile(legacy?filePreview.textLimit:filePreview.cardLimit,live,progress);
         kind={mime:"application/zip"};
-      }else if(folder||(isZip||stream)&&!fullExport){
+      }else if(folder||(isZip||stream||parts)&&!fullExport){
         // No speculative file payload. Resolve the exact size and version even
         // when a listing supplied an earlier size for this path.
         if(!folder)await source.read(0,0,live);
@@ -1229,7 +1265,9 @@ const messageFiles=(()=>{
           const restricted=projectPreview;
           // Member paths are display-only. Return to the same pinned directory.
           open({name,local:memoryFile(member,name,"")},"preview",{
-            restricted,saved:f.saved,kind,label:[originLabel,f.path||f.saved?.row.path||f.name,position.path].filter(Boolean).join(" / "),
+            restricted,saved:f.saved,kind,memberPath:position.path,
+            readMember:(parts,limit,signal)=>archivePreview.related(input,position.index,parts,limit,signal),
+            label:[originLabel,f.path||f.saved?.row.path||f.name,position.path].filter(Boolean).join(" / "),
             restore:()=>open(f,"preview",null,{...position,source:input})
           });
         }};
@@ -1260,7 +1298,7 @@ const messageFiles=(()=>{
       }
       const view=el("div",null,"documentView");
       body.append(view);
-      preview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line,live,report,
+      preview=filePreview.mount({view,blob,text,mime,archive,canExport,name:f.name,line,live,report,loadImage:relatedImage(f,parent,live),
         source:()=>textPreview(text,line,detail),picture:(openHint,signal)=>picture(blob,mime,openHint,signal),
         sendImage:(image,signal)=>{
           if(!image.size||image.size>fileLimit)throw Error("IMAGE_SIZE");

@@ -1,51 +1,22 @@
 //! Guide: docs/components/files.md
 //! Sequential formats are indexed next to the authorized handle. Nothing is
 //! extracted on disk. The caller checks the grant and original version per read.
-use super::{DOWNLOAD, chunk};
+use super::derived;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     fs::File,
     io::{BufReader, Cursor, Read},
     ops::Range,
-    sync::Mutex,
-    time::{Duration, Instant},
 };
 
 const EXPANDED: usize = 96 * 1024 * 1024;
-const IDLE: Duration = Duration::from_secs(60);
+static CACHE: derived::Cache<Snapshot> = derived::Cache::new();
 
 struct Snapshot {
-    key: (String, String),
-    touched: Instant,
     bytes: Vec<u8>,
     directory: Vec<u8>,
     members: Vec<Range<usize>>,
-}
-
-// Serialize inflation on the blocking pool. No other file, ZIP or conversation
-// operation takes this lock. An eviction costs a local rescan, never a transfer.
-static CACHE: Mutex<Option<Snapshot>> = Mutex::new(None);
-
-fn expire(key: (String, String)) {
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        runtime.spawn(async move {
-            loop {
-                tokio::time::sleep(IDLE).await;
-                let Ok(mut slot) = CACHE.try_lock() else {
-                    continue;
-                };
-                let Some(s) = slot.as_ref() else { break };
-                if s.key != key {
-                    break;
-                }
-                if s.touched.elapsed() >= IDLE {
-                    *slot = None;
-                    break;
-                }
-            }
-        });
-    }
 }
 
 fn unpack(input: &File, ext: &str) -> Result<Vec<u8>> {
@@ -147,10 +118,7 @@ pub(super) fn read(
     length: usize,
 ) -> Result<Value> {
     let name = path.rsplit('/').next().unwrap();
-    let key = (version.to_owned(), name.to_owned());
-    let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().is_none_or(|s| s.key != key) {
-        *slot = None;
+    let snapshot = CACHE.get(version, name, || {
         let lower = name.to_ascii_lowercase();
         let (stem, ext) = lower.rsplit_once('.').context("UNSUPPORTED")?;
         let bytes = unpack(file, ext).context("BAD_ARCHIVE")?;
@@ -161,25 +129,17 @@ pub(super) fn read(
                 "ARCHIVE_LIMIT" => e,
                 _ => anyhow::anyhow!("BAD_ARCHIVE"),
             })?;
-        expire(key.clone());
-        *slot = Some(Snapshot {
-            key,
-            touched: Instant::now(),
+        Ok(Snapshot {
             bytes,
             directory,
             members,
-        });
-    }
-    let snapshot = slot.as_mut().unwrap();
-    snapshot.touched = Instant::now();
+        })
+    })?;
     let data = if entry == 0 {
         &snapshot.directory[..]
     } else {
         let range = snapshot.members.get(entry - 1).context("BAD_CURSOR")?;
         &snapshot.bytes[range.clone()]
     };
-    ensure!(data.len() <= DOWNLOAD, "FILE_TOO_LARGE");
-    ensure!(offset == 0 || offset < data.len(), "BAD_CURSOR");
-    let end = (offset + length).min(data.len());
-    Ok(chunk(&data[offset..end], offset, data.len(), version))
+    derived::slice(data, version, offset, length)
 }

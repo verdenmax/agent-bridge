@@ -197,11 +197,31 @@ async def reply_file_limits(page,project):
             await row.evaluate("row=>row.remove()")
 
 
+PIXEL=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+REPORT='<img src="../%E5%9B%BE.png?v=2" alt="图"><img src="https://invalid.example/x.png" alt="远程">'
+
+
+async def check_picture(viewer):
+    image=viewer.locator(".fileHtml img")
+    await expect(image).to_have_count(1)
+    await expect(image).to_have_js_property("naturalWidth",1)
+    assert (await image.get_attribute("src")).startswith("blob:")
+    await expect(viewer.locator(".fileHtml body")).to_contain_text("远程")
+
+
 async def stream_archive(page,project,store):
     """A complete round trip must not send an unselected TAR sibling."""
     import tarfile, os
     with TemporaryDirectory(dir=project) as tmp:
         path=Path(tmp)/"资料.tar.gz"
+        (path.parent/"图.png").write_bytes(PIXEL)
+        report=path.parent/"新闻"/"摘要.html"
+        report.parent.mkdir()
+        report.write_text(REPORT,encoding="utf-8")
+        await page.evaluate("""path=>messageFiles.open({name:"摘要.html",path,
+            project:current.project,fileSession:current.session})""",report.relative_to(project).as_posix())
+        await check_picture(page.locator("#fileViewer"))
+        await page.locator("#fileClose").click()
         text="读取已选文件".encode()
         with tarfile.open(path,"w:gz") as out:
             for name,data in [("unused.bin",os.urandom(590000)),("目录/说明.txt",text)]:
@@ -274,6 +294,15 @@ async def preview_contract(pc,app,device,capture):
                      '<w:del><w:r><w:t>旧版</w:t></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:t>隐藏</w:t></w:r>'
                      '<w:r><w:t>数量</w:t><w:tab/><w:t>8 &lt;img&gt;</w:t></w:r></w:p></w:body></w:document>')
         out.writestr("word/header1.xml","外部内容")
+    slides=io.BytesIO()
+    with zipfile.ZipFile(slides,"w",zipfile.ZIP_DEFLATED) as out:
+        out.writestr("ppt/presentation.xml",'<presentation xmlns:r="urn:relations"><sldIdLst>'
+                     '<sldId id="256" r:id="s2"/><sldId id="257" r:id="s1"/></sldIdLst></presentation>')
+        out.writestr("ppt/_rels/presentation.xml.rels",'<Relationships>'
+                     '<Relationship Id="s1" Type="urn:office/slide" Target="slides/slide1.xml"/>'
+                     '<Relationship Id="s2" Type="urn:office/slide" Target="slides/slide2.xml"/></Relationships>')
+        for n in (1,2):
+            out.writestr(f"ppt/slides/slide{n}.xml",f"<sld><spTree><sp><p><t>计划 {n}</t></p></sp></spTree></sld>")
     workbook=io.BytesIO()
     with zipfile.ZipFile(workbook,"w") as out:
         out.writestr("xl/workbook.xml",'<workbook xmlns:r="urn:relations"><sheets>'
@@ -693,6 +722,23 @@ async def preview_contract(pc,app,device,capture):
         assert await popup.locator(".wordText img").count()==0
         await copy("复制正文")
         assert await copied()=="项目清单\n数量\t8 <img>"
+        await close.click()
+        await show("计划.pptx",slides.getvalue())
+        await expect(popup.locator(".slidePaper")).to_have_text("计划 2")
+        await expect(popup.locator(".archiveRow")).to_have_count(0)
+        await popup.get_by_role("button",name="下一页",exact=True).click()
+        await expect(popup.locator(".slidePaper")).to_have_text("计划 1")
+        await copy("复制本页文字")
+        assert await copied()=="计划 1"
+        await close.click()
+        site=io.BytesIO()
+        with zipfile.ZipFile(site,"w",zipfile.ZIP_DEFLATED) as out:
+            out.writestr("图.png",PIXEL)
+            out.writestr("摘要/index.html",REPORT)
+        await show("报告.zip",site.getvalue())
+        await popup.get_by_text("摘要",exact=True).click()
+        await popup.get_by_text("index.html",exact=True).click()
+        await check_picture(popup)
         await close.click()
         await show("库存.xlsx",workbook.getvalue())
         table=popup.locator(".workbookTable")

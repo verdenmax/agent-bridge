@@ -242,60 +242,36 @@ const archivePreview=(()=>{
     finally{signal.removeEventListener("abort",stop);}
   }
 
-  // Both readers use the same bounded ZIP snapshot and XML validation.
-  async function office(blob,signal){
-    if(signal.aborted||blob.size>filePreview.cardLimit)throw invalid();
-    const input={size:blob.size,read:(at,n)=>blob.slice(at,at+n)};
+  // A part name is resolved only within the verified ZIP. The slide reader
+  // can reuse the index while starting a fresh byte budget for each page.
+  async function office(source,signal){
+    const input=source instanceof Blob?{size:source.size,read:(at,n)=>source.slice(at,at+n)}:source;
     const index=await directory(input,signal);
     if(index.skipped)throw invalid();
-    let budget=1024*1024;
-    async function xml(path,tag){
-      const member=path.split("/").reduce((part,key)=>part?.children?.get(key),index.root);
-      if(!member?.size||member.size>512*1024||(budget-=member.size)<0)throw invalid();
-      const data=await extract(input,member,signal),text=utf8.decode(await data.arrayBuffer());
-      // No DTD, entity declarations or stylesheet instructions. Keep the
-      // parsed tree bounded even for archives with many tiny, empty cells.
-      if(signal.aborted||!text.trimEnd().endsWith(">")||/<\?|<!(?:DOCTYPE|ENTITY)/i.test(text.replace(/^<\?xml\s[^?]*\?>/,""))||
-         (text.match(/</g)||[]).length>16000)throw invalid();
-      const doc=new DOMParser().parseFromString(text,"application/xml");
-      if(doc.documentElement.localName!==tag||doc.querySelector("parsererror"))throw invalid();
-      return doc;
-    }
-    return {index,xml};
-  }
-  // Extract only Word body text. Never load relationships, linked objects,
-  // style sheets or embedded media, nor interpret text as HTML or Markdown.
-  async function wordText(blob,signal){
-    const {xml}=await office(blob,signal);
-    const doc=await xml("word/document.xml","document");
-    const ns=doc.documentElement.namespaceURI;
-    if(!["http://schemas.openxmlformats.org/wordprocessingml/2006/main",
-        "http://purl.oclc.org/ooxml/wordprocessingml/main"].includes(ns))throw invalid();
-    const body=doc.getElementsByTagNameNS(ns,"body")[0];
-    if(!body)throw invalid();
-    const parts=[];
-    function read(node,depth){
-      if(depth>96)throw invalid();
-      if(node.namespaceURI!==ns)return;
-      switch(node.localName){
-        case "del":case "moveFrom":case "drawing":case "object":case "pict":return;
-        case "r":
-          if(node.getElementsByTagNameNS(ns,"vanish").length)return;
-          break;
-        case "t":parts.push(node.textContent);return;
-        case "tab":parts.push("\t");return;
-        case "br":case "cr":parts.push("\n");return;
+    const lookup=path=>path.split("/").reduce((part,key)=>part?.children?.get(key),index.root);
+    function reader(signal){
+      let remaining=1024*1024;
+      async function xml(path,tag){
+        const member=lookup(path);
+        if(!member?.size||member.size>512*1024||(remaining-=member.size)<0)throw invalid();
+        const data=await extract(input,member,signal),text=utf8.decode(await data.arrayBuffer());
+        // No DTD, entity declarations or stylesheet instructions. Keep the
+        // parsed tree bounded even for archives with many tiny, empty cells.
+        if(signal.aborted||!text.trimEnd().endsWith(">")||/<\?|<!(?:DOCTYPE|ENTITY)/i.test(text.replace(/^<\?xml\s[^?]*\?>/,""))||
+           (text.match(/</g)||[]).length>16000)throw invalid();
+        const doc=new DOMParser().parseFromString(text,"application/xml");
+        if(doc.documentElement.localName!==tag||doc.querySelector("parsererror"))throw invalid();
+        return doc;
       }
-      for(const child of node.children)read(child,depth+1);
-      if(node.localName==="p")parts.push("\n");
+      return {xml,lookup,read:member=>extract(input,member,signal)};
     }
-    read(body,0);
-    return parts.join("").trim();
+    return {index,reader,...reader(signal)};
   }
 
   // Resolve the first visible sheet through its relationship, never a URL or another host path.
   const sheetLimit={rows:100,columns:24,chars:512};
   async function worksheet(blob,signal,brief=true){
+    if(signal.aborted||blob.size>filePreview.cardLimit)throw invalid();
     const {index,xml}=await office(blob,signal);
     const all=(node,tag)=>node.getElementsByTagNameNS("*",tag);
     const book=await xml("xl/workbook.xml","workbook");
@@ -488,5 +464,9 @@ const archivePreview=(()=>{
     draw(current,archive.focus);
     if(!archive.focus&&archive.top)list.scrollTop=archive.top;
   }
-  return {mount,worksheet,sheetLimit,wordText,streamName};
+  function related(source,index,parts,limit,signal){
+    const member=parts.reduce((folder,name)=>folder?.children?.get(name),index.root);
+    if(member?.size&&member.size<=limit)return extract(source,member,signal);
+  }
+  return {mount,worksheet,sheetLimit,office,streamName,related};
 })();
