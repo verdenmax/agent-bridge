@@ -1145,24 +1145,27 @@ impl Library {
             let fork = Summary::acp(row).forkable(cfg, machine, writable);
             digest(format!("{}:{}:{busy}:{fork}", row.key, row.stamp))
         };
-        if let Some(previous) = since {
+        if !busy && let Some(previous) = since {
             if previous == cursor(&row) {
                 return Ok(json!({"cursor":previous}));
             }
             // Before replaying a changed or just-released session, confirm
             // that its ID still uniquely belongs to the original project.
-            if !busy {
-                row = self.saved_record(cfg, session, machine, true).await?;
-                project = row.config(cfg, machine)?;
-            }
+            row = self.saved_record(cfg, session, machine, true).await?;
+            project = row.config(cfg, machine)?;
         }
         let mut page = if busy {
-            json!({"writer_busy":true,"events":[],"partial":true})
+            let page = agy::mirror::busy(&row, cursor(&row), since, before).await?;
+            if page["cursor"].is_string() {
+                return Ok(page);
+            }
+            page
         } else {
-            agy::saved::transcript(&project, &row, before).await?
+            let mut page = agy::saved::transcript(&project, &row, before).await?;
+            page["observation"] = json!(cursor(&row));
+            page
         };
         let summary = Summary::acp(&row);
-        page["observation"] = json!(cursor(&row));
         page["can_resume"] = json!(summary.resumable());
         page["can_fork"] = json!(summary.forkable(cfg, machine, writable));
         page["updated"] = json!(row.stamp);

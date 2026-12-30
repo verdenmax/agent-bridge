@@ -1353,6 +1353,69 @@ async def acp_tool_pages(b):
     await b.call("close",key)
 
 
+def seed_busy(root):
+    import sqlite3
+    sid="a0000000-0000-4000-8000-000000000001"
+    home=root/".gemini"/"antigravity-cli"
+    log=home/"brain"/sid/".system_generated"/"logs"/"transcript_full.jsonl"
+    log.parent.mkdir(parents=True)
+    (home/"conversations").mkdir()
+    index=home/"conversation_summaries.db"
+    with sqlite3.connect(index) as db:
+        db.execute("CREATE TABLE conversation_summaries(conversation_id TEXT, workspace_uris TEXT, step_count INTEGER)")
+        db.execute("INSERT INTO conversation_summaries VALUES(?,?,?)",(sid,json.dumps([root.as_uri()]),5))
+    db.close()
+    with sqlite3.connect(home/"conversations"/(sid+".db")) as steps:
+        steps.execute("CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_payload BLOB)")
+        steps.executemany("INSERT INTO steps VALUES(?,?)",[(i,b"private binary") for i in range(6)])
+    steps.close()
+    return index,log
+
+
+async def busy_history(b,root,key,prior):
+    import sqlite3
+    index,log=seed_busy(root)
+    def step(index,kind,**extra):
+        return json.dumps(dict(step_index=index,type=kind,created_at="2026-10-09T12:23:01Z",**extra))+"\n"
+    data=step(0,"USER_INPUT",source="USER_EXPLICIT",content="<USER_REQUEST>my question</USER_REQUEST>")
+    data+=step(1,"PLANNER_RESPONSE",content="checking",input_tokens=15,output_tokens=4,
+        tool_calls=[dict(name="run_command",id="call",args=json.dumps(dict(command="echo ok",password="secret")))])
+    data+=step(2,"GENERIC",tool_call_id="call",content="ok",exit_code=0,status="DONE")
+    data+=step(4,"ERROR_MESSAGE",content="engine failed")
+    log.write_text(data+'{"step_index":5')
+    first=await b.call("watch",key,"--since",prior)
+    page=first["snapshot"]
+    assert page["writer_busy"] and page["history_source"]=="local" and page["partial"],page
+    user,answer,call,error=page["events"]
+    assert user["text"]=="my question" and user["timestamp"]=="2026-10-09T12:23:01Z"
+    assert answer["text"]=="checking" and answer["usage"]["input_tokens"]==15
+    assert call["status"]=="done" and call["output"]=="ok" and call["exit_code"]==0
+    assert error["role"]=="system" and "engine failed" in error["text"]
+    assert "secret" not in str(page) and "private binary" not in str(page)
+    details=(await b.call("tool-detail",key,call["id"]))["text"]
+    assert "echo ok" in details and "secret" not in details
+    assert (await b.call("watch",key,"--since",first["cursor"]))=={"cursor":first["cursor"]}
+    log.write_text(data+step(5,"PLANNER_RESPONSE",content="updated"))
+    later=await b.call("watch",key,"--since",first["cursor"])
+    assert later["snapshot"]["events"][-1]["text"]=="updated"
+    # The local mirror can outgrow the managed in-memory timeline.
+    log.write_text("".join(step(i,"USER_INPUT",source="USER_EXPLICIT",content=str(i)) for i in range(1140)))
+    found=[]
+    args=[]
+    while True:
+        page=await b.call("transcript",key,*args)
+        found[:0]=[int(e["text"]) for e in page["events"]]
+        if page.get("before") is None:break
+        args=["--before",str(page["before"])]
+    assert found==list(range(1140))
+    with sqlite3.connect(index) as db:
+        db.execute("UPDATE conversation_summaries SET workspace_uris=?",(json.dumps([root.parent.as_uri()]),))
+    db.close()
+    assert not (await b.call("transcript",key))["events"]
+    assert not (await b.call("list"))
+    assert not (root/"calls").exists()
+
+
 async def acp_history(root):
     root.mkdir()
     env={"HOME":str(root),"PATH":str(fixture_path(root)),"TMPDIR":str(root),"LANG":"C.UTF-8","USER":"tester"}
@@ -1394,6 +1457,7 @@ async def acp_history(root):
         assert taken["snapshot"]["writer_busy"] and taken["snapshot"]["can_fork"]
         assert not taken["snapshot"]["events"]
         assert (await b.call("watch",key,"--since",taken["cursor"]))=={"cursor":taken["cursor"]}
+        await busy_history(b,root,key,taken["cursor"])
         assert (await b.call("create","--resume",key,"--id","busy"))["detail"]=="WRITER_BUSY"
         fork=await b.call("create","--fork",key,"--harness","antigravity","--id","child")
         assert fork["state"]=="idle",fork

@@ -99,7 +99,7 @@ Codex 的 transcript 与日志 watch 快照带 can_resume、can_fork。客户端
 
 Codex 主线程的历史页和日志 watch 快照通过 name 返回与 library.title 一致的显示名称。名称变化会更新该任务的 observation，其他任务改名不会改变它的游标。不要用显示名称查找写入目标。详情见[会话名称](components/codex.md#会话名称)。
 
-Antigravity 的归档观察游标包括原生占用和调用者当前可用的分支能力。即使更新时间相同也核对占用。占用中只返回 `writer_busy` 和能力信息，不加载被占用的原会话。释放后重新核对项目和唯一标识，再回放内容。
+Antigravity 的归档观察游标包括原生占用和调用者当前可用的分支能力。即使更新时间相同也核对占用。占用中返回 `writer_busy`，不调用 `session/load`。核对通过时 `history_source=local`，观察游标同时覆盖本地文件修订，`before` 只适用于当前来源。缺步或行不完整时 `history_incomplete=true`，有更早页也会设置 `partial`。无法核对则 `history_source=unavailable`，不返回本地正文。两者均不授予发送权限。释放后重新核对项目和唯一标识，再回放内容。
 
 Codex 的 transcript 和日志 watch 快照带 writer_busy，只表示检测到写入锁，不能据此确定持有者。受管任务正在接续原线程时，list 已为 active，确认前 history 没有 active_turn，也不提供发送、追加、停止或关闭操作。list 中相同 thread_ref 的现有可控终端仍可复用。独立写入遇到 WRITER_BUSY 时，保留草稿。重试只重读 list 和 transcript，释放后由用户再次发言。MISSING_HISTORY_BASE 表示继承的历史不可用。
 

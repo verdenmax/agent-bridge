@@ -3983,6 +3983,9 @@ async def check_acp_history(b, link, browser):
     probes=root/"model-probes"
     probes.touch()
     (root/"held").touch()
+    from desktop import seed_busy
+    _,log=seed_busy(root)
+    log.write_text(json.dumps(dict(step_index=0,type="USER_INPUT",content="local question"))+"\n")
     page=await browser.new_page()
     try:
         await check_initial_quota(page,link,"catalog")
@@ -4015,7 +4018,14 @@ async def check_acp_history(b, link, browser):
         await page.keyboard.press("Escape")
         await page.locator("#close").click()
         await page.locator(f'[data-session="{key}"]:visible').first.click()
-        await expect(page.locator("#writerMessage")).to_contain_text("Antigravity")
+        await expect(page.locator("#writerMessage")).to_contain_text("本地只读")
+        await expect(page.locator("#messages")).to_contain_text("local question")
+        with log.open("a") as f:
+            f.write(json.dumps(dict(step_index=1,type="PLANNER_RESPONSE",content="local answer"))+"\n")
+        await page.locator("#retryWriter").click()
+        await expect(page.locator("#messages")).to_contain_text("local answer")
+        await expect(page.locator("#send")).to_be_disabled()
+        log.unlink()
         await expect(page.locator("#forkWriter")).to_be_visible()
         # Only the outcome is simulated. A lookup may not create a second fork.
         await page.evaluate("""async()=>{

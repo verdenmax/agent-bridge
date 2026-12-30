@@ -1,5 +1,6 @@
 //! Guide: docs/components/antigravity.md
 //! One managed ACP subprocess per conversation. No attempt to hijack a terminal's stdin.
+pub(crate) mod mirror;
 mod options;
 pub(crate) mod saved;
 use super::*;

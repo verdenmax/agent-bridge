@@ -2033,7 +2033,8 @@ function controls(){
     const checking=checkingWriter===version;
     const message=current.engine==="antigravity"?
       (rechecked===version?"仍被占用。":"")+"请在原 Antigravity 客户端关闭此对话后重试。"+
-        (snapshot.events?.length?"当前显示上次读取的记录。":""):
+        (snapshot.history_source==="local"?(snapshot.history_incomplete?"本地只读记录可能不完整。":"正在显示本地只读记录。"):
+          snapshot.events?.length?"当前显示上次读取的记录。":"暂时没有可核对的本地记录。"):
       "请在原客户端关闭此对话后重试。"+state;
     syncPlainText($("writerMessage"),checking?"正在核对原会话…":message);
     $("retryWriter").disabled=lock;
@@ -7485,13 +7486,14 @@ function historyRow(row){
   const ended=desktopEnds.get(row.session)?.updated;
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
-// Occupied ACP sessions cannot be loaded. A previously read page may
-// remain visible only inside the very same reader and authorization.
+// A verified local page supersedes the previous replay even while occupied.
+// Without a mirror, retain only an ACP replay in this same authorized reader.
 let historyContent,writerInterest=0;
 function publishHistory(row,page){
   if(row.engine==="antigravity"&&(!snapshot||snapshot.writer_busy&&!page.writer_busy))
     writerInterest=performance.now()+activityInterval;
-  if(row.engine==="antigravity"&&page.writer_busy&&historyContent?.version===version&&
+  if(row.engine==="antigravity"&&page.writer_busy&&page.history_source!=="local"&&
+      snapshot?.history_source!=="local"&&historyContent?.version===version&&
       historyContent.scope===watchScopeRevision&&snapshot?.events?.length&&!snapshot.readFailed){
     page={...snapshot,...page,events:snapshot.events,partial:snapshot.partial};
   }
