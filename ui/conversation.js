@@ -1196,11 +1196,31 @@ function messageFooter(e,agent){
 let pages={top:0},childReading=null;
 const atTail=view=>view.scrollHeight-view.scrollTop-view.clientHeight<85;
 const reflowing=(view,state)=>view.clientWidth!==state.width||view.clientHeight!==state.height;
+// A visible selection may be the reason to stop following the last line.
+// Ignore a stale selection after the reader scrolls elsewhere.
+function rememberSelection(view,state){
+  const selection=getSelection();
+  if(!selection?.rangeCount||selection.isCollapsed||!view.contains(selection.focusNode)){
+    state.picked=null;
+    return;
+  }
+  if(!state.height||reflowing(view,state))return;
+  state.picked=null;
+  const range=selection.getRangeAt(0),rect=range.getBoundingClientRect();
+  if(!rect.height||rect.height>state.height)return;
+  const center=rect.top+rect.height/2-view.getBoundingClientRect().top;
+  if(center>=0&&center<=state.height)state.picked={range,offset:center/state.height};
+}
+document.addEventListener("selectionchange",()=>{
+  rememberSelection($("scroll"),pages);
+  if(childReading)rememberSelection($("agentMessages"),childReading);
+});
 // A rotation or splitter drag rewraps text. Anchor the middle of the reader
 // to a paragraph or row. Hit testing avoids scanning all loaded pages on scroll.
 function rememberReading(view,state,following){
   const {clientWidth:width,clientHeight:height,scrollTop:top}=view;
   Object.assign(state,{width,height,top,following});
+  rememberSelection(view,state);
   if(following){state.anchor=null;return;}
   const bounds=view.getBoundingClientRect(),y=bounds.top+height/2;
   const x=bounds.left+width/2;
@@ -1238,6 +1258,15 @@ function reflowReader(view,state){
     const top=view.getBoundingClientRect().top,r=field.getBoundingClientRect();
     if(state.following||r.bottom>top&&r.top<top+state.height){
       field.scrollIntoView({block:"nearest"});
+      return rememberReading(view,state,atTail(view));
+    }
+  }
+  const picked=state.picked,selection=picked&&getSelection();
+  if(picked&&selection?.rangeCount&&!selection.isCollapsed&&selection.getRangeAt(0)===picked.range&&
+     view.contains(selection.focusNode)){
+    const rect=picked.range.getBoundingClientRect();
+    if(rect.height&&rect.height<=view.clientHeight){
+      view.scrollTop+=rect.top+rect.height/2-view.getBoundingClientRect().top-picked.offset*view.clientHeight;
       return rememberReading(view,state,atTail(view));
     }
   }
@@ -1453,6 +1482,13 @@ function continuesPage(tail,at,events){
     if(i===tail.length-1&&i>at&&watchPreview(old))break;
     if(old.position==null||old.position!==next?.position||old.role!==next.role||old.kind!==next.kind)return false;
     if(activity(old)){if(old.id!==next.id)return false;continue;}
+    // Advancing the text budget can clip an unchanged overlapping row.
+    // Keep earlier pages only with evidence about the whole text. Never
+    // graft the old full text onto the new (possibly shorter) projection.
+    if(old.truncated!==next.truncated&&old.text_revision&&old.text_revision===next.text_revision){
+      const [preview,full]=old.truncated?[old,next]:[next,old];
+      if(full.text?.startsWith(preview.text))continue;
+    }
     if(old.text!==next.text&&!(i===tail.length-1&&old.role==="assistant"&&next.text?.startsWith(old.text)))return false;
   }
   return true;
@@ -1931,7 +1967,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
     }
     if(liveWindow&&thread.managed&&view.active_turn&&e.streaming&&e.role==="assistant"&&e.text&&
        !e.followup&&(!e.turn||e.turn===view.active_turn)){
-      const {text,truncated,...shape}=e;
+      const {text,truncated,text_revision,...shape}=e;
       out.push(row(e,i,[shape,view.active_turn],previous=>{
         const node=previous||deltaRow("assistant");
         syncPlainText(node.firstElementChild,truncated?"正在回复 · 已截断":"正在回复");
@@ -1940,7 +1976,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
         return node;
       }));
     }else if(e.role==="assistant"&&e.text&&!e.followup&&!e.truncated){
-      const {text,...shape}=e;
+      const {text,text_revision,...shape}=e;
       out.push(row(e,i,shape,previous=>assistantRow(previous,shape,text,thread)));
     }else{
       const interactive=e.followup&&e.followup===view.question&&catalog?.write!==false;

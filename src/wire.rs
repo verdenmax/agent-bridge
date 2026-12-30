@@ -1147,7 +1147,8 @@ pub fn tool_locations(event: &mut Value, locations: &[Value]) {
 pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
     if let Some(events) = view["events"].as_array_mut() {
         // Expand recent text while preserving room for outstanding decisions and transport metadata.
-        let mut extra = 640 * 1024;
+        const TEXT_BUDGET: usize = 640 * 1024;
+        let mut extra = TEXT_BUDGET;
         for event in events.iter_mut().rev().filter(|e| e["kind"] == "text") {
             if !details {
                 event.as_object_mut().unwrap().remove("cwd");
@@ -1157,12 +1158,20 @@ pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
                     }
                 }
             }
-            if let Some(text) = event.as_object_mut().and_then(|e| e.remove("_text"))
+            if let Some(Value::String(text)) = event.as_object_mut().and_then(|e| e.remove("_text"))
                 && details
+                && text.len() <= TEXT_BUDGET
             {
-                let size = serde_json::to_vec(&text).unwrap().len();
-                if size <= extra {
-                    event["text"] = text;
+                // One record can alternate between its full and short forms as
+                // newer replies consume the budget. Never identify hidden text
+                // for peers restricted to the short form.
+                event["text_revision"] = json!(blake3::hash(text.as_bytes()).to_hex().as_str());
+                if text.len() <= extra {
+                    let size = serde_json::to_vec(&text).unwrap().len();
+                    if size > extra {
+                        continue;
+                    }
+                    event["text"] = Value::String(text);
                     event["truncated"] = json!(false);
                     extra -= size;
                 }

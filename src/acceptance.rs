@@ -297,7 +297,25 @@ fn history_bounds_and_escapes() {
     }
     assert_eq!(rows.len(), 128);
     assert!(!rows[0]["text"].as_str().unwrap().contains('\x1b'));
-    assert_eq!(text_event("user", &"文".repeat(5000))["truncated"], true);
+    let long = text_event("user", &"文".repeat(5000));
+    let page = |events, details| {
+        project_view(snapshot(events, None, false), details, false)["events"][0].clone()
+    };
+    let expanded = page(vec![long.clone()], true);
+    let clipped = page(
+        vec![
+            long.clone(),
+            text_event("assistant", &"a".repeat(640 * 1024 - 2)),
+        ],
+        true,
+    );
+    assert_eq!(expanded["truncated"], false);
+    assert_eq!(clipped["truncated"], true);
+    assert!(expanded["text_revision"].is_string());
+    assert_eq!(expanded["text_revision"], clipped["text_revision"]);
+    let restricted = page(vec![long], false);
+    assert_eq!(restricted["truncated"], true);
+    assert!(restricted.get("text_revision").is_none());
     use crate::engine::TimelinePage;
     let page_at = TimelinePage::summary;
     let mut timeline = crate::engine::Timeline::default();

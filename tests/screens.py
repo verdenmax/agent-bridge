@@ -823,6 +823,23 @@ async def check_live_pages(pc,append):
     for width,height in [(568,320),(1250,820)]:
         await pc.set_viewport_size({"width":width,"height":height})
         await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+    # Shrinking the viewport while picking text near the top takes priority
+    # over following the tail. An explicit jump must restore normal following.
+    selected=await scroll.evaluate("""s=>{
+      const top=s.getBoundingClientRect().top;
+      const row=[...s.querySelectorAll(".bubble")].find(b=>b.getBoundingClientRect().top>=top);
+      getSelection().selectAllChildren(row);
+      return row.textContent;
+    }""")
+    await pc.wait_for_function("()=>pages.picked")
+    await pc.set_viewport_size({"width":1250,"height":430})
+    await expect(pc.locator("#latest")).to_be_visible()
+    await expect(scroll.get_by_text(selected,exact=True)).to_be_in_viewport()
+    assert await pc.evaluate("getSelection().toString()")==selected
+    await pc.locator("#latest").press("Enter")
+    await pc.evaluate("getSelection().removeAllRanges()")
+    await pc.set_viewport_size({"width":1250,"height":820})
+    await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
     # Reused byte positions alone cannot justify retaining an older transcript.
     await pc.evaluate("""()=>{
       const changed=snapshot.events.map(e=>({...e,text:"replacement"}));
