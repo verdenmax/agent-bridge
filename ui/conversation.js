@@ -789,7 +789,7 @@ function taskButton(r,log){
   // A slow first read must not disable returning to this task after a switch.
   // openTask coalesces same-session selections and readHistory checks version.
   const b=el("button",null,log?"entry log":"entry");
-  b.onclick=()=>openTask(b.task);
+  b.onclick=()=>openTask(b.task,{trigger:b});
   b.dataset.session=r.session;b.dataset.thread=threadKey(r);
   const body=el("div");
   const info=el("small"),summary=el("span",null,"taskSummary");

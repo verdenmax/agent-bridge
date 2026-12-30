@@ -710,8 +710,8 @@ const historyCache=(()=>{
   }
   // The server compares an ordered prefix of already projected events.
   // Reassemble it before exposing the response to any live consumer.
-  async function request(op,args,call){
-    const s=state,row=current,view=version,revision=observationRevision;
+  async function request(op,args,call,opening){
+    const s=state,row=opening?.row||current,view=version,revision=observationRevision;
     if(!s?.enabled||!s.grant||!row||row.session!==args.session)
       return call(args);
     await s.ready;
@@ -727,12 +727,19 @@ const historyCache=(()=>{
     const saved=old?.take?null:await read(s,old);
     // Older pages are pinned to their cursor across route/foreground changes.
     // A live watch must still belong to the latest observation.
-    const active=()=>s===state&&s.book===book&&view===version&&(before!==null||revision===observationRevision)&&
-      current&&same(key,identity(current));
+    const owner=()=>opening?opening.view():view===version&&current;
+    const active=()=>s===state&&s.book===book&&(before!==null||revision===observationRevision)&&
+      owner()&&same(key,identity(owner()));
     if(!active())return call(args);
-    if(saved&&!snapshot&&before===null&&!pages.resuming&&!pages.local){
-      visit(s,old);
-      present(old,saved);
+    if(saved&&before===null){
+      const preview=()=>{
+        if(active()&&!snapshot&&!pages.resuming&&!pages.local&&fresh(old)&&entries().includes(old)){
+          visit(s,old);
+          present(old,saved);
+        }
+      };
+      if(opening&&current?.session!==row.session)opening.preview=preview;
+      else preview();
     }
     const result=await call({...args,event_base:saved?old.version:"0"});
     const page=op==="watch"?result.snapshot:result;
@@ -750,15 +757,16 @@ const historyCache=(()=>{
       const edge=old?.take?boundary(book,old,page.events.length):candidate(book.rows,parent);
       if(edge)await read(s,edge);
     }
+    const reader=owner();
     if(active()&&book.grant===page.grant_revision&&validTime(book.until)&&
-       current?.session===row.session&&stamp.test(page.event_version)&&
+       reader?.session===row.session&&stamp.test(page.event_version)&&
        Number(page.event_version.split(":")[0])===page.events.length&&!page.events.some(e=>e.streaming)){
       const latest=book.rows.find(r=>r.session===row.session&&r.before===before);
       if(!latest||latest.seq<=seq){
-        const title=page.name||current.title||current.message_preview||promptPreview(page.events,current)||unnamedTask;
+        const title=page.name||reader.title||reader.message_preview||promptPreview(page.events,reader)||unnamedTask;
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
-        const hints=before===null?{pinned:current.pinned,updated:page.updated||current.updated,
-          thread_origin:threadOrigin(current)??old?.thread_origin}:{};
+        const hints=before===null?{pinned:reader.pinned,updated:page.updated||reader.updated,
+          thread_origin:threadOrigin(reader)??old?.thread_origin}:{};
         remember(s,book,{...key,...hints,origin,before,next:page.before??null,title:cacheTitle(title),seq},page.events,page.event_version);
       }
     }
@@ -997,5 +1005,5 @@ const historyCache=(()=>{
       pages.paging=true;
     }
   }
-  return {mount,detach,scope,erase,request,policy,refresh,titles,retain,releaseDrawer,allowFiles,tasks,open,older,navigationPage,reconnect,handoff};
+  return {mount,detach,scope,erase,clearView,request,policy,refresh,titles,retain,releaseDrawer,allowFiles,tasks,open,older,navigationPage,reconnect,handoff};
 })();

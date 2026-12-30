@@ -4621,7 +4621,7 @@ async def offline_history(b,link):
     saved=target
     offline=fail_clear=fail_index=fail_copies=False
     offline_quota_reads=0
-    index_gate=denied_offset=startup_clear=None
+    index_gate=denied_offset=startup_clear=read_error=None
     first_read=asyncio.Event()
     async def native(raw):
         nonlocal saved,offline_quota_reads,list_gate
@@ -4675,6 +4675,7 @@ async def offline_history(b,link):
                 list_gate=None
                 start.set()
                 await finish.wait()
+            if op=="transcript" and read_error:return dict(ok=False,error=read_error)
             if op=="library" and denied_offset is not None and v["body"].get("offset")==denied_offset:
                 return dict(ok=False,error="DENIED")
             if op=="library" and index_gate:
@@ -5262,6 +5263,25 @@ async def offline_history(b,link):
             await expect(app.locator("#messages")).to_contain_text("Another task")
             await app.locator("#close").click()
             await expect(text).to_have_value("")
+            # Only the selected reader lost its route. The authorized cached
+            # page stays visible and read-only even on an immediate failure.
+            await app.locator("#switcher").click()
+            await app.wait_for_function("""id=>[...$("dialogBody").querySelectorAll(".entry")]
+                .some(b=>b.dataset.session===id&&!b.task.local)""",arg=session)
+            read_error="OFFLINE"
+            try:
+                await saved_task.click()
+                await app.wait_for_function("()=>online&&pages.local&&!!watchError")
+                await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
+                await expect(send).to_be_disabled()
+            finally:
+                read_error=None
+            await app.evaluate("refresh()")
+            await app.wait_for_function("()=>!!snapshot&&!pages.local")
+            await expect(text).to_have_value("切换会话前的草稿")
+            await app.locator("#switcher").click()
+            await other.click()
+            await expect(app.locator("#messages")).to_contain_text("Another task")
             await app.wait_for_function("()=>!refreshing")
             offline=True
             await app.evaluate("refresh()")
@@ -6227,6 +6247,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         names_file.unlink()
         await expect(pc.locator("#sessionTitle")).to_have_text("Start 0",timeout=12000)
         await expect(links.filter(has_text="Start 0")).to_have_count(1)
+        # Two selections in the same input turn. No empty frame, no chance
+        # to use the previous task's actions, no draft or cursor replacement.
+        await links.filter(has_text="Start 1").evaluate("""other=>{
+          const source=document.querySelector("#recent .log.selected");
+          const last=$("messages").lastElementChild,editor=$("text");
+          const main=editor.closest("main");
+          editor.setSelectionRange(1,3);
+          other.click();
+          if(!main.inert||!last?.isConnected||editor!==$("text")||$("sessionTitle").textContent!=="Start 0")
+            throw Error("blank, mixed, or actionable frame during switch");
+          source.click();
+          if(main.inert||!last.isConnected||editor!==$("text")||editor.selectionStart!==1||editor.selectionEnd!==3)
+            throw Error("cancelled switch replaced the original draft");
+        }""")
         # The native app can archive and unarchive while this tab owns a draft.
         live_log=folder/"rollout-0.jsonl"
         frozen=b.project/".codex"/"archived_sessions"/live_log.name

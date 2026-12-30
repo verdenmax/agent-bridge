@@ -262,29 +262,31 @@ function sameCodexLog(a,b){
   return a?.engine==="codex"&&b?.engine==="codex"&&a.state==="history"&&b.state==="history"&&
     a.session===b.session&&a.project===b.project&&a.thread_ref&&a.thread_ref===b.thread_ref;
 }
-async function rpc(op,{session,...args}={},signal){
+async function rpc(op,{session,...args}={},signal,opening){
   if(!agentClient)throw Error("OFFLINE");
   const agent=session===undefined?agentClient:agentClient.session(session);
   if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args,signal);
-  const row=current,id=version,seenTitle=row?.title;
+  const row=opening?.row||current,id=version,seenTitle=row?.title;
   async function read(page){
+    if(opening&&!opening.view())throw Error("CANCELLED");
     const data=await agent.call(op,page,signal);
     // Reconcile before saving. A delayed watch can still deliver new messages
     // with the previous name after the roster has observed a rename.
     const result=op==="watch"?data?.snapshot:data;
-    if(result&&id===version&&row?.session===session&&current?.title&&current.title!==seenTitle&&
-      (sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current))){
+    const owner=opening?opening.view():id===version&&current;
+    if(result&&row?.session===session&&owner?.title&&owner.title!==seenTitle&&
+      (sameCodexLog(row,owner)||op==="watch"&&sameLiveCodex(row,owner))){
       // The user may even have restored the original name. Do not let
       // a conflicting cursor certify the title we keep for this paint.
-      if(result.name&&result.name!==current.title){
+      if(result.name&&result.name!==owner.title){
         delete result.observation;
         if(op==="watch")delete data.cursor;
       }
-      result.name=current.title;
+      result.name=owner.title;
     }
     return data;
   }
-  return mobile?historyCache.request(op,{session,...args},({session:_,...page})=>read(page)):read(args);
+  return mobile?historyCache.request(op,{session,...args},({session:_,...page})=>read(page),opening):read(args);
 }
 function badge(engine){
   const n=el("i",null,"badge "+engine);
@@ -762,6 +764,7 @@ function rememberTaskRows(){
   if(mobile&&drawer?.panel&&!drawer.local)historyCache.retain($("dialogBody").querySelectorAll(".entry"));
 }
 function dismiss(){
+  openingTask?.cancel();
   const reading=mobile&&!current&&online&&roster.length&&$("modal").open&&
     $("dialogBody").querySelector(".copyList");
   messageActions.cancelShare();
@@ -2837,7 +2840,7 @@ function showDraftChoice(choice){
   efforts(level,modelOptions,model,effort);
   if(effort&&!level.value)level.add(new Option(effort,effort,false,true));
 }
-function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false,forked=false,closedHistory}={}){
+function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false,forked=false,closedHistory,firstRead}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
@@ -2940,7 +2943,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     // first watch. Starting earlier can force a second serial probe.
     // A background/foreground round trip invalidates the initial send even
     // when the create acknowledgement arrives after the page is visible again.
-    observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:""});
+    observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:"",firstRead});
   }
   if(row&&createdAtRevision===undefined&&(awaitingRoster()||refreshing?.afterMutation)&&!document.hidden){
     // Selecting a task cancels the previous list. Carry a pending grant
@@ -2959,6 +2962,7 @@ let watchSequence=0,watchRetry;
 // foreground reads to the view, never commands or receipt recovery.
 let viewReader,watchReader;
 function retireReaders(){
+  openingTask?.cancel();
   if(!mobile&&modelRead){
     clearTimeout(modelRead.timer);
     modelRead={id:modelRead.id,paused:true};
@@ -2970,13 +2974,13 @@ function retireReaders(){
 function viewSignal(){
   if(!mobile)return (viewReader??=new AbortController()).signal;
 }
-function observeSession(row,{initialText="",watchOnly=false}={}){
+function observeSession(row,{initialText="",watchOnly=false,firstRead}={}){
   const id=version,revision=observationRevision,sequence=++watchSequence;
   const active=()=>id===version&&revision===observationRevision;
   watchReader?.abort();
-  if(!mobile)watchReader=new AbortController();
+  if(!mobile)watchReader=firstRead?.controller||new AbortController();
   watchRetry=watchOnly?sequence:undefined;
-  watch(row.session,()=>sequence===watchSequence&&active(),initialText,watchReader?.signal);
+  watch(row.session,()=>sequence===watchSequence&&active(),initialText,watchReader?.signal,firstRead?.page);
   if(watchOnly)return;
   if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active,viewSignal());
 }
@@ -3049,7 +3053,7 @@ async function readModels(session,id,pending){
     }
   }
 }
-async function watch(session,active,initialText="",signal){
+async function watch(session,active,initialText="",signal,firstPage){
   let since,backoff=900,permission=watchScopeRevision;
   const initialWrite=firstSendKey();
   function releaseDraft(){
@@ -3078,7 +3082,9 @@ async function watch(session,active,initialText="",signal){
       // Returning to a task can start a read before resolve or status
       // confirms submission. Do not recreate an actionable card from that read.
       const resolving=unconfirmed.size?[...unconfirmed].filter(r=>r.session===session&&r.request):null;
-      const data=await rpc("watch",{session,since:waiting.length||pausedTurn?undefined:since,settled:streamReady||undefined},signal);
+      const pending=firstPage;
+      firstPage=null;
+      const data=await (pending||rpc("watch",{session,since:waiting.length||pausedTurn?undefined:since,settled:streamReady||undefined},signal));
       if(!active())return;
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
@@ -3163,7 +3169,11 @@ async function watch(session,active,initialText="",signal){
       if(permission!==watchScopeRevision||history&&history!==pages)continue;
       if(history&&!connectionInterrupted(e))resetPages();
       if(client!==agentClient){since=undefined;continue;}
-      if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){streamReady=false;renderFlow([]);}
+      if(["DENIED","NO_HISTORY","STALE_BINDING"].includes(e.message)){
+        // A slow first read can already have painted a saved preview.
+        if(pages.local)historyCache.clearView();
+        streamReady=false;renderFlow([]);
+      }
       if(mobile&&e.message==="DENIED"){
         interruptedDraft(e);watchError=errors.DENIED;controls();
         await recheckGrant();
@@ -5328,10 +5338,13 @@ async function boot(){
 }
 // A route change and a return from the background both supersede old reads.
 // Never restart a command or auto-send a first draft on this path.
-function restartObservations(){
+function pauseObservations(){
   retireReaders();
   ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   retireChildReads();
+}
+function restartObservations(){
+  pauseObservations();
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
@@ -7419,11 +7432,13 @@ function readingPage(row,before){
 }
 // A confirmed scope change can overtake a first read or a manual retry.
 // Re-read only while still viewing that task. Never retry a write here.
-async function readTranscript(row,stale){
+async function readTranscript(row,stale,firstPage){
   for(;;){
     const permission=watchScopeRevision;
     try{
-      const page=await readingPage(row);
+      const pending=firstPage;
+      firstPage=null;
+      const page=await (pending||readingPage(row));
       if(permission===watchScopeRevision||stale())return page;
     }catch(err){
       if(permission===watchScopeRevision||stale())throw err;
@@ -7793,7 +7808,63 @@ async function recoverHistoryDraft(row){
   draftModels.delete(source);
   moveDraft(source,row.session);
 }
-async function openTask(row,{afterClose=false}={}){
+// Start only the requested read. Keep the complete previous frame inert until
+// a fast read can publish the new header, transcript and controls together.
+// A slow read gets the normal loading UI, using the very same request.
+let openingTask;
+function stageTask(row,trigger,open){
+  // Release HTTP slots immediately. A rapid second click may land on the
+  // original task, in which case its readers need to be resumed.
+  const afterMutation=refreshing?.afterMutation;
+  if(!mobile)pauseObservations();
+  const stale=historyReadGuard(),scope=watchScopeRevision,main=document.querySelector("main");
+  const history=row.state==="history",controller=mobile?null:new AbortController();
+  const keyboard=dialogKeys&&document.activeElement===trigger;
+  if($("modal").open)dismiss();
+  const dialog=sheetPage,editor=$("text");
+  let timer,selectedVersion;
+  function release(){
+    clearTimeout(timer);openingTask=null;
+    main.inert=false;editor.readOnly=false;trigger.removeAttribute("aria-busy");
+  }
+  const valid=()=>!stale()&&scope===watchScopeRevision&&!document.hidden&&online&&
+    sheetPage===dialog&&!$("modal").open;
+  const opening=openingTask={row,controller,
+    view(){
+      if(selectedVersion!==undefined)return selectedVersion===version?current:null;
+      return openingTask===opening&&valid()?row:null;
+    },
+    cancel(){
+      if(openingTask!==opening)return;
+      release();controller?.abort();
+      if(!mobile)queueMicrotask(()=>{
+        if(stale()||openingTask||document.hidden)return;
+        if(current?.state!=="history")observeSession(current);
+        retryMissingModels();
+        refresh({afterMutation});
+      });
+    },
+    show(waiting=false){
+      if(openingTask!==opening)return;
+      if(!valid())return opening.cancel();
+      const focus=keyboard&&dialogKeys&&(document.activeElement===trigger||document.activeElement===document.body);
+      release();
+      open(opening);
+      selectedVersion=version;
+      if(!mobile&&afterMutation&&!refreshing)refresh({afterMutation});
+      if(waiting)opening.preview?.();
+      if(focus)focusTaskReader();
+    }
+  };
+  main.inert=true;editor.readOnly=true;trigger.setAttribute("aria-busy","true");
+  timer=setTimeout(()=>opening.show(true),100);
+  const params={session:row.session,...(history?logWindow(row):{})};
+  opening.page=rpc(history?"transcript":"watch",params,controller?.signal,opening);
+  opening.page.then(()=>opening.show(),error=>opening.show(connectionInterrupted(error)));
+}
+async function openTask(row,{afterClose=false,trigger}={}){
+  if(openingTask&&row.session===openingTask.row.session)return;
+  openingTask?.cancel();
   if(mobile&&(row.local||!online&&!afterClose)){
     const local=await historyCache.open(row);
     // Enter can finish before a saved page has loaded and closed the drawer.
@@ -7806,13 +7877,13 @@ async function openTask(row,{afterClose=false}={}){
   }
   cancelNotice();
   const closedHistory=afterClose?row:null;
-  if(!afterClose&&$("modal").open)dismiss();
   row=taskReplies.source(row);
   const live=row.state==="history"?connected(row):row;
   const next=terminal(live)?live:row;
   // Keep the draft and pending answers. A log and its original CLI can
   // share a thread key while supporting different actions.
   if(next.session===current?.session&&!snapshot?.readFailed){
+    if(!afterClose&&$("modal").open)dismiss();
     if(taskReplies.unread(threadKey(next))){
       end();
       if(next.state==="history"&&current.reply_at>(snapshot?.reply_at||0))refreshDesktop();
@@ -7824,20 +7895,29 @@ async function openTask(row,{afterClose=false}={}){
     }
     return;
   }
-  if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
-  if(next.state!=="history"){
-    select(next,{closedHistory});
-    return recoverHistoryDraft(next);
+  function open(firstRead){
+    if(!afterClose&&$("modal").open)dismiss();
+    if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
+    if(next.state!=="history"){
+      select(next,{closedHistory,firstRead});
+      return recoverHistoryDraft(next);
+    }
+    select({...next,actions:["transcript"]},{closedHistory});
+    if(firstRead?.controller)viewReader=firstRead.controller;
+    return readHistory(firstRead?.page);
   }
-  select({...row,actions:["transcript"]},{closedHistory});
-  return readHistory();
+  // Never extend a pending write or the right to send on its source view.
+  if(trigger&&current&&current.session!==next.session&&snapshot&&online&&!document.hidden&&
+     !pages.local&&!firstDraft&&!busy.size&&!closing)
+    return stageTask(next,trigger,open);
+  return open();
 }
 // A foreground or route change supersedes even the first page. Keep the
 // selected task and its draft while replacing just the interrupted read.
-async function readHistory(){
+async function readHistory(firstPage){
   const stale=historyReadGuard();
   let page;
-  try{page=await readTranscript(current,stale);}
+  try{page=await readTranscript(current,stale,firstPage);}
   catch(err){
     if(stale())return;
     if(mobile&&err.message==="DENIED"){
