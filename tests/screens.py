@@ -3946,7 +3946,7 @@ async def offline_history(b,link):
     list_gate=scope_gate=watch_gate=None
     arrived=asyncio.Event()
     await b.call("grant",peer,"--machine","--persistent","--write","--files")
-    copies,transfers=FileStore(),[]
+    copies,transfers,copy_reads=FileStore(),[],[]
     shared=bytearray()
     note=b.project/"offline.txt"
     note.write_text("first revision\n"+"离线阅读"*18000)
@@ -3965,6 +3965,7 @@ async def offline_history(b,link):
         if action=="fileCache":
             if fail_copies and v["op"]=="read":return dict(ok=False,error="DEVICE_STORAGE")
             if fail_clear and v["op"]=="clear":return dict(ok=False,error="DEVICE_STORAGE")
+            if v["op"]=="read" and v.get("slot",-1)>=0:copy_reads.append(v["slot"])
             return copies.call(v)
         if action=="shareFilePart":
             assert v["offset"]==len(shared) and v["name"]==note.name
@@ -4135,12 +4136,19 @@ async def offline_history(b,link):
             stored[None,-1]=json.dumps(rows)
             await app.reload()
             await app.locator("#savedFileList").click()
-            await app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt").click()
+            received=app.locator("#dialogBody .settingsItem").filter(has_text="offline.txt")
+            copy_reads.clear()
+            await received.click()
             await expect(app.locator("#fileBody .fileInfo")).to_contain_text("本机副本")
             computer=await app.evaluate("computers.title()")
             await expect(app.locator("#fileBody .fileInfo")).to_contain_text(computer)
             await expect(app.locator("#fileBody pre")).to_contain_text("first revision")
             await app.locator("#fileClose").click()
+            assert copy_reads==[0,1],copy_reads
+            await received.click()
+            await expect(app.locator("#fileBody pre")).to_contain_text("first revision")
+            await app.locator("#fileClose").click()
+            assert copy_reads==[0,1],copy_reads
             await app.get_by_role("button",name="清空离线文件",exact=True).click()
             await expect(app.get_by_role("button",name="确认清空")).to_have_accessible_description(
                 re.compile(re.escape(computer)))
@@ -8288,6 +8296,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 e.clientHeight,e.scrollTop,e.scrollHeight]""")
             w,x,sw,h,y,sh=geometry
             assert sw>w and abs(2*x+w-sw)<3 and abs(2*y+h-sh)<3,(name,geometry)
+            # Reuse the loaded picture, not its zoom, listeners or disabled actions.
+            image=frame.locator("img")
+            first=await image.get_attribute("src")
+            await page.keyboard.press("Escape")
+            await page.get_by_label("预览 test.png").click()
+            await expect(image).to_have_attribute("src",first)
+            await expect(page.get_by_role("button",name="复制图片",exact=True)).to_be_enabled()
+            await expect(add).to_be_enabled()
+            await page.get_by_role("button",name="放大图片").press("Enter")
             await page.get_by_role("button",name="还原图片").press("Space")
             await page.keyboard.press("Escape")
         assert len(phone_sends)==before_upload+1

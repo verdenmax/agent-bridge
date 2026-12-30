@@ -21,7 +21,7 @@ const messageFiles=(()=>{
   }
   const type=f=>f.name.match(/\.([\da-z]{1,9})$/i)?.[1].toUpperCase()||"文件";
   const info=f=>[type(f),Number.isInteger(f.size)?size(f.size):null,f.line?"第 "+f.line+" 行":null].filter(Boolean);
-  let generation=0,cacheVersion=0,activeURL,lineObserver,titleObserver,pendingExport,syncActions,preview,projectPreview=false;
+  let generation=0,cacheVersion=0,lineObserver,titleObserver,pendingExport,syncActions,preview,projectPreview=false;
   const thumbs=new Map(),pendingThumbs=new Map(),readsByPage=new Map();
   function cancelExport(){
     const token=pendingExport;
@@ -47,8 +47,6 @@ const messageFiles=(()=>{
     dialog.querySelectorAll(".toast").forEach(tip=>tip.remove());
     $("fileBody").replaceChildren();
     $("fileTitle").textContent="";
-    if(activeURL)URL.revokeObjectURL(activeURL);
-    activeURL=null;
   }
   function reset({keepFiles=false}={}){
     close();
@@ -947,11 +945,16 @@ const messageFiles=(()=>{
     return pre;
   }
   function picture(blob,mime,openHint,signal){
-    const frame=el("div",null,"fileCanvas"),img=el("img",null,"filePreview");
+    const frame=el("div",null,"fileCanvas");
+    const reusable=mime==="image/jpeg"||mime==="image/png";
+    // A new frame owns all gestures and viewport state. A loaded image
+    // can survive URL revocation without keeping the old dialog alive.
+    const cached=reusable&&fileSnapshots.picture(blob);
+    const img=cached||el("img",null,"filePreview");
     img.alt="图片预览";img.draggable=false;
-    activeURL=URL.createObjectURL(blob.slice(0,blob.size,mime));
-    img.src=activeURL;
-    img.onerror=()=>frame.replaceWith(el("p","无法显示此图片。"+openHint));
+    const url=!cached&&URL.createObjectURL(blob.slice(0,blob.size,mime));
+    img.addEventListener("error",()=>frame.replaceWith(el("p","无法显示此图片。"+openHint)),{signal});
+    if(url)img.src=url;
     let zoom=1,pinch;
     frame.tabIndex=0;frame.setAttribute("role","button");
     const updateLabel=()=>{
@@ -989,7 +992,14 @@ const messageFiles=(()=>{
       remember();
     });
     observer.observe(frame);
-    signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
+    signal.addEventListener("abort",()=>{
+      observer.disconnect();
+      if(url)URL.revokeObjectURL(url);
+      if(reusable){
+        img.remove();img.removeAttribute("style");
+        fileSnapshots.keepPicture(blob,img);
+      }
+    },{once:true});
     // Preserve the point under the fingers, including after panning an enlarged image.
     function scale(z,x,y,origin=x==null?{x:0,y:0}:anchor(x,y)){
       zoom=Math.max(1,Math.min(5,z));
@@ -1289,8 +1299,7 @@ const messageFiles=(()=>{
         // Keep Copy and Share under the same finger while the image decodes.
         if(image){
           add.disabled=true;
-          image.addEventListener("load",()=>{add.disabled=false;},{once:true});
-          image.addEventListener("error",()=>add.remove(),{once:true});
+          preview.onImage(image,()=>{add.disabled=false;},()=>add.remove());
         }
       }
       // Keep permitted reads open when write access changes independently.
@@ -1324,10 +1333,12 @@ const messageFiles=(()=>{
       if(f.saved&&!f.local){
         status.textContent="正在读取本机副本…";
         const {peer,row}=f.saved;
-        const bytes=await offlineFiles.read(peer,row,live,0,row.size,(n,total)=>{
+        const bytes=await offlineFiles.read(peer,row,live,(n,total)=>{
           status.textContent="正在读取本机副本 "+size(n)+" / "+size(total);
         });
-        f={...f,local:memoryFile(bytes,f.name,f.mime)};
+        // Already immutable. A new File wrapper would lose snapshot identity.
+        copies.add(bytes);
+        f={...f,local:bytes};
       }
       source=folder?.source||byteSource(f);
       const office=filePreview.officeName.test(f.name);

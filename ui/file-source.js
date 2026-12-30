@@ -3,13 +3,32 @@
 // A file preview is pinned to one host version. The cache retains bytes, never
 // a grant: each independent read checks today's permission before using a hit.
 const fileSnapshots=(()=>{
-  const entries=new Map(),pending=new Map();
+  const entries=new Map(),pending=new Map(),pictures=new Map();
   let used=0,epoch=0;
   function discard(key){
     const item=entries.get(key);
-    if(item){used-=item.bytes;entries.delete(key);}
+    if(!item)return;
+    pictures.delete(item.ranges.get(0));
+    used-=item.bytes;entries.delete(key);
   }
-  function clear(){epoch++;entries.clear();pending.clear();used=0;}
+  function clear(){epoch++;entries.clear();pending.clear();pictures.clear();used=0;}
+  // Only complete resident snapshots can own a decoded preview. Looking
+  // one up requires the exact Blob returned by the authorized reader.
+  function keepPicture(blob,img){
+    const pixels=i=>i.naturalWidth*i.naturalHeight;
+    const limit=16*1024*1024;
+    if(!img.complete||!pixels(img)||pixels(img)>limit||blob.size===0)return;
+    if(![...entries.values()].some(e=>e.size===blob.size&&e.ranges.get(0)===blob))return;
+    pictures.delete(blob);
+    pictures.set(blob,img);
+    let total=0;
+    for(const picture of pictures.values())total+=pixels(picture);
+    while(pictures.size>4||total>limit){
+      const first=pictures.keys().next().value;
+      total-=pixels(pictures.get(first));
+      pictures.delete(first);
+    }
+  }
   function waitFor(owner,live){
     // The previous row can disappear while its RPC is still on the wire.
     // Check liveness only while two consumers are contending for a file.
@@ -29,7 +48,10 @@ const fileSnapshots=(()=>{
     if(!blob.size||blob.size>filePreview.fileLimit)return;
     const old=entries.get(key);
     const entry=old?.stamp===stamp&&old.size===size?old:{stamp,size,bytes:0,ranges:new Map()};
-    discard(key);
+    if(old===entry){
+      // Promote a hit without evicting its decoded image.
+      used-=entry.bytes;entries.delete(key);
+    }else discard(key);
     // Keep adjoining fragments together, e.g. the excerpt and the rest
     // of an image. Preserve any wider interval already in the cache.
     for(const [pos,part] of entry.ranges){
@@ -48,6 +70,17 @@ const fileSnapshots=(()=>{
     entries.set(key,entry);used+=entry.bytes;
     while(entries.size>48||used>filePreview.fileLimit)discard(entries.keys().next().value);
     if(start===0&&blob.size===size)return blob;
+  }
+  // A saved row belongs to one mounted device and one immutable generation.
+  // Object keys cannot collide with an online reader's string identity.
+  async function localCopy(row,valid,load){
+    const before=epoch;
+    const entry=valid()&&entries.get(row);
+    const cached=entry?.stamp===row.stamp&&entry?.ranges.get(0);
+    const blob=cached||await load();
+    if(before===epoch&&valid()&&blob.size===row.size)
+      return remember(row,row.stamp,row.size,0,blob)||blob;
+    return blob;
   }
   const identity=f=>JSON.stringify(f.path?["file",f.fileSession,f.root,f.project,f.path]:["attachment",f.session,f.id]);
   function projectOf(key){
@@ -221,5 +254,6 @@ const fileSnapshots=(()=>{
       if((type==="file"||type==="attachment")&&typeof session==="string")return session;
     }catch{/* Older copies can still be shown without a session label. */}
   }
-  return {source,clear,key:identity,decode,copySession,projectOf};
+  return {source,clear,key:identity,decode,copySession,projectOf,
+    picture:blob=>pictures.get(blob),keepPicture,localCopy,discard};
 })();
