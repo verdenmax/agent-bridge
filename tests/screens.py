@@ -2920,6 +2920,7 @@ def nearly_full_cache(files,seed):
         for slot in order[start:start+64]:
             item=dict(sample,session=f"log-{slot:032x}",thread=f"sample-{slot}",slot=slot,next=None,
                       title=f"离线任务 {slot:04d} "+"历史"*64)
+            if slot==0:item["engine"]="claude"
             item.pop("seq",None)
             files[slot]=body
             rows.append(item)
@@ -3561,6 +3562,8 @@ async def offline_history(b,link):
             await search.fill("离线任务 0000")
             await app.locator("#dialogBody .entry").first.click()
             await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            await app.locator("#switcher").click()
+            await expect(app.locator("#modal .quotaRing")).to_have_accessible_name(re.compile("^Claude Code"))
             assert body_reads==[0]
             offline=False
             await app.reload()

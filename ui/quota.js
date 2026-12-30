@@ -3,7 +3,7 @@
 // A ring always refers to one harness. Different plans never share a denominator.
 const quota=(()=>{
   const cache=new Map(),buttons=()=>document.querySelectorAll(".quotaRing");
-  const selected=()=>current?.engine||catalog?.defaults?.harness||"codex";
+  const selected=()=>current?.engine||pages.local?.row.engine||catalog?.defaults?.harness||"codex";
   const allowed=()=>!mobile||catalog?.machine===true;
   const format=n=>n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
