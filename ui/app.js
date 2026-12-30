@@ -715,6 +715,8 @@ function modal(title,...children) {
   $("modal").classList.remove("toolSheet","liveTool","taskEditor","navDrawer","settingsPage","quotaPage","fileBrowser");
   // A new page clears transient feedback. Live updates on this page keep it.
   $("modal").querySelectorAll(":scope > .toast").forEach(tip=>tip.remove());
+  // The phone drawer owns a header action outside the replaceable body.
+  $("drawerFiles")?.remove();
   $("dialogTitle").textContent=title;$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);
   if(!$("modal").open)presentDialog($("modal"));
@@ -3706,7 +3708,7 @@ function browse({fromAttach=false}={},id=version){
   const back=fromAttach?()=>{
     attachmentOptions();$("browseAttachment")?.focus();
   }:drawer?drawerBack(".drawerFiles"):null;
-  fileBrowser({project,session:current?.session,back});
+  fileBrowser({project,session:current?.session,back,explainScope:mobile&&!!drawer&&!fromAttach});
 }
 $("taskFolder").onclick=()=>browse();
 $("sessionMeta").onclick=e=>{
@@ -6416,23 +6418,34 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
     const count=el("p"),list=el("div",null,"liveTasks");
     const position=!mobile&&railFilter.position;
     drawer={count,list,panel,local,restoring:panel&&visit};
-    const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
+    const files=button("",mobile?"quiet drawerFiles":"sideButton drawerFiles",()=>{
+      if(computerFiles())fileBrowser({back:drawerBack(".drawerFiles")});
+      else browse();
+    });
     files.id="drawerFiles";
-    files.prepend(icon("folder"));
+    files.append(icon("folder"));
+    if(mobile)$("close").before(files);
+    else files.append(el("span"));
     // Keep keyboard focus in the drawer without raising the soft keyboard.
     function hideAction(action,hidden){
       if(hidden&&document.activeElement===action)$("close").focus({preventScroll:true});
       action.hidden=hidden;
     }
     drawer.syncAccess=()=>{
-      hideAction(files,local||!computerFiles()&&(!!current||!projectFiles()));
-      files.lastChild.textContent=computerFiles()?"电脑文件":"浏览项目文件";
+      const locations=computerFiles();
+      const label=locations?"电脑文件":"浏览项目文件";
+      hideAction(files,local||!locations&&(!projectFiles()||!mobile&&!!current));
+      if(mobile){
+        files.title=label;
+        files.setAttribute("aria-label",label);
+      }else files.lastChild.textContent=label;
     };
     drawer.syncAccess();
     if(!panel){
       renderList();
       top.textContent="仅限已配对的任务。需要更多项目时请在电脑端重新配对。";
-      body.replaceChildren(top,files,offline,count,list);
+      body.replaceChildren(top,offline,count,list);
+      if(!mobile)top.after(files);
       restoreDrawer(visit,search);
       return;
     }
@@ -6449,7 +6462,8 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
     }
     const scope=el("div",null,"taskScope");
     scope.append(panel.filters,count);
-    top.after(files);offline.after(scope,list);
+    if(!mobile)top.after(files);
+    offline.after(scope,list);
     drawer.syncAccess=()=>{
       hideAction(create,local||!catalog?.write);
       syncFiles();

@@ -1694,7 +1694,7 @@ function directoryCache(){
 
 // A single read-only navigator for a task, an approved computer location and
 // the local owner's folder picker. Retain listing metadata, never file bytes.
-function fileBrowser({session,project,back,choose}={}){
+function fileBrowser({session,project,back,choose,explainScope=false}={}){
   // The desktop owner's directory chooser is independent of any phone's
   // grant and can open before the first engine catalog returns.
   const choosing=!!choose&&!mobile,policy=catalog?.file_policy;
@@ -1823,6 +1823,12 @@ function fileBrowser({session,project,back,choose}={}){
     if(!choose)sort.add(new Option("大小","size"));
     sort.value=state.sort||"name";
     if(!filtersAvailable){search.hidden=sort.hidden=true;}
+    if(explainScope&&!parent&&policy?.mode==="project"){
+      const help=el("details",null,"fileScopeHelp");
+      help.append(el("summary","仅任务目录 · 如何查看其他文件？"),
+        el("p","在电脑上打开「设置 → 已配对设备 → 权限」，把「文件范围」改为「自定义目录」或「整台电脑」，保存后再点电脑名称旁的文件夹。"));
+      pane.append(help);
+    }
     tools.append(search,pickers.field(sort).node);top.append(trail,tools);scroll.append(list,foot);pane.append(top,scroll);
     let pick;
     if(choose){

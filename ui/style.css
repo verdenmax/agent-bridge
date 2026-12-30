@@ -973,7 +973,7 @@ body:not(.mobile) #agents[open]{
 
 /* On phones only the navigation drawer owns the fixed settings action. */
 #modal:not(.navDrawer) .railFooter{display:none}
-.mobile #switcher,.mobile #close,.mobile #agentClose,.mobile #agentBack,.mobile #dialogBack{
+.mobile #switcher,.mobile #close,.mobile #agentClose,.mobile #agentBack,.mobile #dialogBack,.mobile #drawerFiles{
   width:48px;height:48px;flex:none;border-radius:50%;padding:0;color:var(--ink)
 }
 .mobile #switcher svg{width:24px;height:24px}
@@ -999,6 +999,8 @@ body:not(.mobile) #agents[open]{
 #dialogTitle{flex:1;min-width:0;overflow-wrap:anywhere}
 .mobile #dialogTitle{font-size:19px;font-weight:550}
 #modal.navDrawer #dialogTitle{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal.navDrawer #dialogTitle:has(+ #drawerFiles:not([hidden])){flex:0 1 auto}
+#modal.navDrawer .dialogTop #drawerFiles{margin-right:auto}
 #modal.navDrawer #dialogBody{
   flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter) 14px;scrollbar-width:thin
 }
@@ -1155,7 +1157,7 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
    Use the drawer's visible height even when the layout viewport stays tall. */
 @container taskDrawer (max-height:250px){
   #modal.navDrawer .dialogTop{padding-block:0;min-height:48px}
-  #modal.navDrawer #dialogTitle{margin-right:104px}
+  #modal.navDrawer #close{margin-left:104px}
   #modal.navDrawer .railFooter{position:absolute;top:0;right:60px;gap:0;padding:0;border:0}
   #modal.navDrawer #disconnect{font-size:0;min-height:48px;min-width:48px;padding:0;gap:0;justify-content:center}
   #modal.navDrawer .drawerTools{padding-block:2px}
@@ -1164,8 +1166,10 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 /* If only two rows fit, keep the drawer's accessible name and give its
    visible title space to search. The other row stays free for results. */
 @container taskDrawer (max-height:163px) and (min-width:350px){
-  #modal.navDrawer:has(.drawerTools) #dialogTitle{height:1px;clip-path:inset(50%)}
+  /* With a phone folder next to the name, let search scroll with the rows. */
+  #modal.navDrawer:has(.drawerTools):not(:has(.dialogTop #drawerFiles:not([hidden]))) #dialogTitle{height:1px;clip-path:inset(50%)}
   #modal.navDrawer .drawerTools{position:absolute;inset:0 164px auto 8px;padding-block:0}
+  #modal.navDrawer:has(.dialogTop #drawerFiles:not([hidden])) .drawerTools{position:static}
   #modal.navDrawer .drawerTools .primary{padding-inline:6px}
   #modal.navDrawer #dialogBody:has(.drawerTools){scroll-padding-top:0}
 }
@@ -1650,7 +1654,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 #taskFolder svg,.drawerFiles svg,#computerFiles svg{width:21px;height:21px}
 @media(hover:hover){#sessionMeta.folderLink:hover{text-decoration:underline}}
 @media(hover:hover){#taskFolder:hover,#computerFiles:hover,.fileEntry:hover,.fileTrail button:hover,.drawerFiles:hover{background:var(--bg)}}
-#modal .drawerFiles{width:100%;gap:12px;min-height:48px;margin-bottom:6px;padding-inline:12px;color:var(--ink)}
+#dialogBody .drawerFiles{width:100%;gap:12px;min-height:48px;margin-bottom:6px;padding-inline:12px;color:var(--ink)}
 #modal.fileBrowser{width:min(690px,94vw);height:min(740px,90dvh)}
 #modal.fileBrowser #dialogBody{display:flex;flex:1;overflow:hidden}
 .mobile #modal.fileBrowser[open]{
@@ -1663,6 +1667,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .filePane{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}
 .fileScroll,.filePane>.results{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .fileScroll{overflow-anchor:none}
+.fileScopeHelp{flex:none;max-height:32cqh;overflow:auto;color:var(--muted);font-size:14px}
+.fileScopeHelp summary{min-height:48px;line-height:1.5;padding:13px 8px;cursor:pointer}
+.fileScopeHelp p{padding:0 8px 8px}
+@container phoneFiles (max-height:360px){.fileScopeHelp{display:none}}
 .fileScroll>.results{overflow:visible}
 #modal .filePane .results{max-height:none;padding-block:6px 16px}
 .fileToolbar{flex:none;padding-bottom:10px;border-bottom:1px solid var(--line)}

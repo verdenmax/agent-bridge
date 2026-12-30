@@ -38,7 +38,7 @@ const tour=(()=>{
       ["chat","switcher","打开任务菜单",menuHint,"打开菜单"]
     ]},
     {id:"locations",when:()=>!taskFolder()&&(computerFiles()||projectFiles()),steps:[
-      ["drawer","drawerFiles","浏览已授权的文件","从左侧菜单进入电脑允许访问的位置。","查看文件"],
+      ["drawer","drawerFiles","浏览已授权的文件","轻点电脑名称旁的文件夹，查看这台电脑已授权的目录。","查看文件"],
       ["files","dialogBack","已授权的目录","在这里查找目录、预览文件。轻点返回继续。","返回菜单"]
     ]},
     {id:"usage",when:()=>catalog?.machine,steps:[
@@ -51,9 +51,9 @@ const tour=(()=>{
     ]}
   ];
   function menuHint(){
-    if(!catalog?.workspace)return "从左侧菜单查看已配对的任务"+(computerFiles()?"、「电脑文件」":"")+"和手机设置。";
+    if(!catalog?.workspace)return "从左侧菜单查看已配对的任务和手机设置。"+(computerFiles()?"电脑名称旁的文件夹可打开「电脑文件」。":"");
     if(!current)return "在这里选择任务。打开对话后，点标题查看操作，有子 Agent 时标题旁会出现列表入口。";
-    if(computerFiles())return "在这里查找任务，或从「电脑文件」浏览已授权的目录。";
+    if(computerFiles())return "在这里查找任务，或点电脑名称旁的文件夹打开「电脑文件」。";
     return "在这里查找和切换任务。"+(shown($("agentToggle"))?"":"有子 Agent 时，标题旁会出现列表入口。");
   }
 
@@ -207,7 +207,7 @@ const tour=(()=>{
       if(description.textContent!==text)description.textContent=text;
       if(counter.textContent!==progress)counter.textContent=progress;
       layer.toggleAttribute("data-zoomed",window.visualViewport?.scale>1);
-      if(anchor.id==="drawerFiles"||anchor.id==="computerPicker"){
+      if(anchor.id==="computerPicker"){
         // Scroll only the sheet. scrollIntoView also moves a zoomed viewport
         // back to this row on every pan.
         const pane=$("dialogBody");
