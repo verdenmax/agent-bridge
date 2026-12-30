@@ -1485,9 +1485,13 @@ function continuesPage(tail,at,events){
     // Advancing the text budget can clip an unchanged overlapping row.
     // Keep earlier pages only with evidence about the whole text. Never
     // graft the old full text onto the new (possibly shorter) projection.
-    if(old.truncated!==next.truncated&&old.text_revision&&old.text_revision===next.text_revision){
-      const [preview,full]=old.truncated?[old,next]:[next,old];
-      if(full.text?.startsWith(preview.text))continue;
+    if(old.truncated||next.truncated){
+      if(old.text_revision!==next.text_revision)return false;
+      if(!!old.truncated!==!!next.truncated){
+        const [preview,full]=old.truncated?[old,next]:[next,old];
+        if(!old.text_revision||!full.text?.startsWith(preview.text))return false;
+        continue;
+      }
     }
     if(old.text!==next.text&&!(i===tail.length-1&&old.role==="assistant"&&next.text?.startsWith(old.text)))return false;
   }

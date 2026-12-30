@@ -1629,6 +1629,12 @@ function cancelModelPicker(){
   if(historyModels)historyModels.read=null;
   openingModels=null;controls();return true;
 }
+// Returning to the original field after visiting another control does
+// not restore the old request to open a menu.
+document.addEventListener("focusin",({target})=>{
+  const read=historyModels?.read||openingModels;
+  if(read&&read.focus!==target)cancelModelPicker();
+});
 $("modelPicker").onclick=async()=>{
   const scope=historyModels&&!historyModels.options?historyModels:null;
   if(scope||retryModelRead()||modelRead?.id===version){
@@ -2591,7 +2597,7 @@ function record(r,res,queried=false){
     // A manual status check may confirm Stop after a rejected Steer
     // replaced its receipt in the footer. Only the same binding is affected.
     const latest=attempts.get(r.session);
-    if(latest?.session===r.session)latest.acceptedStop??=r.turn;
+    if(latest?.session===r.session&&latest.turn===r.turn)latest.acceptedStop=r.turn;
   }
   if(r.accepted&&r.followup&&!r.resume){
     // The user may have left the form before its receipt arrived.
@@ -3937,8 +3943,7 @@ async function submit(op,reply){
     label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
   if(reply)r.followup=reply.key;
-  if(op==="interrupt")r.turn=turn;
-  if(op!=="send")args.turn=turn;
+  if(op!=="send")args.turn=r.turn=turn;
   if(op!=="interrupt")args.text=text;
   if(!reply&&op==="send"&&has("send_with_model")&&!snapshot?.active_turn&&$("model").value)args.model=$("model").value;
   if(!reply&&op==="send"&&!snapshot?.active_turn&&$("reviewer").value){

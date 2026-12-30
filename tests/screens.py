@@ -1683,6 +1683,12 @@ async def check_composer(page):
             draw({before:5,events:[next,partial]});
             draw({before:5,events:[{...next,text:"rewritten"},partial]});
             if(previous.childElementCount)throw Error("partial hid a rewritten history");
+            const short={...next,role:"assistant",text:"prefix",truncated:true,text_revision:"A"};
+            const full={...short,text:"prefix rest",truncated:false};
+            if(!continuesPage([short],0,[full])||!continuesPage([full],0,[short])||
+               continuesPage([short],0,[{...short,text_revision:"B"}])||
+               continuesPage([short],0,[{...full,text_revision:"B"}]))
+              throw Error("mixed revisions sharing a clipped prefix");
             resetPages();
           }
           // A confirmed resume leaves a non-interactive view of the last
