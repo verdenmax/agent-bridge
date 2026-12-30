@@ -3756,6 +3756,71 @@ async def check_composer(page):
     }""")
 
 
+async def check_quota_preferences(page,phone):
+    # Count real calls, not cards. The ring, reconnect and detection paths
+    # must all honor the preference, including while a task stays selected.
+    ring=page.locator("#drawerQuota" if phone else "aside .quotaRing")
+    async def settings():
+        if phone:await page.locator("#switcher").click()
+        await page.locator("#disconnect" if phone else "#settings").click()
+        await page.locator("#quotaSettings").click()
+    async def read():
+        await page.locator("#close").click()
+        if phone:await page.locator("#switcher").click()
+        await ring.click()
+    choices=page.locator("#quotaOrder")
+    def toggle(name):return choices.get_by_role("switch",name=name,exact=True)
+    await settings()
+    if phone:await touch_targets(page,"#quotaOrder button")
+    await choices.get_by_role("button",name="上移 Antigravity").click()
+    await toggle("Codex").click()
+    await page.evaluate("""()=>{
+      const original=rpc,reads=[];
+      window.probeQuota={original,reads};
+      rpc=(op,args,...rest)=>{
+        if(op==="quota")reads.push(args.harness);
+        return original(op,args,...rest);
+      };
+      quota.reset();quota.sync();quota.tick();
+    }""")
+    try:
+        await read()
+        cards=page.locator(".quotaList section")
+        await expect(cards).to_have_count(2)
+        assert await cards.evaluate_all("rows=>rows.map(r=>r.dataset.harness)")==["antigravity","claude"]
+        await expect(page.locator(".quotaList")).not_to_contain_text("正在读取")
+        assert sorted(await page.evaluate("probeQuota.reads"))==["antigravity","claude"]
+        await page.locator("#close").click()
+        await settings()
+        await expect(toggle("Codex")).not_to_be_checked()
+        await toggle("Claude Code").click()
+        await toggle("Antigravity").click()
+        await expect(ring).to_be_hidden()
+        await page.locator("#dialogBack").click()
+        await expect(page.locator("#quotaSettings")).to_be_focused()
+        await expect(page.locator("#quotaSettings")).to_contain_text("已全部关闭")
+        await page.locator("#quotaSettings").click()
+        await page.evaluate("""()=>{
+          probeQuota.reads.length=0;
+          quota.sync();quota.tick();quota.reconnect();quota.recheckInstallations();
+        }""")
+        assert not await page.evaluate("probeQuota.reads")
+        await toggle("Antigravity").click()
+        await read()
+        await expect(cards).to_have_count(1)
+        await expect(cards).to_have_attribute("data-harness","antigravity")
+        await expect(ring).to_have_attribute("aria-label",re.compile("^Antigravity"))
+        assert await page.evaluate("probeQuota.reads")==["antigravity"]
+        await page.locator("#close").click()
+        await settings()
+        await choices.get_by_role("button",name="下移 Antigravity").click()
+        await toggle("Codex").click()
+        await toggle("Claude Code").click()
+        await page.locator("#close").click()
+    finally:
+        await page.evaluate("rpc=probeQuota.original;delete window.probeQuota")
+
+
 async def check_initial_quota(page,link,delayed):
     # Exercise both arrival orders and fail the later read. With no task the
     # ring waits for the saved default. A selected task outranks that default.
@@ -3792,6 +3857,21 @@ async def check_initial_quota(page,link,delayed):
             await page.wait_for_function("()=>current?.engine==='antigravity'")
         await expect(ring).to_have_accessible_name(re.compile("^Antigravity .*61%"))
         assert reads==["antigravity"],reads
+        if delayed=="list":
+            # This isolated browser restores the same active task after reload.
+            # Its disabled engine must never be queried, even during startup.
+            await page.locator("#settings").click()
+            await page.locator("#quotaSettings").click()
+            await page.get_by_role("switch",name="Antigravity").click()
+            await expect(ring).to_have_accessible_name(re.compile("^Codex"))
+            reads.clear()
+            await page.reload()
+            await page.wait_for_function("()=>online&&!refreshing&&current?.engine==='antigravity'")
+            await expect(ring).to_have_accessible_name(re.compile("^Codex"))
+            await ring.click()
+            await expect(page.locator(".quotaList section")).to_have_count(2)
+            await expect(page.locator(".quotaList")).not_to_contain_text("正在读取")
+            assert set(reads)=={"codex","claude"},reads
     finally:
         release.set()
         await page.unroute("**/rpc",delay)
@@ -9340,6 +9420,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await expect(app.get_by_role("searchbox")).to_have_value("Start 0")
                 await expect(app.locator("#historyOrder")).to_have_value("title")
             await page.locator("#close").click()
+            await check_quota_preferences(page,page is app)
         # The foreground grant supersedes an unfinished drawer read.
         await app.wait_for_function("()=>!scopeRequest&&!refreshing")
         started,release=store["grant_gate"]=asyncio.Event(),asyncio.Event()

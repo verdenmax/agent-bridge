@@ -23,6 +23,7 @@ const paths = {
   bolt:"M13 2 4 14h7l-1 8 10-12h-8z",check:"M4 12l5 5L20 6",mic:"M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3",
   shield:shieldPath+"M8.5 12l2.5 2.5L16 9",shieldAuto:shieldPath+"M13.5 6.5l-5 6h7l-5 5",
   settings:"M8 6h13M3 6h1M15 12h6M3 12h8M10 18h11M3 18h3M8 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0M15 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  meter:"M21 12a9 9 0 1 1-9-9v9zM16 3a9 9 0 0 1 5 5h-5z",
   code:"M7 7l-5 5 5 5m10-10 5 5-5 5M14 5l-4 14",
   globe:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2a15 15 0 0 0 0 20 15 15 0 0 0 0-20",
   pin:"m15 3 6 6-4 1-4 5v4l-8-8h4l5-4 1-4ZM9 15l-6 6",
@@ -4801,7 +4802,7 @@ function desktopSettings(event){
     desktopUpdates.header(subpage("desktopUpdate",desktopUpdates.open)),
     settingGroup("任务与引擎",defaults,checks,refreshButton),
     settingGroup(network,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service])),
-    settingGroup("此浏览器",sendKeys.row(),reset),
+    settingGroup("此浏览器",quotaDisplay.row(desktopSettings),sendKeys.row(),reset),
     fileDisplay.options(),guide);
   desktopLayout.syncReset();
   drawerParent("#disconnect");

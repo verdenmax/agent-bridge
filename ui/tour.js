@@ -41,7 +41,7 @@ const tour=(()=>{
       ["drawer","drawerFiles","浏览已授权的文件","轻点电脑名称旁的文件夹，查看这台电脑已授权的目录。","查看文件"],
       ["files","dialogBack","已授权的目录","在这里查找目录、预览文件。轻点返回继续。","返回菜单"]
     ]},
-    {id:"usage",when:()=>catalog?.machine,steps:[
+    {id:"usage",when:()=>catalog?.machine&&quotaDisplay.enabled().length>0,steps:[
       ["drawer","drawerQuota","查看账户额度","轻点设置旁的小圆环，查看这台电脑上的引擎额度。","查看额度"],
       ["quota","dialogBack","各引擎的额度","额度按引擎分别显示，具体信息由各账户提供。","返回菜单"]
     ]},

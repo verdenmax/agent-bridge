@@ -36,6 +36,10 @@ final class ConsoleTests: XCTestCase {
         XCTAssertEqual(load()["error"] as? String,"DEVICE_STORAGE")
         XCTAssertEqual(ComputerBook.perform("forget",[:],store:store)["ok"] as? Bool,true)
         XCTAssertEqual(ComputerBook.perform("takeTour",[:],store:store)["data"] as? Bool,false)
+        let display=#"{"order":["claude","codex"],"disabled":["codex"]}"#
+        XCTAssertEqual(ComputerBook.perform("quotaDisplay",["value":display],store:store)["ok"] as? Bool,true)
+        XCTAssertEqual(ComputerBook.perform("quotaDisplay",["value":String(repeating:"x",count:513)],store:store)["error"] as? String,"BAD_INPUT")
+        XCTAssertEqual(store.string(forKey:ComputerBook.quotaDisplayKey),display)
         XCTAssertEqual(ComputerBook.perform("fileDisplay",[:],store:store)["error"] as? String,"BAD_INPUT")
         XCTAssertTrue(store.bool(forKey:ComputerBook.compactFilesKey))
         XCTAssertEqual(ComputerBook.perform("fileDisplay",["compact":false],store:store)["ok"] as? Bool,true)

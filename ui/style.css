@@ -1127,11 +1127,11 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 .mobile .systemPermission{display:flex;align-items:center;gap:12px;padding:14px 16px;font-size:16px}
 .mobile .systemPermission>span:last-child{font-size:14px;color:var(--muted)}
 .mobile #modal #dialogBody .settingsHelp{font-size:14px;margin:6px 12px 16px}
-.mobile .noticeSwitch{
+.noticeSwitch{
   flex:none;width:38px;height:23px;padding:3px;border-radius:18px;background:var(--secondary);display:flex;justify-content:flex-start
 }
-.mobile .noticeSwitch:after{content:"";height:17px;width:17px;border-radius:50%;background:var(--surface)}
-.mobile [aria-checked=true] .noticeSwitch{background:var(--green);justify-content:flex-end}
+.noticeSwitch:after{content:"";height:17px;width:17px;border-radius:50%;background:var(--surface)}
+[aria-checked=true] .noticeSwitch{background:var(--green);justify-content:flex-end}
 .mobile .settingsPage #dialogBody .noticeHelp p{margin:0 18px 4px 53px;font-size:13px}
 .mobile .noticeHelp{padding-bottom:10px}
 .mobile .wide{min-height:48px;border-radius:24px}
@@ -1240,15 +1240,46 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent}
 @media(max-height:340px){
   body:not(.mobile) #modal.quotaPage{bottom:8px;max-height:calc(100dvh - 16px);padding-block:6px}
 }
+#quotaSettings small{display:block;color:var(--muted);font-weight:400}
+.quotaOptions{border-radius:16px;background:var(--bg)}
+.mobile .quotaOptions{background:var(--chip)}
+.quotaOption{display:flex;padding:4px 6px;align-items:center}
+.quotaOption+.quotaOption{border-top:1px solid var(--line)}
+.quotaOption button{width:40px;min-height:40px;flex:none;border-radius:12px;color:var(--secondary)}
+.mobile .quotaOption button{width:48px;min-height:48px}
+.quotaOption button[aria-disabled=true]{opacity:.28;cursor:default}
+.quotaOption button:not([aria-disabled=true]):active{background:var(--surface)}
+@media(hover:hover){.quotaOption button:not([aria-disabled=true]):hover{background:var(--surface)}}
+.quotaOption .quotaToggle{
+  flex:1;min-width:0;padding:6px 8px;gap:10px;color:var(--ink);text-align:left;white-space:normal
+}
+.quotaToggle .badge{width:24px;height:24px;flex:none}
+.quotaToggle span{flex:1;min-width:0;overflow-wrap:anywhere}
+.mobile .quotaToggle{font-size:16px}
+.quotaOptions~p{margin:12px 8px 0;line-height:1.55;color:var(--secondary)}
+#quotaRetry{color:var(--warning);min-height:48px;margin-top:8px}
+#quotaPosition{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:365px){
+  .quotaOption{padding-inline:2px}
+  .quotaOption .quotaToggle{gap:6px;padding-inline:6px;font-size:14px}
+  .quotaToggle .badge{width:20px;height:20px}
+}
+@media(forced-colors:active){
+  .noticeSwitch{border:1px solid ButtonText}
+  .noticeSwitch:after{background:ButtonText}
+  .quotaOption button[aria-disabled=true]{color:GrayText;opacity:1}
+}
 .quotaPage .dialogTop{margin-bottom:2px}
-/* Keep the grant check compact. Once authorized the three cards resolve independently. */
+/* Keep the grant check compact. Reserve space only for enabled cards. */
 .mobile #modal.quotaPage:has(.quotaList section){--card-space:13rem;height:min(46rem,86dvh)}
+#modal.quotaPage:has(.quotaList section:nth-child(2):last-child){height:min(33rem,82dvh)}
+#modal.quotaPage:has(.quotaList section:only-child){height:auto}
 #modal.quotaPage:has(.quotaList section) #dialogBody{flex:1 1 auto}
 /* Let long reports grow their grid rows inside the scrollable body. */
-.quotaList:has(section){min-height:100%;display:grid;grid-template-rows:repeat(3,minmax(var(--card-space,10rem),auto))}
+.quotaList:has(section){min-height:100%;display:grid;grid-auto-rows:minmax(var(--card-space,10rem),auto)}
 body:not(.mobile) .quotaList section{padding-top:9px}
 @media(min-width:660px) and (max-height:520px){
-  .mobile .quotaList:has(section){grid-template-rows:1fr;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .mobile .quotaList:has(section){grid-auto-rows:auto;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px}
   .mobile .quotaList section+section{border-top:0;border-inline-start:1px solid var(--line);padding-inline-start:12px}
 }
 .quotaPage h2{font-size:17px}

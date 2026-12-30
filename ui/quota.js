@@ -1,11 +1,118 @@
 //! Guide: docs/components/clients.md
 "use strict";
+// A viewer's choices outlive connections. Only the current connection owns
+// readings, grants and retries. No account information belongs in storage.
+const quotaDisplay=(()=>{
+  const engines=["codex","claude","antigravity"];
+  let order=engines,disabled=[],revision=0,temporary=false,changed;
+  const storageKey=()=>mobile?"phone.quotaDisplay":"console.quotaDisplay";
+  const enabled=()=>order.filter(key=>!disabled.includes(key));
+  function read(){
+    let saved;
+    try{saved=JSON.parse((ios?window.bridgeQuotaDisplay:localStorage.getItem(storageKey()))||"null");}catch{}
+    const known=list=>Array.isArray(list)?list.filter(key=>engines.includes(key)):[];
+    order=[...new Set([...known(saved?.order),...engines])];
+    disabled=known(saved?.disabled);
+    temporary=false;
+  }
+  function init(refresh){
+    changed=refresh;
+    read();
+    if(!ios)window.addEventListener("storage",e=>{
+      if(e.key!==null&&e.key!==storageKey())return;
+      read();reflect();changed();
+    });
+  }
+  function save(){
+    const value=json({order,disabled}),id=++revision;
+    temporary=false;
+    function failed(){
+      if(id!==revision)return;
+      temporary=true;reflect();
+    }
+    if(ios)native({action:"quotaDisplay",value}).catch(failed);
+    else try{localStorage.setItem(storageKey(),value);}catch{failed();}
+    reflect();changed();
+  }
+  function summary(){
+    const count=enabled().length;
+    return temporary?"仅本次生效":count?"已开启 "+count+" 个引擎":"已全部关闭";
+  }
+  function reflect(){
+    const detail=$("quotaSettings")?.querySelector("small");
+    if(detail)detail.textContent=summary();
+    const list=$("quotaOrder");
+    if(!list)return;
+    const focus=document.activeElement;
+    for(const [index,key] of order.entries()){
+      const item=list.querySelector('[data-harness="'+key+'"]');
+      if(list.children[index]!==item)list.insertBefore(item,list.children[index]);
+      item.querySelector('[role="switch"]').setAttribute("aria-checked",String(!disabled.includes(key)));
+      item.querySelector(".raise").setAttribute("aria-disabled",String(!index));
+      item.querySelector(".lower").setAttribute("aria-disabled",String(index===order.length-1));
+    }
+    if(list.contains(focus)&&document.activeElement!==focus)focus.focus({preventScroll:true});
+    $("quotaRetry").hidden=!temporary;
+  }
+  function item(key){
+    const row=el("div",null,"quotaOption"),name=names[key];
+    row.dataset.harness=key;
+    const toggle=button("","quotaToggle",()=>{
+      disabled=disabled.includes(key)?disabled.filter(k=>k!==key):[...disabled,key];
+      save();
+    });
+    toggle.setAttribute("role","switch");
+    toggle.append(badge(key),el("span",name),el("i",null,"noticeSwitch"));
+    function move(step){
+      const up=step<0;
+      const action=button("",up?"raise":"lower",()=>{
+        const i=order.indexOf(key),to=i+step;
+        if(!order[to])return;
+        [order[i],order[to]]=[order[to],order[i]];
+        save();
+        action.scrollIntoView({block:"nearest"});
+        $("quotaPosition").textContent=name+" 已移至第 "+(to+1)+" 位";
+      });
+      action.title=(up?"上移 ":"下移 ")+name;
+      action.setAttribute("aria-label",action.title);
+      action.append(icon(up?"up":"down"));
+      return action;
+    }
+    row.append(toggle,move(-1),move(1));
+    return row;
+  }
+  function row(back){
+    const entry=settingRow("账户额度","meter",()=>{
+      const top=$("dialogBody").scrollTop;
+      const list=el("div",null,"quotaOptions"),position=el("span");
+      list.id="quotaOrder";
+      position.id="quotaPosition";position.setAttribute("role","status");
+      list.append(...order.map(item));
+      const retry=button("偏好未保存，点击重试","quiet",save);
+      retry.id="quotaRetry";
+      settingsModal("账户额度",list,position,retry,
+        el("p","用箭头调整顺序。关闭后停止查询额度，仍可正常使用引擎。"),
+        el("p","圆环跟随当前任务或默认引擎。若未开启对应额度，则显示第一个已开启的引擎。"));
+      parentPage(()=>{back();restoreSetting($("quotaSettings"),top);});
+      reflect();
+    },el("small",summary()));
+    entry.id="quotaSettings";
+    return entry;
+  }
+  return {init,enabled,row};
+})();
+
 // A ring always refers to one harness. Different plans never share a denominator.
 const quota=(()=>{
   const cache=new Map(),buttons=()=>document.querySelectorAll(".quotaRing");
   // The first roster may precede the owner's defaults. Keep a generic
   // button until a task or a confirmed default identifies the account.
-  const selected=()=>current?.engine||pages.local?.row.engine||catalog?.defaults?.harness;
+  const selected=()=>{
+    const key=current?.engine||pages.local?.row.engine||catalog?.defaults?.harness;
+    if(!key)return;
+    const active=quotaDisplay.enabled();
+    return active.includes(key)?key:active[0];
+  };
   const allowed=()=>!mobile||catalog?.machine===true;
   const format=n=>n>0&&n<0.01?"<0.01":n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
@@ -47,6 +154,7 @@ const quota=(()=>{
     if(data.observed)limit(data.observed+86400);
   }
   function fetchQuota(harness,verified=false){
+    if(!quotaDisplay.enabled().includes(harness))return;
     const old=cache.get(harness);
     if(old&&(!online||old.until>Date.now()))return old.promise;
     // A fresh scope reply can arrive before the first roster. Opening
@@ -80,7 +188,9 @@ const quota=(()=>{
     const text=limited?limited.label+"剩余 "+percent(value):data?.unlimited?"不限量":
       Number.isFinite(data?.credits)?"余额 "+format(data.credits):"查看账户额度";
     const name=names[selected()];
+    const hide=!quotaDisplay.enabled().length;
     for(const b of buttons()){
+      b.hidden=hide;
       b.title=(name?name+" · ":"")+text+(data?.stale?" · 上次读取":"");
       b.setAttribute("aria-label",b.title);
       b.classList.toggle("unknown",value===undefined);
@@ -150,6 +260,7 @@ const quota=(()=>{
     if(data.stale)node.append(el("p","上次读取的额度，暂时无法更新。"));
   }
   function open(){
+    if(!quotaDisplay.enabled().length)return;
     expire();
     const list=el("div",null,"quotaList");
     list.setAttribute("aria-live","polite");
@@ -171,7 +282,7 @@ const quota=(()=>{
   function populate(list,verified=false){
     list.replaceChildren();
     if(!allowed()){list.append(el("p",messages.denied));return;}
-    for(const key of ["codex","claude","antigravity"]){
+    for(const key of quotaDisplay.enabled()){
       const node=el("section"),head=el("h3",names[key]);
       node.dataset.harness=key;
       head.prepend(badge(key));
@@ -182,6 +293,7 @@ const quota=(()=>{
   }
   function update(node,{opening=false,verified=false}={}){
     const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key,verified);
+    if(!read)return;
     const entry=cache.get(key),pending=entry.view,list=node.parentElement;
     function show(){
       if(id!==cycle||cache.get(key)!==entry||!inDialog(list)||!allowed())return;
@@ -243,7 +355,19 @@ const quota=(()=>{
       populate(offline.parentElement);
     }
   }
+  function preferencesChanged(){
+    // Retire in-flight reads too. Their completions check cache identity.
+    const active=quotaDisplay.enabled();
+    for(const key of cache.keys())if(!active.includes(key))cache.delete(key);
+    const list=document.querySelector("#modal[open].quotaPage .quotaList");
+    if(list){
+      if(!active.length)dismiss();
+      else if(!mobile||catalog)populate(list);
+    }
+    sync();
+  }
   function init(){
+    quotaDisplay.init(preferencesChanged);
     for(const b of buttons())b.onclick=open;
     paint(null);
     $("modal").addEventListener("click",event=>{

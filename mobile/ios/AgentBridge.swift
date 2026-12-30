@@ -127,6 +127,7 @@ enum HistoryCache {
 // active peer check. Route edits must never switch the selected computer.
 enum ComputerBook {
     static let compactFilesKey="compactFiles"
+    static let quotaDisplayKey="quotaDisplay"
     private static func peer(_ target:[String:Any]) -> String? {
         guard let to=target["to"] as? [String:Any],let id=to["id"] as? String,!id.isEmpty else {return nil}
         return id
@@ -154,6 +155,9 @@ enum ComputerBook {
             } else if action=="load" {return ["ok":true,"data":NSNull()]}
         }
         switch action {
+        case "quotaDisplay":
+            guard let value=request["value"] as? String,value.utf8.count<=512 else {return ["ok":false,"error":"BAD_INPUT"]}
+            store.set(value,forKey:quotaDisplayKey)
         case "fileDisplay":
             guard let compact=request["compact"] as? Bool else {return ["ok":false,"error":"BAD_INPUT"]}
             store.set(compact,forKey:compactFilesKey)
@@ -308,8 +312,13 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         NotificationCenter.default.addObserver(self, selector:#selector(background), name:UIApplication.didEnterBackgroundNotification, object:nil)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        // Seed the presentation choice before any cards request content.
-        // Never persist the web page or interpolate data into the script.
+        // Seed display preferences before a quota or preview can be requested.
+        // Only interpolate base64, never executable text from preferences.
+        if let value=UserDefaults.standard.string(forKey:ComputerBook.quotaDisplayKey),value.utf8.count<=512 {
+            let encoded=Data(value.utf8).base64EncodedString()
+            config.userContentController.addUserScript(WKUserScript(source:"window.bridgeQuotaDisplay=atob('\(encoded)')",
+                injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        }
         if UserDefaults.standard.bool(forKey:ComputerBook.compactFilesKey) {
             config.userContentController.addUserScript(WKUserScript(source:"window.bridgeCompactFiles=true",
                 injectionTime:.atDocumentStart,forMainFrameOnly:true))
@@ -503,7 +512,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                 catch {result=["ok":false,"error":"DEVICE_STORAGE"]}
                 DispatchQueue.main.async { [weak self] in self?.deliver(id,result) }
             }
-        case "load", "save", "forget", "takeTour", "fileDisplay":
+        case "load", "save", "forget", "takeTour", "fileDisplay", "quotaDisplay":
             deliver(id,ComputerBook.perform(action,request,store:.standard))
         case "permissionStatus":
             deliver(id,["ok":true,"data":[

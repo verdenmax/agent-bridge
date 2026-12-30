@@ -826,7 +826,7 @@ const phone=(()=>{
       settingsModal("设置",
         settingGroup("入门",guide),
         settingGroup("设备与连接",computers.shortcut(),settingRow("连接详情","globe",()=>settings(null,true),route)),
-        settingGroup("任务与提醒",options,offline),
+        settingGroup("任务与提醒",options,quotaDisplay.row(settings),offline),
         fileDisplay.options(),
         settingGroup("应用",settingRow("系统权限","shield",permissions),
           settingRow("检查更新","refresh",()=>updates(settings),versionLabel)));
