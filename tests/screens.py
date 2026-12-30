@@ -1033,6 +1033,14 @@ async def check_composer(page):
           await tick(stream,{parts:[]});
           snapshot=final;draw(snapshot);
           await tick(stream,{parts:[part]});await tick(stream,Error("DENIED"));check(false);
+          // On interruption the managed timeline can save partial text
+          // without a message_ref. A delayed reconnect still knows its turn.
+          snapshot=prior;draw(snapshot);
+          await tick(stream,{parts:[first]});await tick(stream,Error("OFFLINE"));
+          await tick(watch,{snapshot:{events:final.events,stop_reason:"interrupted"}});
+          await tick(stream,{parts:[first]});check(false);
+          await tick(stream,{parts:[second]});check(true,1);
+          renderFlow([]);snapshot=final;draw(snapshot);
           // The stream can drop before any assistant delta. Watch must keep
           // the only command output until the tool actually settles.
           const tool={kind:"tool",id:"cmd",name:"commandExecution",position:3,status:"running"};

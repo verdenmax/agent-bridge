@@ -1180,6 +1180,11 @@ let liveAssistant=false,streamReady=false,flowPaused=false,flowHadReply=false,fl
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
 const streamedReplies=new Map();
+function finishedFlowTurn(turn){
+  if(!turn||turn===snapshot?.active_turn)return false;
+  const last=snapshot?.last_turn;
+  return turn===endedFlowTurn||turn===last?.id&&["completed","failed","interrupted"].includes(last.status);
+}
 const recordedReply=(view,part)=>part.message_ref&&view?.events.find(e=>!e.streaming&&e.message_ref===part.message_ref);
 function replyParts(parts){
   const seen=new Set(),visible=[];
@@ -1190,7 +1195,9 @@ function replyParts(parts){
     let r=streamedReplies.get(id);
     const turn=part.turn||snapshot?.active_turn;
     if(!r||r.waiting||r.settled&&turn&&turn!==r.turn&&!part.append){
-      r={turn,settled:!!recordedReply(snapshot,part)};streamedReplies.set(id,r);
+      // An interrupted turn can publish a partial without its message_ref.
+      r={turn,settled:finishedFlowTurn(part.turn)||!!recordedReply(snapshot,part)};
+      streamedReplies.set(id,r);
     }
     r.part=part;r.index=visible.length;
     if(!r.settled)visible.push(part);
@@ -1254,9 +1261,7 @@ function retiredOutput(item,events){
   // Assistant rows have their own selection-preserving handoff. A new turn
   // can stream before watch has announced it, so a mismatch is not an end.
   if(item.role==="assistant")return false;
-  const last=snapshot?.last_turn;
-  if(item.turn&&(item.turn===endedFlowTurn||item.turn===last?.id&&
-      ["completed","failed","interrupted"].includes(last.status)))return true;
+  if(finishedFlowTurn(item.turn))return true;
   // A start row, or a result with no output yet, cannot replace the only
   // visible command output. Tool IDs already include the turn on newer hosts.
   return toolPart(item)&&events?.some(e=>e.kind==="tool"&&e.id===item.id&&
@@ -2568,7 +2573,7 @@ async function watch(session,active,initialText=""){
       // Managed tasks publish their active turn before any delta. Only an
       // idle read begun after a dropped frame can retire a missed short turn.
       const pausedTurn=current.managed&&flowPaused&&!snapshot?.active_turn&&
-        Array.from($("flow").children,row=>row.flowPart).find(p=>p.turn&&p.role!=="assistant")?.turn;
+        Array.from($("flow").children,row=>row.flowPart).find(p=>p.turn)?.turn;
       const checking=awaitingSettings&&!awaitingSettings.sending?awaitingSettings:null;
       const priorSettings=liveSettings,interruptions=rosterInterruptions;
       const offlinePoll=!online&&recoveryCheck?.version!==version;
