@@ -460,8 +460,8 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .pickRow b,.pickRow small{display:block}.pickRow small{font-size:13px;color:var(--muted);margin-top:3px}
 .mobile :is(.activity,.agentRow,#commands):enabled:active{background:var(--hot)}
 .mobile .activityLog{padding:0 0 12px}
-/* Returning from a tool sheet can reveal Latest over the restored row. */
-.mobile :is(#scroll,#agentMessages) .activity{scroll-margin-bottom:52px}
+/* Returning from a tool or file sheet can reveal Latest over the restored row. */
+.mobile :is(#scroll,#agentMessages) :is(.activity,.fileOpen,.fileLink){scroll-margin-bottom:52px}
 .mobile .activity{color:var(--muted);text-align:left;font-size:14px;line-height:1.5;max-width:100%;justify-content:flex-start;gap:6px;padding:7px 0;width:100%}
 .mobile .activity span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mobile .activity svg{width:15px;height:15px}
