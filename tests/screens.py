@@ -1511,6 +1511,26 @@ async def check_project_models(b,link,browser):
                 requests.append(body)
     page.on("request",capture)
     try:
+        # The first catalog can fail independently of the task list.
+        # Retry from history without borrowing the base project's options.
+        async def miss_catalog(route):
+            body=route.request.post_data_json
+            if body["op"]=="catalog" and not body.get("scope_only"):return await route.abort()
+            await route.continue_()
+        await page.route("**/rpc",miss_catalog)
+        await page.goto(link)
+        await page.wait_for_function("()=>online&&!catalogRequest")
+        await page.unroute("**/rpc",miss_catalog)
+        await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
+        await page.locator("#text").fill("保留模型草稿")
+        assert [r["op"] for r in requests]==["catalog"]
+        await page.locator("#modelPicker").click()
+        await page.locator("#choicePanel .pickerModel").click()
+        await expect(page.locator("#choicePanel [data-model]")).to_have_attribute("data-model","gpt-5.7")
+        await expect(page.locator("#text")).to_have_value("保留模型草稿")
+        assert [r["op"] for r in requests]==["catalog"]*3 and requests[-1]["project"]==str(other)
+        await page.goto("about:blank")
+        requests.clear()
         await page.goto(link)
         await page.wait_for_function("()=>online&&catalog?.workspace&&current")
         # Settings can observe an uninstall between two otherwise identical
@@ -2535,7 +2555,9 @@ async def check_composer(page):
           for(const result of [{state:"active"},null,outage,{state:"rejected",detail:"STALE_TURN"}]){
             const query=$("receipt").querySelector("button");
             if(!query||$("text").value||!$("send").disabled)throw Error("malformed receipt allowed a replay");
-            response=result;await query.onclick();
+            query.focus();response=result;await query.onclick();
+            if(result===outage&&document.activeElement!==$("receipt").querySelector("button"))
+              throw Error("status retry stranded keyboard focus");
             if(calls.at(-1).op!=="status"||calls.at(-1).id!==calls[start].id)throw Error("lost original receipt ID");
             if(result===outage){
               const hint=$("receipt").textContent;
@@ -6882,8 +6904,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # The real watch can overtake the write receipt. Display exactly one copy.
             await expect(pc.locator("#messages .me .bubble")).to_have_text([prompt])
             await expect(pc.locator("#outgoing")).to_be_hidden()
+            await expect(pc.locator("#draftError")).to_contain_text("上一条消息的回执")
+            await expect(pc.locator("#draftError")).to_have_attribute("role","status")
+            await expect(pc.locator("#send")).to_be_disabled()
         finally:
             created.set();edited.set();ack.set()
+        await expect(pc.locator("#draftError")).to_be_hidden()
         assert sent==[prompt]
         await pc.get_by_text("used a",exact=True).wait_for()
         await pc.unroute("**/rpc",delay_history)
@@ -7817,6 +7843,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             const menu=rect("switcher"),gap=innerHeight-rect("composer").bottom;
             return menu.top>=0&&menu.top<=8&&menu.height>=48&&gap>=4&&gap<=12;
         }""")
+        # A landscape keyboard leaves enough width to show a lost
+        # receipt alongside the next draft, with both actions reachable.
+        screen_size=app.viewport_size
+        try:
+            await app.set_viewport_size({"width":670,"height":198})
+            await app.evaluate("""()=>{
+              showReceipt($("receipt"),{check:true,message:checkReason(Error("OFFLINE"))});
+              $("text").focus();
+            }""")
+            await expect(app.locator("#receipt button")).to_be_in_viewport(ratio=.99)
+            await expect(app.locator("#text")).to_be_in_viewport(ratio=.99)
+            await expect(app.locator("#send")).to_be_in_viewport(ratio=.99)
+        finally:
+            await app.evaluate("receiptKey=null;receipt()")
+            await app.set_viewport_size(screen_size)
         (b.project/"plan.md").write_text("概要\nUI preview safe <script>demo</script>")
         large=b.project/"超限.bin"
         with large.open("wb") as out:out.truncate(64*1024*1024+1)

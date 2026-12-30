@@ -1412,6 +1412,17 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   .mobile #heading:has(.agentToggle:not([hidden])){flex-basis:132px}
   .mobile #heading:has(.agentToggle:not([hidden])) #sessionMeta{display:none}
 }
+/* With a landscape keyboard, keep a failed send and its recovery action
+   alongside the draft. Leave the send and stop targets on the right. */
+@container phoneScreen (min-width:480px) and (max-height:244px){
+  .mobile #footer:has(#writerNotice[hidden]):has(#receipt.receiptIssue,#receipt button){
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,62%);
+    align-items:center;column-gap:8px
+  }
+  .mobile #footer:has(#writerNotice[hidden]) #receipt:is(.receiptIssue,:has(button)){
+    padding-bottom:0;overflow:auto;text-wrap:balance;max-height:clamp(88px,100cqh - 84px,132px)
+  }
+}
 /* Two 48px rows must also fit before the keyboard finishes closing. */
 @container phoneScreen (max-height:181px){
   .mobile #footer:has(.listening){min-height:96px}

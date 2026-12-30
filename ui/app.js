@@ -1698,12 +1698,26 @@ document.addEventListener("focusin",({target})=>{
   if(read&&read.focus!==target)cancelModelPicker();
 });
 $("modelPicker").onclick=async()=>{
-  const scope=historyModels&&!historyModels.options?historyModels:null;
+  let scope=historyModels&&!historyModels.options?historyModels:null;
   if(scope||retryModelRead()||modelRead?.id===version){
-    if(scope?.read)return;
+    if(scope?.read||openingModels?.id===version)return;
     const id=version,page=sheetPage,revision=observationRevision,focus=document.activeElement;
     const active=()=>version===id&&sheetPage===page&&revision===observationRevision&&focus===document.activeElement&&
       sessionReady()&&!$("modelPicker").disabled;
+    // The initial catalog may have failed while the roster came online.
+    // Join or retry it on demand before reading another project's models.
+    if(!scope||!catalog?.harnesses){
+      const opening=openingModels={id,revision,page,focus};
+      controls();
+      let error;
+      try{await (scope?loadCatalog():retryMissingModels());}catch(err){error=err;}
+      if(openingModels!==opening)return;
+      cancelModelPicker();
+      if(!active()||scope?.grant&&(!catalog||scope.grant!==grantKey(catalog)))return;
+      if(error)return flash(failure(error));
+      if(scope&&!catalog?.harnesses)return flash("仍无法读取模型，请稍后重试。");
+      scope=historyModels&&!historyModels.options?historyModels:null;
+    }
     if(scope){
       const read=scope.read={revision,page,focus};
       const pending=()=>historyModels===scope&&scope.read===read;
@@ -1731,12 +1745,6 @@ $("modelPicker").onclick=async()=>{
         // The picker has no project options and must not borrow another project's catalog.
         if(changed||!$("model").value||snapshot?.model_choice_required)return;
       }finally{if(pending())cancelModelPicker();}
-    }else{
-      const opening=openingModels={id,revision,page,focus};
-      controls();
-      await retryMissingModels();
-      if(openingModels!==opening)return;
-      cancelModelPicker();
     }
     // A delayed read must not take focus from a new editor.
     if(!active())return;
@@ -2120,8 +2128,16 @@ function controls(){
   // The transcript already offers retry. Keep only a more specific cause here.
   if(snapshot?.readFailed&&message===readFailure)message="";
   if(projectFilesRemoved)message+=(message?" ":"")+"文件权限已变更，草稿中的项目附件已移除。";
+  // Watch can replace the local bubble while the write still owns Send
+  // and Stop. Explain the pause without moving an empty composer.
+  const awaitingReceipt=ready&&lock&&!message&&!$("text").disabled&&write?.outgoing?.visible&&
+    !write.followup&&!echoAboveFlow(write.outgoing);
+  if(awaitingReceipt){
+    if($("text").value)message="正在等待上一条消息的回执…";
+    else $("text").placeholder="等待发送回执，可继续写草稿…";
+  }
   // Replacing an unchanged alert on each keystroke also clears a text selection.
-  const role=(verifyProject||verifyingModel||message===bindingPending)&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
+  const role=(awaitingReceipt||verifyProject||verifyingModel||message===bindingPending)&&!reviewPolicy&&!projectFilesRemoved?"status":"alert";
   if($("draftError").getAttribute("role")!==role)$("draftError").setAttribute("role",role);
   syncPlainText($("draftError"),message);
   $("draftError").toggleAttribute("hidden",!snapshot||!message);
@@ -2439,8 +2455,10 @@ function recoverCreation(r,out){
     }));
 }
 function showReceipt(out,r,onSettled,retry){
-  const inCard=out.classList.contains("replyStatus"),keepFocus=inCard||!!r?.creation;
-  const refocus=keepFocus&&out.contains(document.activeElement);
+  const inCard=out.classList.contains("replyStatus"),footer=out===$("receipt");
+  const keepFocus=inCard||!!r?.creation||footer;
+  const refocus=footer?document.activeElement===out.querySelector("button[data-query]"):
+    keepFocus&&out.contains(document.activeElement);
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
   if(r?.createdSession){
     // The visible rail may be filtered to a different project. Only the
@@ -2479,6 +2497,7 @@ function showReceipt(out,r,onSettled,retry){
   }
   if(!r?.check)return;
   const query=button("查询状态","quiet",follow,{keepFocus});
+  if(footer)query.dataset.query="";
   if(r.control==="rename")query.setAttribute("aria-description",r.label);
   out.append(query);
   // A newly opened view joins the read. The original control stays
@@ -7782,10 +7801,12 @@ function historyOptions(row,page){
   const choose=available&&permits("send_with_model");
   // Keep other projects' options local to this reader and grant, including
   // across watch updates. Never put them in the computer's default catalog.
-  if(choose&&row.engine==="codex"&&!page.model_options&&catalog?.write&&catalog.model_project&&
-     row.project&&!catalogModels(row).length){
-    const grant=grantKey(catalog);
-    if(historyModels?.grant!==grant||historyModels.project!==row.project)historyModels={grant,project:row.project};
+  const missingCatalog=!catalog?.harnesses&&!page.writer_busy&&
+    (!mobile||catalog?.workspace&&catalog.write);
+  if(choose&&!page.model_options&&(missingCatalog||row.engine==="codex"&&catalog?.write&&catalog.model_project&&
+     row.project&&!catalogModels(row).length)){
+    const grant=catalog&&grantKey(catalog);
+    if(!historyModels||historyModels.grant!==grant||historyModels.project!==row.project)historyModels={grant,project:row.project};
   }else{
     if(historyModels&&!choose)installModels([]);
     historyModels=null;
