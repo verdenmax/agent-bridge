@@ -8033,6 +8033,22 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await app.evaluate("()=>taskReplies.unread(threadKey(current))")
         await app.locator("#tour .quiet").click()
         await app.wait_for_function("()=>!taskReplies.unread(threadKey(current))")
+        # With a landscape keyboard, the tail can show just the reply menu.
+        previous=await app.evaluate("snapshot.reply_at")
+        await app.set_viewport_size({"width":640,"height":180})
+        try:
+            await app.locator("#text").focus()
+            await b.call("send",key,"横屏键盘后的回复","--id","keyboard-reply")
+            await app.wait_for_function("at=>snapshot.reply_at>at",arg=previous)
+            assert await app.evaluate("""async()=>{
+                await new Promise(requestAnimationFrame);
+                const body=$("messages").lastElementChild.querySelector(".bubble").getBoundingClientRect();
+                return nearEnd()&&body.bottom<=$("scroll").getBoundingClientRect().top&&
+                  taskReplies.unread(threadKey(current));
+            }""")
+        finally:
+            await app.set_viewport_size(portrait)
+        await app.wait_for_function("()=>!taskReplies.unread(threadKey(current))")
         await expect(unread).to_be_visible()
         await app.locator("#switcher").click()
         await expect(source).to_be_visible()

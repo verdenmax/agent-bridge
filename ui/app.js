@@ -889,6 +889,11 @@ const taskReplies=(()=>{
       if(!current||!snapshot||snapshot.readFailed||document.hidden||!document.hasFocus()||
         $("shell").hidden||tour.active()||document.querySelector("dialog[open]")||!nearEnd())return;
       if(!snapshot.events.some(e=>e.role==="assistant"&&!e.streaming))return;
+      // A landscape keyboard can leave only the message actions at the tail.
+      // Scrolling the reply into view or closing the keyboard checks again.
+      const view=$("scroll"),tail=$("messages").lastElementChild;
+      if(!view.clientHeight||tail?.matches(".msg:not(.me)")&&
+        !visibleWithin(tail.querySelector(".bubble"),view)&&!visibleWithin(tail.querySelector(".replyFiles"),view))return;
       const key=threadKey(current),entry=entries.get(key),ref=snapshot.reply_ref;
       // An old view can still be on screen when the list gets ahead of watch.
       if(entry&&!entry.read){
