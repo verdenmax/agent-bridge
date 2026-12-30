@@ -19,21 +19,25 @@ struct Slot {
     sample: Mutex<Sample>,
     recheck: AtomicBool,
     detected: AtomicBool,
+    found_since_read: AtomicBool,
 }
 impl Slot {
     async fn lock(&self) -> tokio::sync::MutexGuard<'_, Sample> {
         let mut sample = self.sample.lock().await;
-        // Consume the flag only after any earlier probe has published its
-        // result. A scan during this read applies to the next reader.
-        if self.recheck.swap(false, Ordering::Relaxed)
-            && let Some((_, view)) = sample.as_ref()
-            && (view["live_error"].is_string()
+        // Consume both observations under the probe lock. A catalog can
+        // arrive after a missing CLI but before a history fallback finishes.
+        let recheck = self.recheck.swap(false, Ordering::Relaxed);
+        let found = self.found_since_read.swap(false, Ordering::Relaxed);
+        if let Some((_, view)) = sample.as_ref() {
+            let missing = view["status"] == "missing" || view["live_error"] == "missing";
+            let failed = view["live_error"].is_string()
                 || matches!(
                     view["status"].as_str(),
                     Some("missing" | "unavailable" | "sign_in" | "no_plan")
-                ))
-        {
-            *sample = None;
+                );
+            if (found && missing) || (recheck && failed) {
+                *sample = None;
+            }
         }
         sample
     }
@@ -65,13 +69,17 @@ impl Quotas {
         }
     }
 
-    // A form can discover a new CLI without an explicit owner scan. Only
-    // the transition to available invalidates a failed quota observation.
+    // An uninstall/reinstall can occur between identical catalogs. A fresh
+    // detection supersedes "missing", but only an installation transition
+    // or an explicit owner scan should retry other failures.
     pub fn observe_installations(&self, report: &Value) {
         for (entry, engine) in self.0.iter().zip(task::ENGINES) {
             let found = report[engine]["selected"].is_string();
             if !entry.detected.swap(found, Ordering::Relaxed) && found {
                 entry.recheck.store(true, Ordering::Relaxed);
+            }
+            if found {
+                entry.found_since_read.store(true, Ordering::Relaxed);
             }
         }
     }
@@ -110,11 +118,6 @@ impl Quotas {
             }),
             Err(_) => json!({"status":"unavailable","live_error":"timeout"}),
         };
-        // An uninstall and reinstall can happen between two catalog reads.
-        // A missing executable is itself evidence of the intervening gap.
-        if view["status"] == "missing" || view["live_error"] == "missing" {
-            self.0[i].detected.store(false, Ordering::Relaxed);
-        }
         view["harness"] = json!(engine);
         view["checked"] = json!(seconds());
         *slot = Some((Instant::now(), view.clone()));
@@ -524,6 +527,17 @@ async fn installation_scan_retires_even_a_late_failed_probe() {
     *missing.lock().await = Some((Instant::now(), json!({"status":"unavailable"})));
     quotas.observe_installations(&installed);
     assert!(missing.lock().await.is_some());
+    // No catalog saw the uninstall, but the quota probe did. Reinstall
+    // completes before the probe has published its historical fallback.
+    let mut probing = missing.lock().await;
+    quotas.observe_installations(&installed);
+    *probing = Some((
+        Instant::now(),
+        json!({"status":"ok","live_error":"missing"}),
+    ));
+    drop(probing);
+    assert!(missing.lock().await.is_none());
+    *missing.lock().await = Some((Instant::now(), json!({"status":"sign_in"})));
     let mut pending = slow.lock().await;
     quotas.recheck_installations();
     *pending = Some((
