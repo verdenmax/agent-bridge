@@ -106,10 +106,15 @@ async def reply_cards(page,client,capture):
               const body=row.querySelector(".bubble");
               const shown=()=>[...body.querySelectorAll(".fileLink")].filter(b=>!b.closest("[hidden]"));
               if(shown().length!==1||shown()[0].textContent!=="原图")return false;
-              row=assistantRow(row,shape,first+" 与 ![](node_modules/@ui/icon@2x.png)",current);
+              const pair=first+" 与 ![](node_modules/@ui/icon@2x.png)";
+              row=assistantRow(row,shape,pair,current);
+              const link=shown()[1];
+              if(link.textContent!=="icon@2x.png")return false;
+              row=assistantRow(row,shape,pair+" 与 ![](node_modules/@app/icon@2x.png)",current);
               const links=shown();
-              return !row.querySelector(".replyFile")&&links.length===2&&links[0].title==="target/图.png"&&
-                links[1].textContent==="icon@2x.png"&&links[1].title==="node_modules/@ui/icon@2x.png";
+              return !row.querySelector(".replyFile")&&links.length===3&&links[0].title==="target/图.png"&&
+                links[1]===link&&link.title==="node_modules/@ui/icon@2x.png"&&
+                link.textContent==="@ui/icon@2x.png"&&links[2].textContent==="@app/icon@2x.png";
             }""")
             uploads=page.locator("#messages .me .fileCard")
             await expect(uploads.locator(".fileOpen")).to_have_count(2)

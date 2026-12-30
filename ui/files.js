@@ -191,6 +191,7 @@ const messageFiles=(()=>{
   }
   function onlineLink(f,label){
     const b=button(label||f.name,"fileLink",()=>{if(!$("choicePanel").open)open(f);});
+    if(!label)b.dataset.fileName=f.name;
     syncReference(b,f);
     b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
     return b;
@@ -372,16 +373,17 @@ const messageFiles=(()=>{
         if(through<0){node.append(text.slice(match.index));return;}
         const singleLine=!text.slice(match.index,through).includes("\n");
         const f=singleLine&&!escaped&&ref(destination(text.slice(end+2,through)),"link");
-        const label=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
+        const caption=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
+        const label=caption.trim()?caption:"";
         if(!f)node.append(text.slice(match.index,through+1));
-        else if(thread?.offline||token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
+        else if(thread?.offline||token!=="!["||label&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
           node.append(link(record(f),label));
         else if(refs){
           // A standalone picture or one without a caption may have no
           // other link when the user hides reply cards. Keep its position.
           const fallback=el("span",null,"imageReference");
           fallback.hidden=!fileDisplay.inline();
-          fallback.append(link(record(f),label.trim()?label:f.name));
+          fallback.append(link(record(f),label));
           node.append(fallback);
         }else node.append(card(f));
         parts.lastIndex=through+1;
@@ -746,6 +748,16 @@ const messageFiles=(()=>{
       bubble.toggleAttribute("data-file-refs",refs.size>0);
       bubble.syncCitations=null;
       if(refs.size){
+        // A second uncaptioned link can arrive later. Update the generated
+        // labels in place, never the author's text or the original targets.
+        const unnamed=bubble.querySelectorAll(".fileLink[data-file-name]");
+        if(unnamed.length){
+          const labels=projectLabels(refs.keys());
+          for(const link of unnamed){
+            const label=labels.get(link.fileReference.path);
+            if(link.lastChild.data!==label)link.lastChild.data=label;
+          }
+        }
         const {attachments,cwd,pageEnd}=e;
         bubble.syncCitations=()=>{
           for(const fallback of bubble.querySelectorAll(".imageReference"))fallback.hidden=!fileDisplay.inline();
