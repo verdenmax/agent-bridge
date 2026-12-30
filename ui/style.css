@@ -976,11 +976,11 @@ body:not(.mobile) #agents[open]{
 .bubble .deferReply{display:none}
 .replyCard small:empty{display:none}
 @media(min-height:520px){
-  #decisions :where(.replyCard,.decision:has(.answerField):not(:has(.answerError,.replyStatus:not(:empty)))) .row{position:sticky;bottom:0;background:var(--bg);padding-top:6px;margin-top:6px}
+  #decisions :where(.replyCard>.row,.decision:has(.answerField):not(:has(.answerError,.replyStatus.problem:not(:empty)))>.decisionActions){position:sticky;bottom:0;background:var(--bg);padding-top:6px;margin-top:6px}
   #decisions .decision :is(textarea,.choice,.answerError){scroll-margin-bottom:60px}
 }
 @container phoneScreen (height<460px){
-  .mobile #decisions .decision .row{position:static}
+  .mobile #decisions :is(.decisionActions,.replyCard>.row){position:static}
   .mobile #decisions .decision :is(textarea,.choice,.answerError){scroll-margin-bottom:0}
   /* Leave one full tap target above a single validation message. */
   .mobile #decisions:has(.answerField:focus-within .answerError){min-height:76px}
@@ -1528,7 +1528,11 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .decision .choice{min-height:40px;white-space:normal;overflow-wrap:anywhere;text-align:left;max-width:100%;margin:3px 5px 3px 0}
 .decision .choice[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--accent);color:var(--accent)}
 .decision .row{flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.decision fieldset{border:0;min-width:0;margin:0;padding:0}
+.decision :is(b,.replyStatus):focus-visible,#composer:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.decisionActions{display:grid;grid-template-columns:minmax(0,1fr)}
+.decisionActions .replyStatus:not(.problem){grid-area:1/1;place-self:center end;color:var(--muted);font-size:14px}
+.decisionActions fieldset:has(+.replyStatus:not(.problem)){visibility:hidden}
+.decision fieldset{grid-area:1/1;border:0;min-width:0;margin:0;padding:0}
 .decision textarea{display:block;margin:6px 0;min-width:0;min-height:44px;max-height:18dvh;resize:vertical;field-sizing:content;line-height:1.45}
 .decision p{white-space:pre-wrap;margin:8px 0}
 .decision pre,.decision textarea{color:var(--ink);background:var(--bg)}
@@ -2253,7 +2257,12 @@ body:not(.mobile) :is(#scroll,#jumpWindow)>article{padding-right:clamp(40px,3vw,
 /* A long draft and a form can share a tall window too. Keep the prompt
    visible, and let the outline extend below the reader to fit results. */
 body:not(.mobile) #scroll{min-height:14dvh}
-body:not(.mobile) #decisions{min-height:0;flex-shrink:1}
+/* Preserve one complete action in a short split view. */
+body:not(.mobile) #decisions{min-height:48px;flex-shrink:1}
+@media(max-height:220px){
+  body:not(.mobile) main:has(#decisions:not([hidden])){overflow-y:auto}
+  body:not(.mobile) main:has(#decisions:not([hidden])) #footer{min-height:48px}
+}
 body:not(.mobile) #outlinePanel{
   --outline-min:320px;
   position:absolute;z-index:4;right:37px;bottom:min(8px,var(--reader-height) - var(--outline-min) - 8px);

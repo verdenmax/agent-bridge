@@ -1349,7 +1349,9 @@ $("decisions").addEventListener("focusin",e=>{
 // A multiline edit can grow underneath the sticky reply buttons
 // without resizing the panel itself.
 $("decisions").addEventListener("input",()=>requestAnimationFrame(revealDecisionField),true);
-new ResizeObserver(revealDecisionField).observe($("decisions"));
+// An approval preview can reflow while the panel stays at its minimum.
+const decisionLayout=new ResizeObserver(revealDecisionField);
+decisionLayout.observe($("decisions"));decisionLayout.observe($("shell"));
 function trackTranscript(event){
   const view=$("scroll");
   // Ignore stale scroll events during resize. A new scrollbar caused by
@@ -2542,7 +2544,8 @@ function showReceipt(out,r,onSettled,retry){
   const keepFocus=inCard||!!r?.creation||footer;
   const refocus=footer?document.activeElement===out.querySelector("button[data-query]"):
     keepFocus&&out.contains(document.activeElement);
-  out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
+  // An in-flight operation may have neither flag. An undefined force would toggle the warning.
+  out.classList.toggle("receiptIssue",!!(r?.message&&(r.failed||r.check)));
   if(r?.createdSession){
     // The visible rail may be filtered to a different project. Only the
     // confirmed binding can hold this draft, never another row with its title.

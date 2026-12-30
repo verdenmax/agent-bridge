@@ -2538,7 +2538,15 @@ function syncReply(r){
   if(!editable)invalidateDecisionPress(card);
   card.toggleAttribute("data-correctable",editable);
   for(const field of card.querySelectorAll("button.choice,input,textarea,.row button"))field.disabled=!editable;
+  // The normal acknowledgement replaces the action strip in place. An
+  // error or a status query needs its own row and may allow a correction.
+  const progress=!editable&&!r.check&&!r.rejection&&!r.failed;
+  report.classList.toggle("problem",!progress);
+  const keyboard=dialogKeys&&card.contains(focus)&&focus.matches(".row button,.replyStatus button");
   showReceipt(report,r);
+  if(keyboard&&!r.check){
+    report.tabIndex=-1;report.focus({preventScroll:true});
+  }
   if(restore)restore();
   else if(reveal)(report.querySelector("button")||report).scrollIntoView({block:"nearest"});
 }
@@ -2559,7 +2567,7 @@ function syncApprovalTools(panel,items){
     // The request owns this tool row. Replacing it resets the output's own
     // scroll position and breaks focus restoration when a phone sheet closes.
     const node=toolCard(tool,true,current,prior?.node);
-    if(!prior)card.querySelector("fieldset").before(node);
+    if(!prior)card.querySelector(".decisionActions").before(node);
     approvalTools.set(card,{key,node,event:tool});
   }
   restore?.();
@@ -2583,6 +2591,7 @@ function decisions(items,followup,waiting,replies){
   const interrupted=mobile&&(items.some(q=>!existing.has(q.request))||
     followup&&!existing.has(json([current.session,followup.id])))&&tour.interrupt();
   const rows=[];
+  const focused=dialogKeys&&document.activeElement?.closest("#decisions .decision:not(.replyCard)");
   decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
   if(notice){
     const body=el("section",null,"decision terminalWait");
@@ -2688,7 +2697,8 @@ function decisions(items,followup,waiting,replies){
       };
       bar.append(b);
     }
-    body.append(bar,alert);rows.push(body);
+    const actions=el("div",null,"decisionActions");
+    actions.append(bar,alert);body.append(actions);rows.push(body);
   }
   if(followup){
     const id=json([current.session,followup.id]);
@@ -2702,6 +2712,13 @@ function decisions(items,followup,waiting,replies){
   // An unrelated request must not replace a focused status query.
   for(const r of unconfirmed)if(r.request&&!existing.has(r.request))syncReply(r);
   if(restore)restore();else panel.scrollTop=0;
+  // WebKit restarts Tab at the sidebar when a focused request disappears.
+  // Continue from a neutral container, never from another approval button.
+  if(focused&&!focused.isConnected&&document.activeElement===document.body){
+    const index=[...existing.values()].indexOf(focused);
+    const next=rows[Math.min(index,rows.length-1)]?.querySelector(":scope>b")||$("composer");
+    next.tabIndex=-1;next.focus({preventScroll:true});
+  }
 }
 
 // Hand off only exact text interactions, never file access or a changed copy.

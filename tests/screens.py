@@ -2966,8 +2966,14 @@ async def check_composer(page):
             field.value=value;field.dispatchEvent(new Event("input"));
           }
           if(edited())throw Error("restoring an answer revived a held submission");
-          const retry=holdDecision(submit);
-          await submit.onclick({detail:0});
+          submit.focus();
+          const retry=holdDecision(submit),strip=submit.closest("fieldset").getBoundingClientRect();
+          const sending=submit.onclick({detail:0});
+          const report=$("decisions").querySelector(".replyStatus"),progress=report.getBoundingClientRect();
+          if(!progress.height||progress.top<strip.top-1||progress.bottom>strip.bottom+1||
+             report.matches(".problem,.receiptIssue"))
+            throw Error("ordinary submission moved the actions or appeared as a failure");
+          await sending;
           if(retry())throw Error("a fast refusal left a second submission armed");
           if(field.disabled||field.value!=="blue"||submit.disabled||calls.length!==1)
             throw Error("queue refusal lost or replayed a decision");
@@ -2980,6 +2986,9 @@ async def check_composer(page):
           if(saveAnswer(queued.request))throw Error("pending answer saved as an editable draft");
           response={state:"submitted"};await checkReceipt(pending);
           if(saveAnswer(queued.request))throw Error("confirmed answer saved before watch retired the card");
+          decisions([first]);
+          if(!$("decisions").contains(document.activeElement)||document.activeElement.matches("button,textarea"))
+            throw Error("keyboard left the request queue or armed the next approval");
           // Switching tasks can save the form between its receipt and the next
           // watch. Only a still-editable answer should prompt the user to return.
           for(const [action,result] of [["answer","submitted"],["deny","submitted"],
