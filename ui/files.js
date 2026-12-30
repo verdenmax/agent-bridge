@@ -376,8 +376,14 @@ const messageFiles=(()=>{
         if(!f)node.append(text.slice(match.index,through+1));
         else if(thread?.offline||token!=="!["||label.trim()&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
           node.append(link(record(f),label));
-        else if(refs)record(f);
-        else node.append(card(f));
+        else if(refs){
+          // A standalone picture or one without a caption may have no
+          // other link when the user hides reply cards. Keep its position.
+          const fallback=el("span",null,"imageReference");
+          fallback.hidden=!fileDisplay.inline();
+          fallback.append(link(record(f),label.trim()?label:f.name));
+          node.append(fallback);
+        }else node.append(card(f));
         parts.lastIndex=through+1;
       }else{
         plain(text.slice(pos,match.index));
@@ -742,6 +748,7 @@ const messageFiles=(()=>{
       if(refs.size){
         const {attachments,cwd,pageEnd}=e;
         bubble.syncCitations=()=>{
+          for(const fallback of bubble.querySelectorAll(".imageReference"))fallback.hidden=!fileDisplay.inline();
           const previous=bubble.parentNode.querySelector(":scope > .replyFiles");
           const list=renderCards({attachments,cwd,pageEnd},thread,refs,bubble,previous);
           if(list&&!list.parentNode)bubble.after(list);

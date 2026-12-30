@@ -99,6 +99,18 @@ async def reply_cards(page,client,capture):
             links=page.locator("#messages .fileLink")
             await expect(links).to_have_text(["查看计划","示例"])
             await expect(links.first).to_be_enabled()
+            # Images represented solely by cards still need manual links.
+            assert await page.evaluate(r"""()=>{
+              const shape={role:"assistant"},first="![原图](target/图.png)";
+              let row=assistantRow(null,shape,first,current);
+              const body=row.querySelector(".bubble");
+              const shown=()=>[...body.querySelectorAll(".fileLink")].filter(b=>!b.closest("[hidden]"));
+              if(shown().length!==1||shown()[0].textContent!=="原图")return false;
+              row=assistantRow(row,shape,first+" 与 ![](node_modules/@ui/icon@2x.png)",current);
+              const links=shown();
+              return !row.querySelector(".replyFile")&&links.length===2&&links[0].title==="target/图.png"&&
+                links[1].textContent==="icon@2x.png"&&links[1].title==="node_modules/@ui/icon@2x.png";
+            }""")
             uploads=page.locator("#messages .me .fileCard")
             await expect(uploads.locator(".fileOpen")).to_have_count(2)
             await expect(uploads.locator(".fileSave")).to_have_count(2)
