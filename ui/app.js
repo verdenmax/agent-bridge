@@ -5795,15 +5795,16 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     const term=q.value.trim().toLowerCase();
     if(!term)return true;
     const log=aliases?namesByThread.get(threadKey(row)):null;
+    const ids=row.local?[row.session,...(row.searchIds||[])]:[row.session,log?.session];
     if(term.startsWith("#")&&term.length>=9){
       const id=term.slice(1);
-      if([row.session,log?.session].some(s=>s&&(s.startsWith(id)||s.startsWith(id,s.lastIndexOf("-")+1))))return true;
+      if(ids.some(s=>s&&(s.startsWith(id)||s.startsWith(id,s.lastIndexOf("-")+1))))return true;
     }
     // A moved log remains searchable by its separate archive title. Within
     // one Codex project, an explicit live title supersedes the cached name.
     const stale=row.engine==="codex"&&log&&namesRevision!=null&&aliasVersions.get(log)!==namesRevision;
     const alias=stale||row.engine==="codex"&&log?.project===row.project?null:log?.title;
-    if([row.engine,names[row.engine],row.session,aliases&&!stale?taskTitle(row):row.title,log?.session,alias,row.project]
+    if([row.engine,names[row.engine],...ids,aliases&&!stale?taskTitle(row):row.title,alias,row.project]
       .some(s=>s?.toLowerCase().includes(term)))return true;
     const live=aliases&&row.desktop_running&&connected(row);
     return idleTask(live)&&live.project===row.project&&matches(live,false);

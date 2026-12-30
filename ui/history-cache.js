@@ -766,14 +766,22 @@ const historyCache=(()=>{
     }
     const rows=items.map(display);
     if(!s?.known.size||!s.directory||!validTime(s.until))return rows;
-    const seen=new Set(rows.map(threadKey));
+    // A second saved copy has its own reader. Never use an alias to pick
+    // between copies, or to carry a search across project boundaries.
+    const seen=new Map();
+    for(const row of rows){
+      const key=threadKey(row);
+      seen.set(key,seen.has(key)?null:row);
+    }
     // A roster refresh moves its entries to the end of the recency map.
     // Keep the normal binding preference independent of arrival order.
     const candidates=[...s.known.values()];
     for(const r of retained(s)?.values()||[])if(!s.known.has(r.session))candidates.push(r);
     for(const r of candidates.sort((a,b)=>b.rank-a.rank)){
-      const row=display(r),key=threadKey(row);
-      if(!seen.has(key)){rows.push(row);seen.add(key);}
+      const row=display(r),key=threadKey(row),visible=seen.get(key);
+      if(!seen.has(key)){rows.push(row);seen.set(key,row);}
+      else if(visible&&visible.project===row.project&&visible.session!==row.session)
+        (visible.searchIds??=[]).push(row.session);
     }
     return rows;
   }
