@@ -6573,6 +6573,9 @@ async function recoverHistoryDraft(row){
 async function openTask(row,{keepDialog=false}={}){
   if(mobile&&(row.local||!online&&!keepDialog)){
     const local=await historyCache.open(row);
+    // Enter can finish before a saved page has loaded and closed the drawer.
+    if(dialogKeys&&!$("modal").open&&pages.local?.row.session===row.session)
+      $("scroll").focus({preventScroll:true});
     // A preview tap must rejoin through the normal verified roster and
     // exact source check, even if the connection never went fully offline.
     if(online&&local&&local===pages.local)return refresh({verifyScope:true});
