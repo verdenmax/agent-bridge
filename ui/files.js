@@ -1338,7 +1338,10 @@ const messageFiles=(()=>{
             kind={mime:"application/octet-stream"};
           return !!kind;
         });
-        blob=await source.read(0,undefined,live,progress,probe);
+        // If the signature reveals a ZIP, this read is already part of
+        // opening the directory. It does not authorize subsequent exports.
+        if(f.path&&probe)opening=source.group?.();
+        blob=await (opening||source).read(0,undefined,live,progress,probe);
         if(!direct&&blob)kind=await inspect(blob);
       }
       if(!folder&&!blob&&office&&f.local&&source.size<=filePreview.cardLimit)
