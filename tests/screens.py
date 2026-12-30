@@ -8520,7 +8520,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           await refresh({writerCheck:true});
           if(!online||isConnecting()||!catalog?.grant_revision||roster[0]?.grant_revision!==catalog.grant_revision)
             throw Error("task list did not confirm the current grant");
-          refreshing={client:agentClient};select(null);
+          select(null);refreshing={client:agentClient,version};
         }""")
         # The file browser and the new task must use the same project filter.
         try:
