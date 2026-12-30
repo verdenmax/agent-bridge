@@ -562,7 +562,9 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
   .entry .taskSummary:has(.taskCode) :is(.taskOrigin span,.taskBrief,.taskDetail){display:none}
 }
 @container (max-width:10em){
-  .entry .taskCode{margin-left:2px;max-width:calc(100% - 18px);font-size:.92em;letter-spacing:-.025em}
+  /* Leave 16px for the folder. The fallback code must fit even when
+     the system font has unusually wide digits or a wide # sign. */
+  .entry .taskCode{margin-left:2px;max-width:calc(100% - 18px);font-family:ui-monospace,Consolas,"Liberation Mono",monospace;font-size:.92em;letter-spacing:-.04em}
   .entry .taskSummary:has(.taskCode) .taskInfo{display:none}
 }
 .historyPanel .log{gap:9px;padding:9px 8px;margin:0;border-radius:12px;align-items:center}

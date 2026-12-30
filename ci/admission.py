@@ -88,6 +88,11 @@ def failure_site(output):
     # Public annotations contain source locations only, never the traceback text.
     frames = re.findall(r'File "[^"\n]*/tests/([\w]+\.py)", line (\d+)', output)
     sites = [f"{name}:{line}" for name, line in frames[-3:]]
+    # Several browser assertions can share one page.evaluate call. Report
+    # the numeric position within that script without its input or error.
+    if "Page.evaluate:" in output:
+        positions = re.findall(r"<anonymous>:(\d{1,6}):(\d{1,6})", output)
+        sites += [f"evaluate:{line}:{column}" for line, column in positions[:1]]
     sites += re.findall(r"^test ([\w:]+) \.\.\. FAILED$", output, re.M)[:3]
     return " ".join(sites)
 
@@ -95,6 +100,8 @@ def failure_site(output):
 def self_test(plan):
     sample_error = '  File "/private/tests/screens.py", line 42, in run\nAssertionError: private'
     require(failure_site(sample_error) == "screens.py:42", "unexpected public failure details")
+    browser_error = sample_error + "\nPage.evaluate: private\n at eval (<anonymous>:149:52)"
+    require(failure_site(browser_error) == "screens.py:42 evaluate:149:52", "missing browser location")
     require(failure_site("test acceptance::case ... FAILED") == "acceptance::case", "missing Rust test")
 
     # A previous revision may predate new suites, but never drop its registered checks.
