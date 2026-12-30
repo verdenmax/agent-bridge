@@ -62,6 +62,8 @@ const messageFiles=(()=>{
   const locator=/(?:#L|:)([1-9]\d{0,7})(?:(?:C|:)\d+)?(?:-L?\d+(?:[C:]\d+)?)?/i;
   const lineSuffix=new RegExp(locator.source+"$","i");
   const validHint=s=>typeof s==="string"&&s!==""&&!/[\x00-\x1f\x7f-\x9f]/.test(s)&&!s.includes("[已隐藏]");
+  // A local URI names a host path, never an alternate project root or a network share.
+  const localScheme=/^(?:sandbox:|file:(?:\/\/(?:localhost)?)?)(?=\/(?![\\/]))/i;
   // Callers strip Markdown delimiters. Trimming the path itself can select a different file.
   function projectRef(path,thread,cwd,kind="path"){
     const root=thread?.project;
@@ -71,8 +73,8 @@ const messageFiles=(()=>{
     const base=normalize(root);
     const fold=s=>windows?s.toLowerCase():s;
     const inside=s=>fold(s)===fold(base)||fold(s).startsWith(fold(base)+"/");
-    const uri=kind!=="path"&&/^file:\/\/\//i.test(path);
-    if(uri)path=path.slice(windows?8:7);
+    const uri=kind!=="path"&&path.match(localScheme);
+    if(uri)path=path.slice(uri[0].length);
     const suffix=kind!=="path"&&path.match(lineSuffix);
     if(suffix)path=path.slice(0,-suffix[0].length);
     // Decode link destinations only. A native filename like "a%20b" is literal.
@@ -81,9 +83,9 @@ const messageFiles=(()=>{
       if(/[?#]/.test(path))return;
       try{path=decodeURIComponent(path);}catch{return;}
     }
-    if(/[\\/]$/.test(path))return;
+    if(!validHint(path)||/[\\/]$/.test(path))return;
     path=normalize(path);
-    if(windows&&kind==="link"&&/^\/[a-z]:\//i.test(path))path=path.slice(1);
+    if(windows&&(kind==="link"||uri)&&/^\/[a-z]:\//i.test(path))path=path.slice(1);
     if(!path||path.startsWith("//")||uri&&windows&&!/^[a-z]:\//i.test(path))return;
     if(/^(\/|[a-z]:\/)/i.test(path)){
       if(!inside(path))return;
@@ -178,15 +180,19 @@ const messageFiles=(()=>{
   // the tail of "./初稿 A/file.txt" could name another file. Stop at the first filename.
   const prefixed=String.raw`(?:(?:[a-z]:|\.)[\\/]|/)(?:[${word}./\\ -]|${segment})+?`;
   const relative=String.raw`[${word}-]+[\\/](?:[${word}./\\-]|${segment})+`;
-  const standalone=String.raw`(?:${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
-  const paths=new RegExp(String.raw`\b[a-z][\w+.-]*://\S+|(?:^|[\s,，。；：、(（“‘「])(${standalone})(?=$|[\s,，。；：、)）”’」]|\.(?:$|\s))`,"giu");
+  const local=localScheme.source.slice(1)+String.raw`/(?:[a-z]:/)?[${word}./-]+`;
+  const standalone=String.raw`(?:${local}|${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
+  const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|\b[a-z][\w+.-]*://\S+`,"giu");
+  const documentName=/\.(?:docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|xz|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
   // Inline code may contain an entire command or a glob. Offer ambiguous
   // paths with spaces through explicit ./ paths or Markdown destinations.
   function codePath(raw){
     // Common prose in coding conversations. An explicit ./ path, a line
     // locator or a Markdown link can still name a file with this spelling.
     if(/^(?:console\.log|(?:node|next|nuxt|vue|react|express)\.js)$/i.test(raw))return false;
+    if(localScheme.test(raw))return true;
     const path=raw.replace(lineSuffix,"");
+    if(/^(?:Dockerfile|Makefile|CMakeLists\.txt|Jenkinsfile|Containerfile)$/.test(path))return true;
     if(!/^(?:[a-z]:)?[^\n<>:*?{}|]+\.[a-z][\w-]{0,11}$/i.test(path))return false;
     if(/[\\/]/.test(path)){
       const args=path.match(/^(\S+)\s+(\S+)/);
@@ -198,7 +204,29 @@ const messageFiles=(()=>{
         !/^(?:python[\d.]*|node|bash|sh|pwsh|.+\.(?:[cm]?[jt]s|py|sh|ps1|exe|bat|cmd))$/i.test(program);
     }
     return !/\s/.test(path)&&(filePreview.codeNames.test(path)||
-      /\.(?:md|mdown|markdown|mkd|html?|zip|txt|log|[ct]sv|xlsx?|ods|pdf|png|jpe?g|gif|webp)$/i.test(path));
+      documentName.test(path)||/\.(?:md|mdown|markdown|mkd|html?|txt|log|[ct]sv)$/i.test(path));
+  }
+  // Parse attributes in order without evaluating escapes such as \t in Windows
+  // paths. Incomplete or conflicting citations must never expose a partial path.
+  function citation(text,start){
+    const attr=/[ \t]*([a-zA-Z_][\w-]*)[ \t]*=[ \t]*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|([^\s{}"'=]+))(?=[ \t}])/y;
+    const close=/[ \t]*}/y,fields=new Map();
+    let valid=true;
+    for(let i=start;i-start<=8192;){
+      close.lastIndex=i;
+      if(close.test(text)){
+        const path=valid&&fields.get("path");
+        const line=fields.get("line_range_start");
+        return {end:close.lastIndex,path,line:/^[1-9]\d{0,7}$/.test(line)?Number(line):null};
+      }
+      attr.lastIndex=i;
+      const pair=attr.exec(text);
+      if(!pair)return;
+      const [,key,double,single,bare]=pair;
+      if(fields.has(key))valid=false;
+      fields.set(key,(double??single??bare).replace(/\\(["'\\])/g,"$1"));
+      i=attr.lastIndex;
+    }
   }
   // A literal star in a formula or code span cannot close bold text.
   // Outside those spans a lone star still stops the match, e.g. **/*.md.
@@ -231,6 +259,11 @@ const messageFiles=(()=>{
     }
     const ref=(raw,kind="reference")=>projectRef(raw,thread?.offline||thread,cwd,kind);
     function plain(s){
+      // Only a standalone filename, never an argument or the end of a longer path.
+      if(s===text&&documentName.test(s)&&/^[\p{L}\p{M}\p{N}_+%.-]+$/u.test(s)){
+        const f=ref(s);
+        if(f){node.append(link(record(f,true),s));return;}
+      }
       let pos=0;
       for(const match of s.matchAll(paths)){
         if(!match[1])continue; // Do not reinterpret part of a URL.
@@ -241,7 +274,7 @@ const messageFiles=(()=>{
       }
       if(pos<s.length)node.append(s.slice(pos));
     }
-    const parts=/\\[\\$(\[]|\$\$?|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*(?!\*)/g;
+    const parts=/\\[\\$(\[]|\$\$?|:codex-file-citation(?:\[[^\]\n]{0,256}\])?\{|!?\[|``[^\n]*?``|`[^`\n]+`|`+|\*\*(?!\*)/g;
     let pos=0,match,pathsInLine,path;
     while((match=parts.exec(text))){
       let [token]=match;
@@ -272,6 +305,16 @@ const messageFiles=(()=>{
         plain(text.slice(pos,match.index));
         node.append(math);
         parts.lastIndex=match.index+math.source.length;
+      }else if(token.startsWith(":codex-file-citation")){
+        plain(text.slice(pos,match.index));
+        const item=citation(text,parts.lastIndex);
+        if(!item){node.append(text.slice(match.index));return;}
+        const f=text[match.index-1]!=="\\"&&item.path&&ref(item.path);
+        if(f){
+          f.line??=item.line;
+          node.append(link(record(f),f.name));
+        }else node.append(text.slice(match.index,item.end));
+        parts.lastIndex=item.end;
       }else if(token.endsWith("[")){
         // A literal backslash before a bracket cannot introduce a link
         // on the following line. Leave that line to the block renderer.
@@ -596,7 +639,10 @@ const messageFiles=(()=>{
       const path=typeof part?.path==="string"?part.path:"";
       let f;
       if(!part?.unavailable){
-        if(path)f=projectRef(path,thread,e.cwd);
+        if(path){
+          f=projectRef(path,thread,e.cwd);
+          if(f&&Number.isInteger(part.line)&&part.line>0&&part.line<=99999999)f.line=part.line;
+        }
         else if((part?.local||part?.id)&&typeof part.name==="string"&&part.name)
           f={...part,session:thread?.session,before:e.pageEnd};
       }
@@ -639,22 +685,25 @@ const messageFiles=(()=>{
     try{input=JSON.parse(e.input);}catch{}
     // A clipped input may carry separate path hints. Invalid work directories
     // must never retarget relative paths to a same-named file at project root.
-    const files=[],paths=new Set(),cwd=e.cwd??input?.cwd;
+    const files=[],paths=new Map(),cwd=e.cwd??input?.cwd;
     for(const part of e.attachments||[]){
       if(part?.unavailable||part?.id||part?.local)files.push(part);
-      else paths.add(part?.path);
+      else paths.set(part?.path,part?.line);
     }
+    const include=path=>{if(!paths.has(path))paths.set(path,null);};
     // A rejected invocation isn't evidence that it opened or produced a file.
     if(e.status!=="denied"&&(cwd==null||validHint(cwd))){
       if(e.name==="fileChange"&&Array.isArray(input?.changes)){
-        for(const change of input.changes.slice(0,12))paths.add(change?.path);
+        for(const change of input.changes.slice(0,12))include(change?.path);
       }
       if(["imageView","imageGeneration"].includes(e.name)){
         const saved=input?.savedPath;
-        paths.add(saved==null||saved===""?input?.path:saved);
+        include(saved==null||saved===""?input?.path:saved);
       }
-      if(["Read","Write","Edit","MultiEdit"].includes(e.name))paths.add(input?.file_path);
-      for(const path of paths)if(validHint(path))files.push({path});
+      if(e.name==="view_image")include(input?.path);
+      if(e.name==="NotebookEdit")include(input?.notebook_path);
+      if(["Read","Write","Edit","MultiEdit"].includes(e.name))include(input?.file_path);
+      for(const [path,line] of paths)if(validHint(path))files.push({path,line});
     }
     if(!files.length)return null;
     // Output can grow while a preview covers this tool. Restore focus to the

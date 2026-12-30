@@ -313,7 +313,8 @@ for line in sys.stdin:
             continue
         output(method="session/update",params=dict(sessionId="foreign",update=dict(
             sessionUpdate="agent_message_chunk",content=dict(text="FOREIGN"))))
-        event("tool_call",toolCallId="x",kind="read",rawInput={"secret":"PRIVATE"},status="in_progress")
+        event("tool_call",toolCallId="x",kind="read",rawInput={"secret":"PRIVATE"},status="in_progress",
+              locations=[dict(path=str(Path.cwd()/"example.txt"),line=3)] if text=="check" else [])
         event("tool_call_update",toolCallId="x",status="failed" if text=="recover" else "completed")
         for part in ("used ", model):
             event("agent_message_chunk",content=dict(type="text",text=part))

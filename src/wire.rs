@@ -1018,6 +1018,8 @@ fn tool_paths<'a>(
                 saved
             });
         }
+        "view_image" => paths.extend(path(input, safe, "path")),
+        "NotebookEdit" => paths.extend(path(input, safe, "notebook_path")),
         "Read" | "Write" | "Edit" | "MultiEdit" => paths.extend(path(input, safe, "file_path")),
         _ => return None,
     }
@@ -1068,6 +1070,35 @@ pub fn detail(mut event: Value, key: &str, v: &Value) -> Value {
     event[key] = json!(value);
     event
 }
+// Locations are independent of (possibly clipped) input. Missing updates keep
+// the last list, an explicit empty list clears it. Apply the same grants at projection.
+pub fn tool_locations(event: &mut Value, locations: &[Value]) {
+    let mut files = Vec::new();
+    let mut room = 4096;
+    for item in locations.iter().take(12) {
+        let Some(path) = item["path"].as_str() else {
+            continue;
+        };
+        if path.len() > room
+            || !std::path::Path::new(path).is_absolute()
+            || path.encode_utf16().count() > 2048
+            || path.chars().any(char::is_control)
+            || path.contains("[已隐藏]")
+            || scrub(&item["path"], 0) != path
+            || files.iter().any(|f: &Value| f["path"] == path)
+        {
+            continue;
+        }
+        room -= path.len();
+        let mut file = json!({"path":path});
+        if let Some(line @ 1..=99_999_999) = item["line"].as_u64() {
+            file["line"] = json!(line);
+        }
+        files.push(file);
+    }
+    event["_locations"] = json!({"attachments":files});
+}
+
 pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
     if let Some(events) = view["events"].as_array_mut() {
         // Expand recent text while preserving room for outstanding decisions and transport metadata.
@@ -1112,7 +1143,10 @@ pub fn project_view(mut view: Value, details: bool, files: bool) -> Value {
                         json!(digest(serde_json::to_vec(&raw).unwrap())),
                     );
                 }
-                if let Some(mut hints) = obj.remove("_tool_paths")
+                let locations = obj
+                    .remove("_locations")
+                    .filter(|v| v["attachments"][0].is_object());
+                if let Some(mut hints) = locations.or(obj.remove("_tool_paths"))
                     && details
                     && files
                 {
@@ -1201,6 +1235,7 @@ pub fn merge_tool(old: &mut Value, event: &Value) {
         "truncated",
         "attachments",
         "_agent_ref",
+        "_locations",
     ] {
         if !event[key].is_null() {
             old[key] = event[key].clone();
