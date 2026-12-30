@@ -142,7 +142,7 @@ const officePreview=(()=>{
       const shapes=find(doc,"spTree");
       if(!shapes)throw missing();
       const images=pictures(reader,file,signal),parts=[],node=el("div",null,"slidePaper");
-      node.style.aspectRatio=w+"/"+h;
+      node.style.setProperty("--slide-ratio",w/h);
       const color=n=>{
         const value=attr(find(n,"srgbClr"),"val");
         if(/^[0-9a-f]{6}$/i.test(value))return "#"+value;

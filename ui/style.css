@@ -1542,6 +1542,14 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   .pdfView:has(.pdfBar:not([hidden])){display:contents}
   .pdfPage{grid-column:1/-1;align-self:stretch;min-width:0}
   .pdfView~*{grid-column:1/-1}
+  /* A slide has a fixed aspect ratio. Keep the actions in one column
+     and fit the slide to the space beside them, including in archives. */
+  #fileBody:has(.documentView .slideViewer){
+    grid-template-columns:minmax(0,1fr) 260px;grid-template-rows:auto auto 1fr auto;gap:4px 12px
+  }
+  .slideViewer{grid-column:1;grid-row:1/-1;align-self:stretch;container-type:size;align-content:safe center}
+  .slideViewer .slidePaper{width:min(100%,100cqh * var(--slide-ratio));margin-inline:auto}
+  .slideViewer .fileMarkdown{max-height:100%}
 }
 @media(max-width:400px){
   #fileViewer .dialogTop{gap:4px}
@@ -1907,7 +1915,7 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
 .slideNumber{min-height:44px;width:auto;max-width:45%;text-align:center;padding-inline:8px;background:var(--hot);color:var(--ink);border:0;border-radius:10px;font:inherit}
 .mobile .slideNumber{min-height:48px}
 .slideViewer{flex:none;width:100%;min-width:0;overflow:auto;overscroll-behavior:contain}
-.slidePaper{position:relative;width:100%;container-type:inline-size;border-radius:10px;background:white;color:#17191d;overflow:hidden;box-shadow:inset 0 0 0 1px #8883}
+.slidePaper{position:relative;width:100%;aspect-ratio:var(--slide-ratio);container-type:inline-size;border-radius:10px;background:white;color:#17191d;overflow:hidden;box-shadow:inset 0 0 0 1px #8883}
 .slideShape{position:absolute;overflow:hidden;white-space:pre-wrap;line-height:1.2;overflow-wrap:anywhere;display:flex;flex-direction:column;justify-content:center}
 .slideShape>div{padding-inline:.4cqw}
 .slideShape :is(.officeImage,img){width:100%;height:100%;display:block}

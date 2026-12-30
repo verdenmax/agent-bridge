@@ -730,6 +730,13 @@ async def preview_contract(pc,app,device,capture):
         await retry.click()
         await expect(popup.locator(".slidePaper")).to_have_text("计划 2")
         await expect(popup.locator(".archiveRow")).to_have_count(0)
+        viewport=page.viewport_size
+        try:
+            await page.set_viewport_size({"width":844,"height":390})
+            for item in (".fileInfo",".slidePaper",".fileActions"):
+                await expect(popup.locator(item)).to_be_in_viewport(ratio=.99)
+        finally:
+            await page.set_viewport_size(viewport)
         await popup.get_by_role("button",name="下一页",exact=True).click()
         await expect(popup.locator(".slidePaper")).to_have_text("计划 1")
         await copy("复制本页文字")
