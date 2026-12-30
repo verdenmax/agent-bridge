@@ -1252,14 +1252,22 @@ async def check_live_pages(pc,append):
     # chosen prompt visible until the person scrolls elsewhere.
     await pc.locator("#outlineButton").click()
     await search.fill("line 136")
+    size=pc.viewport_size
+    await pc.set_viewport_size({"width":650,"height":350})
+    await expect(chosen).to_be_in_viewport(ratio=.95)
+    await pc.set_viewport_size(size)
     await chosen.click()
     target=scroll.locator(".jumpTarget .bubble")
     await expect(target).to_be_in_viewport()
-    size=pc.viewport_size
     await pc.set_viewport_size({"width":650,"height":360})
     await expect(target).to_be_in_viewport(ratio=.95)
     await scroll.evaluate("s=>s.scrollTop+=500")
     await expect(target).not_to_be_in_viewport()
+    await pc.set_viewport_size({"width":360,"height":610})
+    await pc.wait_for_function("()=>!reflowing($('scroll'),pages)")
+    await scroll.evaluate("s=>s.scrollTop=s.scrollHeight")
+    assert await scroll.locator(".messageMore").last.evaluate(
+        "b=>b.getBoundingClientRect().bottom<=$('jumpBar').getBoundingClientRect().top")
     await pc.set_viewport_size(size)
     await expect(target).not_to_be_in_viewport()
     await pc.locator("#jumpBack").click()
