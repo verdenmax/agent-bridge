@@ -371,6 +371,7 @@ impl Actions {
                 info["network"] = json!(network);
                 info["windows"] = json!(cfg!(windows));
                 info["defer_models"] = json!(true);
+                info["defer_acp"] = json!(true);
                 return Ok(info);
             }
             Some("devices") => return self.host.db.devices().await,

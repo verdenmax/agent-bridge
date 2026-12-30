@@ -4,7 +4,9 @@
 // A single library cursor for both the task lists and the read-only child
 // viewer. Rebuild a moving boundary once. Never replay a write or mix filters.
 function directoryPage(args){
-  return rpc("library",catalog?.defer_acp?{...args,defer_acp:true}:args);
+  // The desktop sidebar can request its first page before the catalog.
+  const defer=catalog?.defer_acp||!mobile&&about?.defer_acp;
+  return rpc("library",defer?{...args,defer_acp:true}:args);
 }
 async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   const rows=new Map(previous?.items.map(r=>[r.session,r]));
