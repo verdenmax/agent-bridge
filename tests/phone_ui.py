@@ -59,6 +59,7 @@ class Device:
         self.watch_gate = None
         self.disconnect_gate = None
         self.scope_gate = None
+        self.scope_reads = 0
         self.scope_offline = False
         self.list_offline = False
         self.lost_send = None
@@ -75,6 +76,7 @@ class Device:
         if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
         body=req.get("body",{})
+        if body.get("scope_only"):self.scope_reads+=1
         if (body.get("scope_only") and self.scope_offline) or (body.get("op")=="list" and self.list_offline):
             return {"ok":False,"error":"OFFLINE"}
         if body.get("scope_only") and self.scope_gate:
@@ -1001,6 +1003,13 @@ class Device:
             await page.evaluate("queryScope()")
             await expect(defaults).to_have_count(0)
             await expect(enable).to_have_count(0)
+            # An offline settings read must not delay the next roster check.
+            reads=self.scope_reads
+            await page.get_by_text("连接详情",exact=True).click()
+            await expect(page.locator(".connectionGrant")).to_contain_text("连接中断")
+            await page.locator("#dialogBack").click()
+            await expect(page.locator(".connectionPath")).to_have_text("暂未确认连接路径")
+            assert self.scope_reads==reads
         finally:
             self.list_offline=False
         await page.wait_for_function("()=>!refreshing")

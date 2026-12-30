@@ -944,7 +944,9 @@ const phone=(()=>{
       allowAlerts?.(!!(value?.write&&value.decide));
     }
     let result;
-    try{result=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
+    // A scope read started offline could hold up the next successful roster.
+    // Show local settings immediately and let that roster verify the grant.
+    try{if(online)result=grant||await (!catalog&&catalogRequest?.generation===cycle?catalogRequest.promise:readScope());}
     catch(e){if(!routeRevision)readError=failure(e);}
     if(!active())return;
     if(!routeRevision)updatePath(result);
