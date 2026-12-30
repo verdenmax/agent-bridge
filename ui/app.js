@@ -2270,6 +2270,17 @@ async function checkReceipt(r,onSettled){
   receipt();
   return status;
 }
+// Creation returns the session row directly, but a later status lookup
+// returns its ID in the receipt. Neither form can stand in for the other.
+function acceptedReceipt(op,res,direct=false){
+  if(op==="create"){
+    if(direct)return typeof res?.session==="string"&&!!res.session&&Array.isArray(res.actions);
+    return res?.state==="accepted"&&typeof res.detail==="string"&&!!res.detail;
+  }
+  if(op==="resolve")return res?.state==="submitted";
+  if(op==="control")return ["accepted","submitted"].includes(res?.state);
+  return ["accepted","recorded","submitted"].includes(res?.state);
+}
 // Keep the original command ID even when there is no live session yet.
 const dispatching=new Map();
 // Preserve only IDs of in-flight writes and their manual status actions.
@@ -2298,7 +2309,10 @@ async function command(op,args,uncertain,id=nonce()){
   dispatching.set(r,uncertain);
   try{
     const result=await rpc(op,{...args,id:r.id});
-    if(!["dispatching","unknown"].includes(result.state))return result;
+    if(!["dispatching","unknown"].includes(result?.state)){
+      if(result?.state==="rejected"||acceptedReceipt(op,result,true))return result;
+      throw Error("INCOMPLETE_REPLY");
+    }
     record(r,result);
   }catch(e){
     if(errors[e.message]&&!missingReceipt(e))throw e;
@@ -2368,7 +2382,7 @@ function record(r,res,queried=false){
   // An unreadable receipt leaves the original ID unresolved. Do not
   // unlock a draft or a decision until a recognized result arrives.
   const check=["dispatching","unknown"].includes(res?.state);
-  const accepted=["accepted","recorded","submitted"].includes(res?.state);
+  const accepted=acceptedReceipt(r.op,res);
   if(!check&&!accepted&&res?.state!=="rejected")throw Error("INCOMPLETE_REPLY");
   r.failed=res.state==="rejected";
   r.rejection=r.failed?res.detail:null;

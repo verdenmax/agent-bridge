@@ -1648,15 +1648,17 @@ async def check_composer(page):
         {
           const savedGrant=catalog,first={kind:"approval",title:"Read",request:"first"};
           catalog={...catalog,decide:true};
-          for(const queried of [false,true]){
+          for(const state of ["submitted","unknown",null]){
             snapshot={events:[],active_turn:"turn",pending:[first]};draw(snapshot);
-            response={state:queried?"unknown":"submitted"};
+            response=state?{state}:{};
             let result=resolveDecision(current.session,first,"approve",[]);
             decisions([]);
-            if(queried){
+            if(state!=="submitted"){
               await result;
+              const pending=[...unconfirmed].find(r=>r.session===current.session&&r.request===first.request);
+              if(!pending?.check||pending.id!==calls.at(-1).id)throw Error("lost pending approval receipt");
               response={state:"submitted"};
-              result=checkReceipt([...unconfirmed].find(r=>r.session===current.session&&r.request===first.request));
+              result=checkReceipt(pending);
             }else await Promise.resolve(); // command received its result, resolveDecision resumes next
             await tick(watch,{snapshot:{...snapshot,pending:[first,{...first,request:"other"}]}});
             await result;
@@ -1665,6 +1667,10 @@ async def check_composer(page):
                !panel.querySelector('[data-request="other"] .primary:enabled'))
               throw Error("stale watch reopened a submitted decision or hid another request");
           }
+          response={state:"active"};
+          let control;
+          await command("control",{session:current.session,command:"observe"},r=>control=r);
+          if(!control?.check||control.id!==calls.at(-1).id)throw Error("lost pending subscription receipt");
           if(mobile){
             const question={kind:"question",request:"denied",title:"Pick",questions:[{question:"Color"}]};
             const other={...first,request:"uncertain"};
