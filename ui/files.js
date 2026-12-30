@@ -8,6 +8,8 @@ function distinctFileRoot(path,paths){
   const peers=(paths||knownProjects(catalog,path)).filter(p=>folderName(p)===leaf);
   if(peers.length>1)return projectLabels(peers).get(path);
 }
+// An interrupted read can finish after the roster has already reconnected.
+let fileConnection=0;
 const messageFiles=(()=>{
   const MiB=1024*1024, fileLimit=filePreview.fileLimit, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const overLimit=n=>Number.isInteger(n)&&n>fileLimit;
@@ -1293,7 +1295,8 @@ const messageFiles=(()=>{
     }
   }
   return {size,listedSize,projectRef,card,cards,localAttachments,copyLabel,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
-    syncReferences,syncDisplay:displays.syncDisplay,reconnect:displays.reconnect,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
+    syncReferences,syncDisplay:displays.syncDisplay,reconnect(){++fileConnection;displays.reconnect();},
+    pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 
 // The host cursor and the DOM window have different lifetimes. Keep measured
@@ -1505,6 +1508,7 @@ function fileBrowser({session,project,back,choose}={}){
   const cache=directoryCache();
   let locationVisit,lastRoots;
   async function locations(){
+    const started=fileConnection;
     start();parentPage(back);
     const box=el("div",null,"results"),status=el("div",null,"fileStatus");
     status.append(el("p","正在读取位置…"));pane.append(box,status);
@@ -1535,6 +1539,7 @@ function fileBrowser({session,project,back,choose}={}){
       lastRoots=roots;
     }catch(e){
       if(!valid()||!box.isConnected)return;
+      if(connectionInterrupted(e)&&online&&started!==fileConnection)return locations();
       if(!connectionInterrupted(e)){lastRoots=null;box.replaceChildren();}
       error(status,e,locations);
     }
@@ -1613,13 +1618,15 @@ function fileBrowser({session,project,back,choose}={}){
     const filters=()=>filtersAvailable?{sort:sort.value,query:search.value.trim()}:{};
     const directoryKey=()=>json([catalog?.grant_revision,selector,folder]);
     const preview=()=>cache.preview(directoryKey(),filters(),byName);
-    if(visit){
-      const prior=preview();
+    // Entering an already visited child can also be a return, even with
+    // no saved scroll position. Never take a cursor from provisional rows.
+    const prior=preview();
+    if(visit||prior.length){
       byName=new Map(prior.map(entry=>[entry.name,entry]));
       // Return to the same visual anchor even if earlier rows wrapped.
       // Wait for confirmation before moving keyboard focus to the row.
-      viewport.set(prior,visit.top,visit.name,visit.inset,false);
-      visit.restoredTop=scroll.scrollTop;
+      viewport.set(prior,visit?.top,visit?.name,visit?.inset,false);
+      if(visit)visit.restoredTop=scroll.scrollTop;
     }
     delete state.visit;
     function item(entry,prior){
@@ -1649,7 +1656,7 @@ function fileBrowser({session,project,back,choose}={}){
     }
     const nearEnd=()=>scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<180;
     async function load(after){
-      const request=++seq,trigger=foot.querySelector("button");
+      const request=++seq,started=fileConnection,trigger=foot.querySelector("button");
       const atTrigger=()=>trigger&&document.activeElement===trigger&&
         (nearEnd()||visit&&scroll.scrollTop===(visit.restoredTop||0));
       loading=true;next=null;
@@ -1751,6 +1758,8 @@ function fileBrowser({session,project,back,choose}={}){
         visit=null;
       }catch(e){
         if(!live()||request!==seq)return;
+        const resume=()=>load(visit?undefined:after);
+        if(connectionInterrupted(e)&&online&&started!==fileConnection)return resume();
         const unavailable=["DENIED","PROJECT_UNAVAILABLE"].includes(e.message);
         if(!connectionInterrupted(e)&&(!after||visit||unavailable)){
           cache.forget(scopeKey);byName.clear();revision=null;visit=null;after=undefined;
@@ -1759,7 +1768,7 @@ function fileBrowser({session,project,back,choose}={}){
         if(visit)visit.pending=null;
         if(pick&&unavailable)pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
-        error(foot,e,()=>load(visit?undefined:after),checked);
+        error(foot,e,resume,checked);
         if(retry)foot.querySelector("button")?.focus({preventScroll:!!visit});
       }finally{if(request===seq)loading=false;}
     }

@@ -3397,9 +3397,13 @@ async def directory_return(page,project):
         await expect(page.locator(".fileStatus")).to_have_text("此目录没有可显示的文件")
         trace=await page.evaluate_handle("""()=>{
           const send=rpc,reads=[];
-          let interrupt=true;
+          let interrupted=0;
           rpc=async(op,args)=>{
-            if(op==="files"&&interrupt){interrupt=false;throw Error("OFFLINE");}
+            if(op==="files"&&interrupted<2){
+              // The second outage ends before its read reports failure.
+              if(++interrupted===2)messageFiles.reconnect();
+              throw Error("OFFLINE");
+            }
             const response=await send(op,args);
             if(op==="files")reads.push([!!response.unchanged,!!response.items]);
             return response;
@@ -6155,7 +6159,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(rows.filter(has_text="分页")).to_be_in_viewport()
         await app.keyboard.press("Enter")
         await expect(rows.filter(has_text="分页")).to_be_focused()
+        store["offline_directory"]=True
         await rows.filter(has_text="分页").click()
+        await expect(retry).to_be_visible()
+        await expect(rows.first).to_contain_text("文件 000.md")
         # Hold the page containing the original folder. Earlier rows must
         # never become clickable before the saved position can be restored.
         assert await app.evaluate("""async()=>{
