@@ -1562,6 +1562,12 @@ async def installation_paths(root):
         assert (await b.call("quota","codex"))["status"]=="ok"
         alias.unlink()
         (node/"codex").unlink()
+        # The whole bin directory can be linked while agy itself is a file.
+        alias.parent.rmdir()
+        alias.parent.symlink_to(node,target_is_directory=True)
+        assert (await scan(b))["antigravity"]["path"]==str(alias.parent/"agy")
+        assert (await b.call("probe"))["managed"]
+        alias.parent.unlink()
         (root/".nvm/current").symlink_to(node.parent)
         assert (await b.call("probe"))["managed"]
         if sys.platform=="darwin":

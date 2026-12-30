@@ -141,11 +141,10 @@ fn launcher_bin(program: &Path) -> Option<PathBuf> {
     }
     // A stable alias can resolve through bin/codex to the script inside
     // lib/node_modules. Only infer a sibling bin in the owner's nvm tree.
-    if !program.is_symlink() && !program.ancestors().any(|p| p.ends_with("versions/node")) {
-        return None;
-    }
-    let target = program.canonicalize().ok()?;
+    // The link can also be an ancestor (e.g. ~/.local/bin), with a
+    // regular launcher below it. Skip resolving the program without nvm.
     let root = node_versions()?.canonicalize().ok()?;
+    let target = program.canonicalize().ok()?;
     let relative = target.strip_prefix(&root).ok()?;
     let name = relative.iter().next()?;
     let script = relative.strip_prefix(name).ok()?;
