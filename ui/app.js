@@ -1053,12 +1053,12 @@ compactWindow.addEventListener("change",()=>{
 });
 function nearEnd(){
   const s=$("scroll");
-  // A short transcript can still fit entirely while a reader is working
-  // with a tool. Do not follow the first long reply past their selection.
+  // The first long reply can push a selected output or focused disclosure
+  // out of a transcript that previously fit on screen.
   const selection=getSelection();
   const reader=selection&&!selection.isCollapsed?selection.focusNode?.parentElement:
     document.activeElement?.matches(":focus-visible")?document.activeElement:null;
-  if(reader?.closest(".activityLog,.record")&&s.contains(reader))return false;
+  if(reader?.closest(".activityLog,.record,.steps,.note,.delta")&&s.contains(reader)&&visibleWithin(reader,s))return false;
   // A scroll event for the old layout may arrive before ResizeObserver.
   // Keep the previous follow intent until the new viewport is measured.
   return reflowing(s,pages)?$("latest").hidden:atTail(s);
@@ -1153,20 +1153,22 @@ $("decisions").addEventListener("focusin",e=>{
 // without resizing the panel itself.
 $("decisions").addEventListener("input",()=>requestAnimationFrame(revealDecisionField),true);
 new ResizeObserver(revealDecisionField).observe($("decisions"));
-function trackTranscript(){
+function trackTranscript(event){
   const view=$("scroll");
-  if(view.hidden||reflowing(view,pages))return;
+  // Ignore stale scroll events during resize. A new scrollbar caused by
+  // an append must record its position before ResizeObserver follows it.
+  if(view.hidden||event&&reflowing(view,pages))return;
   const up=view.scrollTop<pages.top;
   rememberReading(view,pages,atTail(view));
   $("latest").hidden=pages.following;
   if(pages.following)taskReplies.visible();
-  if(up&&pages.top<240&&!pages.failed)loadEarlier();
+  if(event&&up&&pages.top<240&&!pages.failed)loadEarlier();
 }
 $("scroll").onscroll=trackTranscript;
 // Opening a long command can push the last reply below the viewport
 // without changing scrollTop or the scroll container's dimensions.
 $("scroll").addEventListener("toggle",e=>{
-  if(e.target.matches("details"))trackTranscript();
+  if(e.target.matches("details"))trackTranscript(e);
 },true);
 $("agentMessages").addEventListener("toggle",e=>{
   if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
@@ -1319,6 +1321,8 @@ function renderFlow(parts,trackReplies=false){
     for(const apply of afterRows)apply();
   }
   if(preview)preview(rows);
+  // Appending below a reader can create overflow without a scroll event.
+  if(!bottom&&pages.following)trackTranscript();
 }
 function mergeParts(prior,items){
   return items.map(p=>{

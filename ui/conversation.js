@@ -1706,7 +1706,8 @@ function draw(view,settled){
     // A watch preview can typeset a whole paragraph before the stream
     // connects. Its text anchor is more precise than the enclosing row.
     if(afterRows)for(const apply of afterRows)apply();
-    $("latest").hidden=false;
+    if(pages.following)trackTranscript();
+    else $("latest").hidden=false;
   }
   handoff?.();
   if(preview)preview();

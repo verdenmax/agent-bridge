@@ -1143,6 +1143,19 @@ async def check_composer(page):
           // to Markdown, even with the same text in an earlier turn.
           const lines=Array.from({length:96},(_,i)=>"reading-"+i),plain=lines.join("\\n");
           const reader=$("scroll"),needle="reading-33",selection=getSelection();
+          // A short page has no scrollbar until the next reply. A selected
+          // plan or command must stay in view even without a scroll event.
+          for(const live of [false,true]){
+            snapshot={events:live?[]:[{...plan,position:1}],active_turn:"turn"};draw(snapshot);end();
+            if(live)await tick(stream,{parts:[output]});
+            const block=(live?$("flow"):$("messages")).querySelector("pre");
+            selection.selectAllChildren(block);
+            if(live)await tick(stream,{parts:[output,{...first,text:plain}]});
+            else await tick(watch,{snapshot:{events:[...snapshot.events,{...older,position:2,text:plain}]}});
+            if(!visibleWithin(block,reader)||$("latest").hidden||selection.toString()!==block.textContent)
+              throw Error("the first long reply pushed selected output out of view");
+            selection.removeAllRanges();renderFlow([]);
+          }
           const mark=node=>{
             const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
             while(walker.nextNode()){
