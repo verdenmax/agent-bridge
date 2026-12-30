@@ -3688,6 +3688,49 @@ function pasteMessage(e){
   if(box===$("text"))banner(pasteWarning);else $("dialogError").textContent=pasteWarning;
 }
 $("text").onpaste=pasteMessage;
+// Consume file drops across the page so the browser cannot navigate away
+// from a draft. Only the original, still writable composer accepts files.
+{
+  const composer=$("composer");
+  let owner,indicator;
+  function clearDrop(){
+    clearTimeout(indicator);
+    owner=undefined;
+    composer.classList.remove("fileDrop");
+  }
+  function dragFiles(e){
+    const data=e.dataTransfer;
+    if(!data?.types.includes("Files"))return;
+    e.preventDefault();
+    const ready=sessionReady()&&has("upload")&&!$("text").disabled&&!$("attach").disabled&&
+      $("attach").onclick===attachmentOptions&&!document.querySelector("dialog[open]")&&!(mobile&&phone.recording());
+    if(owner===undefined||e.type==="dragenter"&&!e.relatedTarget)owner=ready?{version,composerRevision}:null;
+    const inside=composer.contains(e.target);
+    const allowed=inside&&ready&&owner?.version===version&&owner.composerRevision===composerRevision;
+    if(e.type!=="drop"){
+      data.dropEffect=allowed?"copy":"none";
+      composer.classList.toggle("fileDrop",allowed);
+      // Native cancellation can stop dragover without sending dragleave.
+      clearTimeout(indicator);
+      if(allowed)indicator=setTimeout(()=>composer.classList.remove("fileDrop"),1000);
+      return;
+    }
+    clearDrop();
+    if(!allowed){
+      if(inside)flash("附件未添加，请核对当前会话后重新拖入。");
+      return;
+    }
+    const files=Array.from(data.items).filter(item=>item.kind==="file");
+    if(!data.files.length||files.length>data.files.length||files.some(item=>item.webkitGetAsEntry?.()?.isDirectory))
+      return sessionModal("无法添加附件",el("p","请拖入文件，不支持文件夹。此次未添加任何附件。"));
+    if(!mobile)$("text").focus({preventScroll:true});
+    addLocalFiles(data.files);
+  }
+  for(const type of ["dragenter","dragover","drop"])document.addEventListener(type,dragFiles);
+  document.addEventListener("dragleave",e=>{if(!e.relatedTarget)clearDrop();});
+  document.addEventListener("dragend",clearDrop);
+  window.addEventListener("pagehide",clearDrop);
+}
 function attachmentOptions(){
   // The upload action or the connection can disappear before Back is pressed.
   if($("attach").disabled||!has("upload"))return dismiss();

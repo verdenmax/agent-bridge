@@ -646,8 +646,8 @@ const messageFiles=(()=>{
   // folder belongs to a local file, even if the name and size are identical.
   function localAttachments(files){
     return files.map(file=>{
-      const path=fromProject.get(file);
-      const copies=files.filter(other=>fromProject.get(other)===path&&other.name===file.name);
+      const path=fromProject.get(file)?.normalize("NFC"),name=file.name.normalize("NFC");
+      const copies=files.filter(other=>fromProject.get(other)?.normalize("NFC")===path&&other.name.normalize("NFC")===name);
       const copyNumber=copies.length>1?copies.indexOf(file)+1:0;
       return {local:file,name:file.name,mime:file.type,size:file.size,copyNumber};
     });
@@ -703,8 +703,9 @@ const messageFiles=(()=>{
     // The adjacent save button can bypass preview. Identify its source on touch screens too.
     const copy=copyLabel(f,shortFolder);
     const folder=copy?.folder||f.path?.slice(0,-f.name.length);
-    const target=copy?.title||(folder||"")+f.name;
+    const target=copy?.title||(folder||"")+f.name+(f.nameOrder?"（"+f.nameOrder+"）":"");
     const metadata=preview?[]:info(f);
+    if(f.nameOrder&&!preview)metadata[0]=f.nameOrder;
     label.append(fileName(f,similar));
     if(folder&&!preview){
       const origin=el("small",null,"fileFolder"),path=el("bdi",folder);
@@ -713,7 +714,7 @@ const messageFiles=(()=>{
       metadata.shift(); // Use the type's space for the folder. Keep sizes and line numbers.
     }
     if(metadata.length){
-      const detail=el("small");
+      const detail=el("small",null,f.nameOrder?"nameOrder":"");
       metadata.forEach((part,i,all)=>detail.append(el("span",part+(i+1<all.length?" · ":""))));
       label.append(detail);
     }
@@ -749,11 +750,30 @@ const messageFiles=(()=>{
     }
     return renderCards(e,thread,refs,bubble,prior);
   }
+  // The host preserves file order but never receives the draft's folders.
+  // Label only same-name embedded items within this message, including offline.
+  function orderedFiles(parts){
+    if(!parts||parts.length<2)return parts;
+    const groups=new Map();
+    parts.forEach((part,index)=>{
+      if(!part?.id||part.local||part.path||typeof part.name!=="string")return;
+      const key=part.name.normalize("NFC");
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(index);
+    });
+    let labeled;
+    for(const group of groups.values())if(group.length>1){
+      labeled??=parts.slice();
+      group.forEach((index,i)=>labeled[index]={...parts[index],nameOrder:"同名 "+(i+1)+"/"+group.length});
+    }
+    return labeled||parts;
+  }
   function renderCards(e,thread,refs,bubble,prior){
+    const attachments=orderedFiles(e.attachments);
     if(thread?.offline){
-      if(!e.attachments?.length)return null;
+      if(!attachments?.length)return null;
       const list=el("div",null,"fileCards");
-      for(const part of e.attachments){
+      for(const part of attachments){
         const f=part?.path?projectRef(part.path,thread.offline,e.cwd):{...part,session:thread.offline.session};
         list.append(f&&!part?.unavailable?offlineFiles.reference(f):el("small","附件未保存到本机"));
       }
@@ -761,7 +781,7 @@ const messageFiles=(()=>{
     }
     const preview=!!refs;
     const files=[],seen=new Set();
-    for(const part of e.attachments||[]){
+    for(const part of attachments||[]){
       // Older hosts can send an empty image path next to a usable attachment.
       const path=typeof part?.path==="string"?part.path:"";
       let f;
@@ -1493,6 +1513,7 @@ const messageFiles=(()=>{
       if(saved)detail.unshift("本机副本",computers.title(false,saved.peer),new Date(saved.row.time).toLocaleString());
       if(!canExport)detail.push("仅预览");
       if(origin)detail.push(origin);
+      if(f.nameOrder)detail.push(f.nameOrder);
       if(parent)detail.push("来自 "+parent.label);
       if(f.previewOnly)detail.push("仅在本机预览，未添加到消息");
       const describe=()=>{

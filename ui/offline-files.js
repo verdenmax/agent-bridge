@@ -252,7 +252,7 @@ const offlineFiles=(()=>{
   function show(peer,row,f={}){
     // Equal bytes can be named differently, e.g. a Markdown file and its
     // plain text copy. The tapped message owns the name and viewer hint.
-    messageFiles.open({name:f.name||row.name,mime:f.mime||row.mime,line:f.line,
+    messageFiles.open({name:f.name||row.name,mime:f.mime||row.mime,line:f.line,nameOrder:f.nameOrder,
       rootLabel:f.rootLabel||row.rootLabel,saved:{peer,row}});
   }
   function openIfSaved(f){
@@ -410,13 +410,13 @@ const offlineFiles=(()=>{
       const status=row?"本机副本":currentStore?.failed?"暂时无法读取离线文件":"未保存到本机";
       if(holder.firstChild&&status===holder.status)return;
       holder.status=status;
-      const name=label||f.path||f.name||"附件";
+      const name=label||f.path||(f.name||"附件")+(f.nameOrder?"（"+f.nameOrder+"）":"");
       if(!row){
         holder.replaceChildren(inline?name:el("small",name+" · "+status));
         return;
       }
       const b=button(inline?name:name+" · 本机副本",inline?"fileLink":"sideButton",()=>openIfSaved(f));
-      b.title="本机副本 · "+(f.path||f.name);
+      b.title="本机副本 · "+(inline?f.path||f.name:name);
       b.prepend(icon("document"));
       holder.replaceChildren(b);
     };

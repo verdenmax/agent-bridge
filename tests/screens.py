@@ -93,6 +93,38 @@ async def check_copy_during_composition(pc):
         await cdp.detach()
 
 
+async def check_file_drop(pc):
+    # File drops use the current draft's picker checks. A folder cannot
+    # silently reduce a batch, and the transcript is never a drop target.
+    cdp=await pc.context.new_cdp_session(pc)
+    tray=pc.locator("#attachments .chip")
+    draft=pc.locator("#text")
+    original=await draft.input_value()
+    async def drop(target,*files):
+        rect=await target.bounding_box()
+        data=dict(files=list(map(str,files)),items=[],dragOperationsMask=1)
+        for kind in ("dragEnter","dragOver","drop"):
+            await cdp.send("Input.dispatchDragEvent",dict(type=kind,data=data,
+                x=rect["x"]+rect["width"]/2,y=rect["y"]+rect["height"]/2))
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            note=Path(folder)/"拖入.txt"
+            note.write_text("test")
+            await drop(pc.locator("#commands"),note)
+            await expect(tray).to_have_count(0)
+            await drop(draft,note)
+            await expect(tray).to_contain_text("拖入.txt")
+            await drop(draft,note,folder)
+            await expect(pc.locator("#dialogBody")).to_contain_text("文件夹")
+            await pc.locator("#close").press("Enter")
+            await expect(tray).to_have_count(1)
+            await expect(draft).to_have_value(original)
+            await pc.get_by_role("button",name="移除 拖入.txt").press("Enter")
+            await expect(tray).to_have_count(0)
+    finally:
+        await cdp.detach()
+
+
 async def check_draft_focus(pc):
     # Each logical line takes the same number of rows. Reflow must keep
     # the active end visible even when Tab has moved on to Attach.
@@ -6154,6 +6186,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await pc.get_by_text("添加图片或文件",exact=True).click()
             await (await choose.value).set_files({"name":name,"mimeType":"text/plain","buffer":b"once"})
             await expect(pc.locator("#attachments .chip")).to_contain_text(name)
+        await check_file_drop(pc)
         await attach_note("one.txt")
         await pc.locator("#text").fill("只用一次")
         await pc.locator("#send").click()
@@ -8431,6 +8464,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#attach").click()
         async with app.expect_file_chooser() as duplicate:
             await app.get_by_text("添加图片或文件",exact=True).click()
+        # Unicode normalization must not leave visually identical labels on
+        # different uploads, nor replace the name sent to the host.
+        assert await app.evaluate(r"""()=>{
+          const files=["cafe\u0301.txt","café.txt"].map(name=>new File(["a"],name));
+          const items=messageFiles.localAttachments(files);
+          return items[0].copyNumber===1&&items[1].copyNumber===2&&items[0].name!==items[1].name;
+        }""")
         # Keep the distinguishing part of similarly named attachments visible before sending.
         reports=["门店反馈-"+region+"-最终汇总.txt" for region in ("华东","西南")]
         await (await duplicate.value).set_files([
@@ -8795,6 +8835,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_label("移除 "+"测"*83+".txt").click()
         await app.locator("#text").fill("")
         await app.emulate_media(color_scheme="light")
+        # File names stay untouched. Only labels on the matching parts change.
+        for page in (pc,app):
+            assert await page.evaluate("""()=>{
+              const file={id:"first",name:"样例.txt",size:2};
+              const cards=messageFiles.cards({attachments:[file,{...file,name:"其他.txt"},{...file,id:"last"}]},current);
+              const expected=["样例.txt（同名 1/2）","其他.txt","样例.txt（同名 2/2）"];
+              return cards.children.length===3&&[...cards.children].every((card,i)=>
+                !!card.querySelector(".nameOrder")===(i!==1)&&
+                card.querySelector(".fileOpen").title===expected[i]&&
+                card.querySelector(".fileSave").title.endsWith(expected[i]))&&!file.nameOrder;
+            }""")
         # Windows and POSIX paths, encoded spaces, boundary checks and inert external URLs.
         assert await pc.evaluate(r"""()=>{
           const text=String.raw`[ok](C:\work\src\main.rs:8) [encoded](docs/a%20b.md#L4) [escape](%2e%2e/a.md) [other](C:/work2/src.rs) [bad](file://bad/demo)`;
