@@ -354,7 +354,7 @@ function recovered(source){
 }
 // A press belongs to the original surface, enabled button and turn.
 // Avoid retaining detached approval forms while the contact is pending.
-let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand,replyRevision=0;
+let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand,composerRevision=0;
 const pressedButtons=new WeakMap();
 // A file can disappear or be replaced by a namesake during a press.
 // Keep only its identity here so the press cannot retain revoked copies.
@@ -374,7 +374,7 @@ function pressCommand(button){
   if(button?.matches(".replyCard .primary,.decision fieldset button")){
     const card=button.closest(".decision");
     const turn=card.classList.contains("replyCard")?[snapshot?.active_turn,sendAction()]:null;
-    return json([version,replyRevision,card.dataset.request,turn]);
+    return json([version,composerRevision,card.dataset.request,turn]);
   }
   if(button?.matches("#send,#stop,#redirect")){
     const mode=$("reviewer"),selectedModel=$("model").value;
@@ -382,7 +382,7 @@ function pressCommand(button){
     const options=button.id==="send"&&!snapshot?.active_turn?
       [mode.dataset.intent,mode.value,mode.dataset.detail,selectedModel,$("effort").value,
         inherited?.model,inherited?.effort]:null;
-    return json([version,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null,
+    return json([version,composerRevision,snapshot?.active_turn,button.id,button.id==="send"?sendAction():null,
       button.id==="stop"?null:selected.map(attachmentId),options]);
   }
 }
@@ -1758,8 +1758,8 @@ function controls(){
   // A subscription changes the action list even when the terminal is
   // waiting on exactly the same question and watch has no new snapshot.
   if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
-  // A held approval or answer must not survive a loss of readiness.
-  if(!ready)++replyRevision;
+  // A held action must not survive a loss of readiness.
+  if(!ready)++composerRevision;
   // A connection lock is independent of each request's submission lock.
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);

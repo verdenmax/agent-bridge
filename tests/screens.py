@@ -6922,15 +6922,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(approval).to_be_enabled()
         # A tap outside the title menu can land directly above Approve.
         # Cover both a quick second tap and a menu retired during contact.
+        # The same button may survive both an outage and recovery during contact.
+        for held in (app.locator("#stop"),approval):
+            await held.evaluate("""b=>b.addEventListener("pointerdown",()=>{
+              online=false;controls();online=true;controls();
+            },{once:true})""")
+            await held.tap()
+            await expect(held).to_be_enabled()
         await approval.scroll_into_view_if_needed()
         rect=await approval.bounding_box()
         point=(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
-        # The same button may survive both an outage and recovery during contact.
-        await approval.evaluate("""b=>b.addEventListener("pointerdown",()=>{
-          online=false;controls();online=true;controls();
-        },{once:true})""")
-        await app.touchscreen.tap(*point)
-        await expect(approval).to_be_enabled()
         # Rebuild the card during contact, as when the pending set changes.
         await approval.evaluate("""b=>b.addEventListener("pointerdown",()=>{
           decisions([]);decisions(snapshot.pending);
