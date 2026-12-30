@@ -5475,6 +5475,7 @@ function applyScope(data,full=false,request=++scopeRead){
     $("modal").open&&!!$("modal").querySelector(".filePane[data-locations]");
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
   if(full&&data.installations)quota.recheckInstallations(data.installations,catalog?.installations);
+  if(!mobile&&!full&&!catalog)$("pairScope")?.showProjects(data);
   catalog=full||replaced?data:{...catalog,...data};
   if(mobile)historyCache.scope(data);
   if(!catalog.files)delete catalog.file_policy;

@@ -937,9 +937,12 @@ const phoneAccess=(()=>{
     const pending=!catalog&&catalogRequest?.promise;
     workspace.onchange=scope.onchange=showScope;
     projects(catalog,!!pending);
-    if(pending)pending.catch(()=>null).then(data=>{
+    // The first successful scope read may arrive after discovery failed.
+    // Keep the same ticket and any explicit selection in this form.
+    scope.showProjects=data=>{
       if(ticket===q&&!q.confirming&&inDialog(form))projects(data);
-    });
+    };
+    if(pending)pending.catch(()=>catalog).then(scope.showProjects);
     form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
       el("div",code,"digits"),targetLabel,
       field("允许发送消息",write),field("允许停止或改方向",interrupt),

@@ -4212,6 +4212,14 @@ async def check_initial_quota(page,link,delayed):
     async def delay(route):
         body=route.request.post_data_json
         if body["op"]=="quota":reads.append(body["harness"])
+        # Keep the initial scope form open without issuing a real ticket.
+        if body["op"]=="pair_start":
+            return await route.fulfill(json=dict(ok=True,data=dict(token="sample",ticket=dict(v=1),
+                ttl=120,size=21,bits="0"*441)))
+        if body["op"]=="pair_check":
+            return await route.fulfill(json=dict(ok=True,data=dict(peer="a"*64,code="123456")))
+        if body["op"]=="pair_cancel":
+            return await route.fulfill(json=dict(ok=True,data={}))
         if body["op"]==delayed and not started.is_set():
             started.set()
             await release.wait()
@@ -4226,6 +4234,9 @@ async def check_initial_quota(page,link,delayed):
             if delayed=="catalog":
                 await page.wait_for_function("()=>online&&!refreshing&&!current")
                 await expect(ring).to_have_accessible_name("查看账户额度")
+                await page.locator("#pair").click()
+                await page.locator("#workspace").check()
+                await expect(page.locator("#pairScope")).to_have_value("")
             else:
                 await page.wait_for_function("()=>catalog?.defaults?.harness==='codex'")
             assert not reads
@@ -4238,6 +4249,10 @@ async def check_initial_quota(page,link,delayed):
             # A regular refresh restores file access and the correct default
             # without opening a task or repeating engine discovery.
             await page.evaluate("refresh()")
+            await page.wait_for_function("()=>catalog?.project")
+            await expect(page.locator("#pairScope")).to_have_value(await page.evaluate("catalog.project"))
+            await expect(page.locator("#write")).not_to_be_checked()
+            await page.locator("#close").click()
             await expect(page.locator("#computerFiles")).to_be_visible()
             await expect(ring).to_have_accessible_name(re.compile("^Antigravity .*61%"))
             assert not await page.evaluate("!!catalog.harnesses")
