@@ -192,23 +192,28 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             // SDK get_usage control only. No user message or slash-command fallback.
             let request=br#"{"type":"control_request","request_id":"quota","request":{"subtype":"get_usage","skip_behaviors":true}}
 "#;
-            let raw = run(c, request).await?;
-            let result = raw
+            let (raw, success) = run(c, request).await?;
+            let frame = raw
                 .split(|&b| b == b'\n')
                 .filter_map(|line| quota_json(line).ok())
-                .find(|v| {
-                    v["type"] == "control_response"
-                        && v["response"]["request_id"] == "quota"
-                        && v["response"]["subtype"] == "success"
-                })
+                .find(|v| v["type"] == "control_response" && v["response"]["request_id"] == "quota")
                 .context("UNSUPPORTED")?;
-            Ok(claude_view(&result["response"]["response"], seconds()))
+            let result = &frame["response"];
+            if result["subtype"] != "success" {
+                check_usage_error(&result["error"])?;
+                bail!("UNAVAILABLE")
+            }
+            ensure!(success, "UNAVAILABLE");
+            Ok(claude_view(&result["response"], seconds()))
         }
         "antigravity" => {
             let mut c = engine_command(cfg.program("antigravity").await?);
             c.args(["usage", "--json"]);
-            let raw = run(c, &[]).await?;
-            Ok(agy_view(&quota_json(&raw)?, seconds()))
+            let (raw, success) = run(c, &[]).await?;
+            let data = quota_json(&raw)?;
+            check_usage_error(&data["error"])?;
+            ensure!(success, "UNAVAILABLE");
+            Ok(agy_view(&data, seconds()))
         }
         _ => bail!("BAD_INPUT"),
     }
@@ -220,9 +225,19 @@ fn quota_json(raw: &[u8]) -> serde_json::Result<Value> {
     serde_json::from_slice(raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw))
 }
 
-async fn run(mut c: Command, request: &[u8]) -> Result<Vec<u8>> {
-    let mut child = c
-        .current_dir(std::env::temp_dir())
+fn check_usage_error(error: &Value) -> Result<()> {
+    if !error.is_null() {
+        let message = error.as_str().or_else(|| error["message"].as_str());
+        if error["code"] == 401 || message.is_some_and(login_required) {
+            bail!("AUTH_REQUIRED")
+        }
+        bail!("UNAVAILABLE")
+    }
+    Ok(())
+}
+
+async fn run(mut c: Command, request: &[u8]) -> Result<(Vec<u8>, bool)> {
+    c.current_dir(std::env::temp_dir())
         .env_remove("BRIDGE_STATE")
         .env_remove("BRIDGE_FORWARD_ADDR")
         .env_remove("UPLINK_HOST")
@@ -230,8 +245,8 @@ async fn run(mut c: Command, request: &[u8]) -> Result<Vec<u8>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
+        .kill_on_drop(true);
+    let mut child = spawn_engine(&mut c)?;
     if let Some(mut w) = child.stdin.take() {
         w.write_all(request).await?;
     }
@@ -240,23 +255,12 @@ async fn run(mut c: Command, request: &[u8]) -> Result<Vec<u8>> {
     let (mut bytes, mut errors) = (vec![], vec![]);
     tokio::try_join!(out.read_to_end(&mut bytes), err.read_to_end(&mut errors))?;
     ensure!(bytes.len() <= 262144 && errors.len() <= 16384, "BAD_FRAME");
-    if !child.wait().await?.success() {
-        let e = String::from_utf8_lossy(&errors).to_ascii_lowercase();
-        if [
-            "sign in",
-            "log in",
-            "login",
-            "not authenticated",
-            "not logged",
-        ]
-        .iter()
-        .any(|s| e.contains(s))
-        {
-            bail!("AUTH_REQUIRED")
-        }
-        bail!("UNAVAILABLE")
+    // A failed CLI may report an error on stderr or in its structured reply.
+    let success = child.wait().await?.success();
+    if !success && login_required(&String::from_utf8_lossy(&errors)) {
+        bail!("AUTH_REQUIRED")
     }
-    Ok(bytes)
+    Ok((bytes, success))
 }
 
 fn number(v: &Value) -> Option<f64> {
@@ -265,11 +269,17 @@ fn number(v: &Value) -> Option<f64> {
         .filter(|v| v.is_finite() && *v >= 0.0)
 }
 fn stamp(v: &Value) -> Option<i64> {
-    v.as_i64().or_else(|| {
-        chrono::DateTime::parse_from_rfc3339(v.as_str()?)
-            .ok()
-            .map(|d| d.timestamp())
-    })
+    // The wire format and all expiry comparisons use whole Unix seconds.
+    // Use the same seconds/milliseconds boundary as the two clock displays.
+    let epoch = v.as_i64().or_else(|| v.as_str()?.parse::<i64>().ok());
+    let at = match epoch {
+        Some(ms) if ms >= 100_000_000_000 => ms / 1000,
+        Some(seconds) => seconds,
+        None => chrono::DateTime::parse_from_rfc3339(v.as_str()?)
+            .ok()?
+            .timestamp(),
+    };
+    (at < 100_000_000_000).then_some(at)
 }
 fn plan(v: &Value) -> Option<String> {
     let plan = v.as_str()?.to_ascii_lowercase();
@@ -305,11 +315,13 @@ impl Report {
         label: &str,
         pct: Option<f64>,
         count: Option<f64>,
-        reset: Option<i64>,
+        raw_reset: &Value,
         now: i64,
     ) {
+        let reset = stamp(raw_reset);
         let pct = pct.filter(|n| (0.0..=100.0).contains(n));
         if (pct.is_none() && count.is_none())
+            || (!raw_reset.is_null() && reset.is_none())
             || reset.is_some_and(|at| at <= now)
             || self.windows.len() >= 24
         {
@@ -352,10 +364,6 @@ pub(super) fn codex_report(v: &Value, observed: Option<i64>, now: i64) -> Option
     for (key, fallback) in [("primary", "主要限额"), ("secondary", "次要限额")] {
         let w = &v[key];
         let raw = w.get("resetsAt").unwrap_or(&w["resets_at"]);
-        let reset = stamp(raw);
-        if !raw.is_null() && reset.is_none() {
-            continue;
-        }
         let label = match w
             .get("windowDurationMins")
             .unwrap_or(&w["window_minutes"])
@@ -368,7 +376,7 @@ pub(super) fn codex_report(v: &Value, observed: Option<i64>, now: i64) -> Option
             _ => fallback.into(),
         };
         let pct = number(w.get("usedPercent").unwrap_or(&w["used_percent"])).map(|p| 100.0 - p);
-        r.add(&label, pct, None, reset, now);
+        r.add(&label, pct, None, raw, now);
     }
     if v["credits"]["hasCredits"] != false && v["credits"]["has_credits"] != false {
         r.balance = number(&v["credits"]["balance"]);
@@ -408,7 +416,7 @@ fn claude_view(v: &Value, now: i64) -> Value {
             label,
             number(&w["utilization"]).map(|p| 100.0 - p),
             None,
-            stamp(&w["resets_at"]),
+            &w["resets_at"],
             now,
         );
     }
@@ -427,6 +435,10 @@ fn agy_view(v: &Value, now: i64) -> Value {
             "Gemini"
         } else if name.contains("claude") && name.contains("gpt") {
             "Claude / GPT"
+        } else if name.contains("claude") {
+            "Claude"
+        } else if name.contains("gpt") {
+            "GPT"
         } else {
             "模型"
         };
@@ -441,7 +453,7 @@ fn agy_view(v: &Value, now: i64) -> Value {
                 &format!("{family} · {period}"),
                 number(&w["remaining_fraction"]).map(|p| p * 100.0),
                 number(&w["remaining_amount"]),
-                stamp(&w["reset_time"]),
+                &w["reset_time"],
                 now,
             );
         }
@@ -495,6 +507,45 @@ async fn installation_scan_retires_even_a_late_failed_probe() {
     // A failure from the new installation is cached as usual.
     *slow.lock().await = Some((Instant::now(), json!({"status":"missing"})));
     assert!(slow.lock().await.is_some());
+}
+
+#[test]
+fn quota_windows_share_expiry_rules() {
+    let now = 1_800_000_000i64;
+    let future = (now + 90) * 1000;
+    for bad in [json!("bad"), json!(i64::MAX), json!((now - 1) * 1000)] {
+        let codex = codex_report(
+            &json!({
+                "primary":{"usedPercent":95,"resetsAt":bad},
+                "secondary":{"usedPercent":75,"resetsAt":future}
+            }),
+            None,
+            now,
+        )
+        .unwrap();
+        let claude = claude_view(
+            &json!({"rate_limits":{
+                "five_hour":{"utilization":95,"resets_at":bad},
+                "seven_day":{"utilization":75,"resets_at":future}
+            }}),
+            now,
+        );
+        let agy = agy_view(
+            &json!({"command":{"name":"usage","data":{"groups":[
+                {"name":"Claude","buckets":[{"remaining_fraction":0.05,"reset_time":bad}]},
+                {"name":"GPT","buckets":[{"remaining_fraction":0.25,"reset_time":future}]}
+            ]}}}),
+            now,
+        );
+        assert_eq!(agy["windows"][0]["label"], "GPT · 限额");
+        for view in [codex, claude, agy] {
+            let windows = view["windows"].as_array().unwrap();
+            assert_eq!(windows.len(), 1);
+            assert_eq!(windows[0]["remaining"], 25.0);
+            assert_eq!(windows[0]["resets"], now + 90);
+            assert!(!current(&view, now + 90));
+        }
+    }
 }
 
 #[test]

@@ -42,19 +42,7 @@ pub(super) fn refusal(error: &Value) -> &'static str {
         .to_ascii_lowercase();
     if msg.contains("already has an active writer") {
         "WRITER_BUSY"
-    } else if error["code"] == 401
-        || [
-            "not logged in",
-            "authentication required",
-            "login required",
-            "sign in required",
-            "please sign in",
-            "please log in",
-            "invalid api key",
-        ]
-        .iter()
-        .any(|needle| msg.contains(needle))
-    {
+    } else if error["code"] == 401 || login_required(&msg) || msg.contains("invalid api key") {
         "CODEX_AUTH_REQUIRED"
     } else if msg.contains("model")
         && [

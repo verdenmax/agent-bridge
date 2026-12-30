@@ -7765,7 +7765,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     windows:[{label:"5 小时限额",remaining:28,resets:Date.now()/1000+5}]});
                   return call(op,args);
                 };
-                Date.now=()=>now()+46000;
+                let at=now()+46000;
+                Date.now=()=>at;
                 await refresh();
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
@@ -7781,12 +7782,26 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 }
                 const weekly={label:"每周限额",remaining:41};
                 const sample={status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000};
-                finish({...sample,windows:[{label:"5 小时限额",remaining:0,resets:sample.checked+5},weekly]});
+                const shortWindow={label:"5 小时限额",remaining:0,resets:sample.checked+9};
+                // A second viewer opens near the end of a cached host reading.
+                finish({...sample,checked:sample.checked-40,credits:0.001,windows:[shortWindow,weekly]});
                 await new Promise(requestAnimationFrame);
                 const card=document.querySelector('.quotaList [data-harness="codex"]');
-                if(!card.textContent.includes("剩余 0%"))throw Error("active window missing");
+                if(!card.textContent.includes("剩余 0%")||!card.textContent.includes("<0.01"))
+                  throw Error("missing window or tiny credit rounded to zero");
+                finish=null;
+                at+=7000;
+                quota.tick();
+                if(!finish||!card.textContent.includes("剩余 0%"))throw Error("quota cache lifetime restarted");
+                const pending=finish;
+                at+=3000;
+                quota.tick();
+                if(finish!==pending||card.textContent.includes("剩余 0%")||!card.textContent.includes("剩余 41%"))
+                  throw Error("pending quota lookup retained an expired window or ran twice");
+                finish({...sample,windows:[{...shortWindow,resets:sample.checked+12},weekly]});
+                await new Promise(requestAnimationFrame);
                 finish=null;short=false;offline=true;
-                Date.now=()=>now()+52000;
+                at+=4000;
                 await refresh({writerCheck:true});
                 if(offlineReads||online||card.textContent.includes("剩余 0%")||!card.textContent.includes("剩余 41%"))
                   throw Error("offline heartbeat must expire only reset windows without new reads");

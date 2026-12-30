@@ -5,7 +5,7 @@ const quota=(()=>{
   const cache=new Map(),buttons=()=>document.querySelectorAll(".quotaRing");
   const selected=()=>current?.engine||catalog?.defaults?.harness||"codex";
   const allowed=()=>!mobile||catalog?.machine===true;
-  const format=n=>n.toLocaleString("zh-CN",{maximumFractionDigits:2});
+  const format=n=>n>0&&n<0.01?"<0.01":n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
   const messages={updating:"正在刷新额度…",missing:"未安装对应的 CLI",sign_in:"请先在电脑上登录",no_plan:"当前账户未提供套餐额度",unavailable:"暂时无法读取额度",offline:"暂时连不上电脑",denied:"需要整台电脑的查看权限"};
   const liveErrors={timeout:"实时查询超时",missing:"未找到可用的 Codex 引擎",launch:"无法启动 Codex 引擎",
@@ -23,6 +23,25 @@ const quota=(()=>{
   const hasReading=data=>data?.status==="ok"||data?.status==="limited";
   const recheckable=data=>data.live_error||["missing","unavailable","sign_in","no_plan"].includes(data.status);
   const lastReading=data=>hasReading(data)&&!data.stale?{...data,stale:true}:data;
+  function schedule(entry,old,data,now){
+    entry.until=now+(entry.retry?5000:45000);
+    function limit(seconds,minimum=0){
+      if(!seconds)return;
+      const deadline=seconds*1000;
+      // Retry once when a reset was crossed in transit. Repeatedly receiving
+      // an expired window must not turn every roster poll into another read.
+      if(deadline<=now){
+        entry.crossed=true;
+        if(old?.crossed)return;
+      }
+      entry.until=Math.min(entry.until,Math.max(now+minimum,deadline));
+    }
+    // A second viewer can receive a nearly expired host sample. The host
+    // reports whole seconds. Allow for rounding and leave a floor for skew.
+    if(data.checked)limit(data.checked+46,5000);
+    for(const w of data.windows||[])limit(w.resets);
+    if(data.observed)limit(data.observed+86400);
+  }
   function fetchQuota(harness,verified=false){
     const old=cache.get(harness);
     if(old&&(!online||old.until>Date.now()))return old.promise;
@@ -33,8 +52,6 @@ const quota=(()=>{
       cache.set(harness,{view,promise,until:0});
       return promise;
     }
-    // Start the client lifetime after receipt, so a slow probe cannot
-    // refresh just before the host cache expires and miss another cycle.
     const next={until:Infinity,view:usable(old?.view)};
     if(old?.view!==next.view&&harness===selected())paint(next.view);
     next.promise=rpc("quota",{harness}).catch(e=>{
@@ -42,16 +59,8 @@ const quota=(()=>{
       return {status:e.message==="DENIED"?"denied":connectionInterrupted(e)?"offline":"unavailable"};
     }).then(data=>{
       const now=Date.now();
-      next.until=now+(next.retry?5000:45000);
-      // Never extend the host's observation or a limit's reset time.
       if(data.status==="offline"&&hasReading(next.view))data=lastReading(usable(next.view,now))||data;
-      // Reopening a second viewer must not start a fresh 45s lease for
-      // a cached host failure. Leave a floor for clock skew.
-      if(recheckable(data)&&data.checked)
-        next.until=Math.min(next.until,Math.max(now+5000,(data.checked+46)*1000));
-      // A response can cross the reset while in transit. Check again on the next heartbeat.
-      for(const w of data.windows||[])if(w.resets)next.until=Math.min(next.until,w.resets*1000);
-      if(data.observed)next.until=Math.min(next.until,(data.observed+86400)*1000);
+      schedule(next,old,data,now);
       next.view=usable(data,now)||{status:"unavailable"};
       if(!online)next.view=lastReading(next.view);
       if(cache.get(harness)===next&&harness===selected())paint(next.view);
@@ -129,7 +138,7 @@ const quota=(()=>{
     if(data.stale)node.append(el("p","上次读取的额度，暂时无法更新。"));
   }
   function open(){
-    if(!online)expire();
+    expire();
     const list=el("div",null,"quotaList");
     list.setAttribute("aria-live","polite");
     // In WebKit, a sheet with no actions below its heading otherwise
@@ -178,21 +187,25 @@ const quota=(()=>{
     read.then(show);
   }
   const visibleCard=key=>document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
-  // Keep valid windows during an outage without starting any network reads.
+  // Windows can expire during a slow refresh or an outage.
   function expire(){
+    const now=Date.now();
     for(const [key,entry] of cache){
-      const value=lastReading(usable(entry.view))||{status:"offline"};
+      if(online&&entry.until!==Infinity)continue;
+      const valid=usable(entry.view,now);
+      const value=online?valid:lastReading(valid)||{status:"offline"};
       if(value===entry.view)continue;
       entry.view=value;
       if(key===selected())paint(entry.view);
       const row=visibleCard(key);
-      if(row)render(row,entry.view);
+      if(row)render(row,value||{status:"updating"});
     }
   }
   // The visible roster already has a foreground heartbeat.
   function tick(){
     if(document.hidden||!allowed())return;
-    if(!online)return expire();
+    expire();
+    if(!online)return;
     const panel=document.querySelector("#modal[open].quotaPage");
     if(panel){
       const offline=panel.querySelector(".quotaOffline");

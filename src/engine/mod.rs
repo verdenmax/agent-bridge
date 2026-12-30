@@ -53,13 +53,57 @@ fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Comma
     #[cfg(windows)]
     tokio::process::Command::new(program)
 }
-fn spawn_error(e: std::io::Error) -> anyhow::Error {
+// Match a short diagnostic only. A transport problem contacting a login
+// server and a "log index" failure do not mean the user must sign in.
+fn login_required(message: &str) -> bool {
+    let message = message
+        .chars()
+        .take(512)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if ["未登录", "请登录", "请先登录", "需要登录", "请重新登录"]
+        .iter()
+        .any(|needle| message.contains(needle))
+    {
+        return true;
+    }
+    let words: Vec<_> = message
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.contains(&"unauthenticated")
+        || words.windows(2).any(|pair| {
+            matches!(
+                pair,
+                ["authentication" | "auth" | "login", "required"]
+                    | ["not", "authenticated"]
+                    | ["please", "login"]
+            )
+        })
+        || words.windows(3).any(|phrase| {
+            matches!(
+                phrase,
+                ["please", "log" | "sign", "in"]
+                    | ["not", "logged" | "signed", "in"]
+                    | ["sign" | "log", "in", "required"]
+            )
+        })
+}
+fn spawn_engine(command: &mut tokio::process::Command) -> Result<tokio::process::Child> {
     use std::io::ErrorKind;
-    anyhow::anyhow!(match e.kind() {
-        ErrorKind::NotFound => "HARNESS_UNAVAILABLE",
-        ErrorKind::PermissionDenied => "HARNESS_DENIED",
-        _ => "HARNESS_START_FAILED",
-    })
+    match command.spawn() {
+        Ok(child) => Ok(child),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => bail!("HARNESS_DENIED"),
+        // ENOENT can also mean an interpreter, loader or working directory
+        // is missing. Only report a missing CLI if the program disappeared.
+        Err(e)
+            if e.kind() == ErrorKind::NotFound
+                && !Path::new(command.as_std().get_program()).is_file() =>
+        {
+            bail!("HARNESS_UNAVAILABLE")
+        }
+        Err(_) => bail!("HARNESS_START_FAILED"),
+    }
 }
 
 // Keep partial bytes across select! cancellation. Windows launchers may add

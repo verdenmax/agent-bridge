@@ -625,11 +625,7 @@ impl Task {
         native: Option<&str>,
         options: &mut TurnOptions,
     ) -> Result<(Child, ChildStdin, BufReader<ChildStdout>, Option<String>)> {
-        let mut child = self
-            .command(native, &options.settings)
-            .await?
-            .spawn()
-            .map_err(spawn_error)?;
+        let mut child = spawn_engine(&mut self.command(native, &options.settings).await?)?;
         let mut input = child.stdin.take().context("HARNESS_START_FAILED")?;
         let mut output = BufReader::new(child.stdout.take().context("HARNESS_START_FAILED")?);
         let thread = if self.engine == "codex" {
@@ -1139,6 +1135,9 @@ impl Task {
                                 "NATIVE_REJECTED" => {
                                     "引擎未能完成这一轮，请在原客户端查看错误详情。"
                                 }
+                                "CLAUDE_AUTH_REQUIRED" => {
+                                    "Claude Code 需要登录。请在电脑上登录并核对本轮结果。"
+                                }
                                 "CLAUDE_ID_CHANGED" => {
                                     "Claude Code 返回的会话编号不一致，已停止接收。请先核对原会话。"
                                 }
@@ -1259,6 +1258,7 @@ impl Task {
         let mut interrupt_id = None;
         let mut claude_stop = None;
         let mut claude_ack = false;
+        let mut claude_auth_failed = false;
         let mut claude_mode = options
             .claude_init
             .as_ref()
@@ -1368,7 +1368,7 @@ impl Task {
                                 }
                             }
                             if status == "completed" {
-                                confirm_claude_success(&v)?;
+                                confirm_claude_success(&v, claude_auth_failed)?;
                                 s.settings = settings.clone();
                             }
                             // The native turn is final even if the optional log
@@ -1385,6 +1385,14 @@ impl Task {
                             return Ok(status);
                         }
 
+                        // The SDK can emit a private authentication diagnostic
+                        // as an assistant message. Wait for the final result.
+                        if v["type"] == "assistant" && v["parent_tool_use_id"].is_null() {
+                            claude_auth_failed = v["error"] == "authentication_failed";
+                            if claude_auth_failed {
+                                continue;
+                            }
+                        }
                         if v["type"] == "system" && v["subtype"] == "init" {
                             let init = claude_init_settings(&v);
                             claude_mode = init.permission_mode.clone();
@@ -1620,7 +1628,7 @@ async fn standalone_read<T>(
     let mut command = engine_command(cfg.program("codex").await?);
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW for background reads
-    let mut child = command
+    command
         .args(["app-server", "--listen", "stdio://"])
         .current_dir(cwd)
         .env_remove("BRIDGE_FORWARD_ADDR")
@@ -1629,9 +1637,8 @@ async fn standalone_read<T>(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(spawn_error)?;
+        .kill_on_drop(true);
+    let mut child = spawn_engine(&mut command)?;
     let mut w = child.stdin.take().context("HARNESS_START_FAILED")?;
     let mut r = BufReader::new(child.stdout.take().context("HARNESS_START_FAILED")?);
     let result = async {
@@ -1706,13 +1713,20 @@ fn claude_init_settings(frame: &Value) -> EngineSettings {
     }
 }
 
-fn confirm_claude_success(frame: &Value) -> Result<()> {
+fn confirm_claude_success(frame: &Value, auth_failed: bool) -> Result<()> {
     // A success result can omit is_error. Its absence alone does not
     // establish completion, especially for new or truncated error formats.
     match (frame["subtype"].as_str(), frame.get("is_error")) {
         (Some("success"), None | Some(Value::Bool(false))) => Ok(()),
-        (_, Some(Value::Bool(true))) => bail!("NATIVE_REJECTED"),
-        (Some(kind), _) if kind.starts_with("error_") => bail!("NATIVE_REJECTED"),
+        (kind, error)
+            if error == Some(&Value::Bool(true))
+                || kind.is_some_and(|s| s.starts_with("error_")) =>
+        {
+            if auth_failed || compat::claude_login_result(frame) {
+                bail!("CLAUDE_AUTH_REQUIRED");
+            }
+            bail!("NATIVE_REJECTED")
+        }
         _ => bail!("CLAUDE_RESULT_UNCONFIRMED"),
     }
 }

@@ -60,41 +60,11 @@ fn prompt_failure(error: &Value) -> &'static str {
     if error["code"] == -32601 {
         return "当前 Antigravity 不支持这项请求，请在电脑上检查 agy 版本。";
     }
-    if login_required(error) {
+    if error["message"].as_str().is_some_and(login_required) {
         "Antigravity 需要登录，请在电脑上检查登录状态。"
     } else {
         "Antigravity 未能完成这一轮，请在原客户端查看错误详情。"
     }
-}
-fn login_required(error: &Value) -> bool {
-    // Some servers use -32000 for general failures during a turn. Match
-    // whole words in a short diagnostic prefix ("log index" is unrelated).
-    let message = error["message"]
-        .as_str()
-        .unwrap_or_default()
-        .chars()
-        .take(512)
-        .collect::<String>()
-        .to_ascii_lowercase();
-    let words: Vec<_> = message
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    words.contains(&"unauthenticated")
-        || words.windows(2).any(|pair| {
-            matches!(
-                pair,
-                ["authentication" | "auth" | "login", "required"] | ["not", "authenticated"]
-            )
-        })
-        || words.windows(3).any(|phrase| {
-            matches!(
-                phrase,
-                ["please", "log" | "sign", "in"]
-                    | ["not", "logged" | "signed", "in"]
-                    | ["sign" | "log", "in", "required"]
-            )
-        })
 }
 // Load and resume may omit the requested ID, but both require an object.
 fn check_restore(data: &Value, id: &str) -> Result<()> {
@@ -191,18 +161,18 @@ impl Pipe {
         Ok(Some(v))
     }
     async fn start(cfg: &Config) -> Result<(Self, compat::Acp)> {
-        let mut child = engine_command(cfg.program("antigravity").await?)
-            .args(["acp", "--disable-telemetry"])
-            .env_remove("BRIDGE_FORWARD_ADDR")
-            .env_remove("UPLINK_HOST")
-            .env_remove("UPLINK_PORT")
-            .current_dir(&cfg.project)
-            .kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(spawn_error)?;
+        let mut child = spawn_engine(
+            engine_command(cfg.program("antigravity").await?)
+                .args(["acp", "--disable-telemetry"])
+                .env_remove("BRIDGE_FORWARD_ADDR")
+                .env_remove("UPLINK_HOST")
+                .env_remove("UPLINK_PORT")
+                .current_dir(&cfg.project)
+                .kill_on_drop(true)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null()),
+        )?;
         let mut p = Self {
             input: child.stdin.take().unwrap(),
             out: BufReader::new(child.stdout.take().unwrap()),
@@ -262,7 +232,7 @@ impl Pipe {
             if v["id"] == id {
                 let Some(result) = rpc_result(&v)? else {
                     ensure!(v["error"]["code"] != -32601, "UNSUPPORTED");
-                    if login_required(&v["error"])
+                    if v["error"]["message"].as_str().is_some_and(login_required)
                         || v["error"]["code"] == -32000
                             && matches!(
                                 method,

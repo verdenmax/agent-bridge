@@ -1528,6 +1528,7 @@ impl Host {
                         | "CODEX_EXITED"
                         | "CLAUDE_INIT_FAILED"
                         | "CLAUDE_INIT_TIMEOUT"
+                        | "CLAUDE_AUTH_REQUIRED"
                         | "CLAUDE_UNSUPPORTED_PROTOCOL"
                         | "CLAUDE_INBOX_UNAVAILABLE"
                         | "AGY_MODEL_UNCONFIRMED"

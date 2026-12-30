@@ -117,15 +117,48 @@ pub(super) fn model_revision(rows: &[Value]) -> String {
     digest(serde_json::to_vec(rows).expect("JSON model options"))
 }
 
+// The SDK can end a run with a startup failure even before initialize
+// receives an ACK. Never infer authentication from a normal reply's text.
+pub(super) fn claude_login_result(frame: &Value) -> bool {
+    match frame["subtype"].as_str() {
+        Some("error_during_execution") => match frame["startup_failure_reason"].as_str() {
+            Some(reason) => matches!(reason, "org_signin_ended" | "gateway_signin_required"),
+            None => frame["errors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .filter_map(Value::as_str)
+                .any(login_required),
+        },
+        Some("success") if frame["is_error"] == true => {
+            frame["api_error_status"] == 401
+                || (frame["api_error_status"].is_null()
+                    && frame["result"].as_str().is_some_and(login_required))
+        }
+        _ => false,
+    }
+}
+
 /// Match only the one pending SDK request. Never retain account, MCP or other
 /// private initialization fields. An absent catalog leaves the cold aliases.
 pub(super) fn claude(reply: &Value, id: &str) -> Result<Option<Vec<Value>>> {
+    if reply["type"] == "result" && claude_login_result(reply) {
+        bail!("CLAUDE_AUTH_REQUIRED");
+    }
     let response = &reply["response"];
     ensure!(
-        reply["type"] == "control_response"
-            && response["request_id"] == id
-            && response["subtype"] == "success"
-            && response["response"].is_object(),
+        reply["type"] == "control_response" && response["request_id"] == id,
+        "CLAUDE_UNSUPPORTED_PROTOCOL"
+    );
+    if response["subtype"] == "error" {
+        if response["error"].as_str().is_some_and(login_required) {
+            bail!("CLAUDE_AUTH_REQUIRED");
+        }
+        bail!("CLAUDE_INIT_FAILED");
+    }
+    ensure!(
+        response["subtype"] == "success" && response["response"].is_object(),
         "CLAUDE_UNSUPPORTED_PROTOCOL"
     );
     let Some(models) = response["response"].get("models") else {

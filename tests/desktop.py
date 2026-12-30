@@ -20,8 +20,12 @@ from pathlib import Path
 request=json.loads(sys.stdin.readline())
 assert request["type"]=="control_request" and request["request"]["subtype"]=="initialize"
 mode=Path("sdk-mode").read_text()
-cid="wrong" if mode=="mismatch" else request["request_id"]
+cid="wrong" if mode in ("mismatch","auth-mismatch") else request["request_id"]
 sid=str(uuid.uuid4())
+if mode=="startup-auth":
+    print(json.dumps(dict(type="result",subtype="error_during_execution",is_error=True,
+                          startup_failure_reason="org_signin_ended",errors=["private"])),flush=True)
+    sys.exit()
 if mode=="identity":
     print(json.dumps(dict(type="system",subtype="init",session_id="invalid")),flush=True)
 elif mode=="resume":
@@ -33,9 +37,12 @@ elif mode!="recover":
 choices=[dict(value="sonnet",supportsEffort=True,supportedEffortLevels=["low"]),
          dict(value="opus[1m]",supportedEffortLevels=["low","low","medium","high","xhigh","max"])]
 result=dict(request_id=cid,subtype="success",response=dict(models=choices,account="private"))
+if mode in ("auth","auth-mismatch","network"):
+    reason="Cannot reach login server" if mode=="network" else "Not logged in · Please run /login"
+    result=dict(request_id=cid,subtype="error",error=reason+" private")
 print(json.dumps(dict(type="control_response",response=result)),flush=True)
 if not sys.stdin.readline(): sys.exit()
-if mode in ("identity","mismatch","narrow"):
+if mode in ("identity","mismatch","narrow","auth","auth-mismatch","network"):
     Path("unexpected-turn").touch()
     sys.exit(1)
 if mode=="recover":
@@ -55,6 +62,12 @@ end=dict(type="result",subtype="success")
 if mode!="early":
     reply["session_id"]=end["session_id"]=sid
 if mode=="error":end["subtype"]="error_during_execution"
+if mode=="late-auth":end.update(is_error=True,api_error_status=401,result="private")
+if mode=="late-login":end.update(subtype="error_during_execution",is_error=True,errors=["Login required: private"])
+if mode=="late-sdk":
+    reply.update(error="authentication_failed",message=dict(content="private"))
+    end.update(is_error=True)
+if mode=="early":end["result"]="This is an example of Login required"
 if mode=="future":end["subtype"]="future_result"
 if mode=="malformed":end["is_error"]="false"
 print(json.dumps(reply),flush=True)
@@ -62,12 +75,15 @@ print(json.dumps(end),flush=True)
 """)
     binary.chmod(0o700)
     for case,reason in [("mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),
+                        ("auth-mismatch","CLAUDE_UNSUPPORTED_PROTOCOL"),("network","CLAUDE_INIT_FAILED"),
+                        ("auth","CLAUDE_AUTH_REQUIRED"),("startup-auth","CLAUDE_AUTH_REQUIRED"),
                         ("identity","STALE_BINDING"),("narrow","BAD_EFFORT")]:
         (root/"sdk-mode").write_text(case)
         op=("send",key,"never delivered","--id","sdk-"+case)
         receipt=await b.call(*op)
         assert (receipt["state"],receipt["detail"])==("rejected",reason),receipt
-        assert await b.call(*op)==receipt and not (root/"unexpected-turn").exists()
+        assert await b.call(*op)==receipt==await b.call("status",op[-1])
+        assert "private" not in str(receipt) and not (root/"unexpected-turn").exists()
     history=await b.call("history",key)
     assert not history["events"] and history["model_revision"] and history["model_choice_required"]
     assert not history.get("engine_settings")
@@ -90,7 +106,7 @@ print(json.dumps(end),flush=True)
     assert history["settings"]["model"]=="opus[1m]"
     # A single early init can be the only session evidence. Neither a later
     # frame nor an approval request may move a turn onto another session.
-    for case in ("early","changed","changed-control","error","future","malformed"):
+    for case in ("early","changed","changed-control","error","late-auth","late-login","late-sdk","future","malformed"):
         (root/"sdk-mode").write_text(case)
         fresh=(await b.call("create","--harness","claude","--model","sonnet","--effort","low",
                             "--id","sdk-new-"+case))["session"]
@@ -102,6 +118,9 @@ print(json.dumps(end),flush=True)
         assert row["state"]=="idle" and row["thread_ref"] and "send" in row["actions"]
         assert page["engine_settings"]["permission_mode"]=="plan"
         assert page["stop_reason"]==("completed" if case=="early" else "failed"),page
+        if case.startswith("late-"):
+            assert "Claude Code 需要登录" in str(page) and "private" not in str(page),page
+            assert await b.call("status",op[-1])==receipt
         assert bool(row.get("reply_at"))==(case=="early"),row
         if case.startswith("changed"):
             assert "Synthetic reply" not in str(page) and "会话编号不一致" in str(page)
@@ -1385,6 +1404,29 @@ async def quota_sources(root):
     assert auth["status"]=="sign_in" and "windows" not in auth and "private" not in str(auth),auth
     denied=await read(error=dict(code=403,message="quota denied"))
     assert denied["live_error"]=="forbidden" and "windows" not in denied,denied
+    assert (await read(error=dict(code=-32000,message="Not signed in")))["status"]=="sign_in"
+    # A transport error mentioning the login server is not a login prompt.
+    for name in ("claude","agy"):
+        cli=root/name
+        cli.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+if Path("network").exists():
+    sys.exit("Connection timeout to login server")
+if sys.argv[1:]==["usage","--json"]:
+    print(json.dumps({"error":"请先登录"}))
+    sys.exit(1)
+frame=json.loads(sys.stdin.readline())
+print(json.dumps({"type":"control_response","response":{"request_id":frame["request_id"],
+    "subtype":"error","error":"Login required"}}))
+""")
+        cli.chmod(0o700)
+        env[f"BRIDGE_{name.upper()}_EXE"]=str(cli)
+    for expected in ("sign_in","unavailable"):
+        async with Bridge(env,root,root/"svc") as b:
+            for name in ("claude","antigravity"):
+                assert (await b.call("quota",name))["status"]==expected
+        (root/"network").touch()
     assert not (root/"opened").exists() and not (root/"unexpected-turn").exists()
 
 
@@ -1411,6 +1453,13 @@ async def installation_paths(root):
         assert {k:v.get("path") for k,v in rows.items()}=={k:str(v) for k,v in expected.items()},rows
         assert (await b.call("quota","antigravity"))["status"]=="ok"
         assert (await b.call("probe"))["managed"]
+        # ENOENT while launching an installed script need not mean the CLI
+        # itself disappeared. Distinguish the missing interpreter on both paths.
+        expected["claude"].write_text("#!/missing/bridge-test-interpreter\n")
+        assert (await b.call("quota","claude"))["status"]=="unavailable"
+        task=await b.call("create","--harness","claude","--id","broken-launcher")
+        failed=await b.call("send",task["session"],"synthetic","--id","broken-send")
+        assert failed["detail"]=="HARNESS_START_FAILED",failed
         # npm publishes a text placeholder here until Claude's postinstall succeeds.
         launcher=prefix/"lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
         launcher.parent.mkdir(parents=True)
