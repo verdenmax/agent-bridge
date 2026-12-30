@@ -1275,10 +1275,11 @@ class Device:
         await expect(defaults).to_be_visible()
         await expect(enable).to_be_visible()
 
-    async def settings_grants(self,change_scope,visibility,phone_tag):
+    async def settings_conflict(self):
         page=self.page
         # An open form must follow the connection without losing edits.
         await page.get_by_text("新任务默认设置",exact=True).click()
+        original=await page.locator("#harness").input_value()
         await choose_field(page,"#harness","claude")
         self.list_offline=True
         try:
@@ -1304,13 +1305,22 @@ class Device:
                 await touch_targets(page,".taskReceipt button")
                 await expect(retry).to_be_focused()
                 await expect(retry).to_be_in_viewport()
+                await expect(page.locator("#harness")).to_have_value("claude")
+                await retry.tap()
+                await expect(retry).to_have_count(0)
+                await expect(page.locator("#harness")).to_have_value(original)
+                await expect(page.locator("#startTask")).to_be_disabled()
             finally:
                 await page.set_viewport_size(size)
         finally:
             self.stale_defaults=False
-        await expect(page.locator("#harness")).to_have_value("claude")
+        await choose_field(page,"#harness","claude")
         await page.locator("#dialogBack").click()
         await page.get_by_role("button",name="放弃修改并退出").click()
+
+    async def settings_grants(self,change_scope,visibility,phone_tag):
+        page=self.page
+        await self.settings_conflict()
         await self.offline_settings()
         # These pages use local state. A narrower project grant shouldn't
         # dismiss them or redirect navigation back to the top of settings.
