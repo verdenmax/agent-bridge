@@ -455,7 +455,7 @@ if (row) {
 
 手机原生入口只解析请求并分发。网络请求在现有 Rust 运行时上执行，避免直连与回退的异步状态占用原生调用线程的栈。分发前订阅断开信号，超时后取消对应任务，不把未完成的写操作留在后台。PAIR05 用同一条 512 KiB 的测试线程首次读取设备身份并发起真实配对。
 
-Android 12 及以上在[系统启动页](https://developer.android.com/develop/ui/views/launch/splash-screen)退出时，让 WebView 继续绘制。随包页面载入后，以[可绘制回调](https://developer.android.com/reference/android/webkit/WebView#postVisualStateCallback(long,%20android.webkit.WebView.VisualStateCallback))交接，渲染进程退出或等待达到两秒也释放启动页。切换电脑、前后台切换与网络重试不触发此等待。手机连接页使用设备图标，短横屏优先展示目标和操作提示。
+Android 通过明暗两套主题资源设置启动背景，系统绘制第一帧时就与页面同色。Android 12 及以上在[系统启动页](https://developer.android.com/develop/ui/views/launch/splash-screen)退出时，让 WebView 继续绘制。随包页面载入后，以[可绘制回调](https://developer.android.com/reference/android/webkit/WebView#postVisualStateCallback(long,%20android.webkit.WebView.VisualStateCallback))交接，渲染进程退出或等待达到两秒也释放启动页。切换电脑、前后台切换与网络重试不触发此等待。手机连接页使用设备图标，短横屏优先展示目标和操作提示。
 
 [Android WebView](https://developer.android.com/develop/ui/views/layout/webapps/handle-termination) 或 [iOS WebKit](https://developer.apple.com/documentation/webkit/wknavigationdelegate/webviewwebcontentprocessdidterminate(_:)) 报告页面进程终止时，外壳停止本页采集、朗读和回调，给出原生重开入口。用户确认后重建页面及请求所有者，保留已保存的设备，不回放写入。页面内未保存的草稿可能丢失。模拟器检查时，在隔离应用终止渲染进程，核对提示、手动重开和不重复发送。
 

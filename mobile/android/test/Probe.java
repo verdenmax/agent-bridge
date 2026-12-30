@@ -53,6 +53,11 @@ public final class Probe extends Instrumentation {
                position[1]!=safe.top||window.getHeight()-position[1]-web.getHeight()!=safe.bottom)
                 throw new AssertionError("system bars overlap or duplicate spacing");
             int color=((android.graphics.drawable.ColorDrawable)root.getBackground()).getColor();
+            if(Build.VERSION.SDK_INT>=31){
+                android.util.TypedValue splash=new android.util.TypedValue();
+                if(!app.getTheme().resolveAttribute(android.R.attr.windowSplashScreenBackground,splash,true)||splash.data!=color)
+                    throw new AssertionError("launch background differs from page");
+            }
             String rgb="rgb("+android.graphics.Color.red(color)+", "+android.graphics.Color.green(color)+", "+android.graphics.Color.blue(color)+")";
             if(!JSONObject.quote(rgb).equals(canvas)||app.getWindow().isNavigationBarContrastEnforced())
                 throw new AssertionError("system bar background differs from page");

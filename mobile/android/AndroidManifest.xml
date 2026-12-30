@@ -13,7 +13,7 @@
   <uses-feature android:name="android.hardware.camera" android:required="false"/>
   <application android:hardwareAccelerated="true" android:allowBackup="false" android:usesCleartextTraffic="false"
     android:icon="@drawable/ic_bridge" android:label="Agent Bridge"
-    android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    android:theme="@style/BridgeTheme">
     <service android:name="app.agentbridge.ApprovalService" android:exported="false"
       android:foregroundServiceType="remoteMessaging" android:stopWithTask="false"/>
     <provider android:name="app.agentbridge.UpdateProvider" android:authorities="app.agentbridge.updates"

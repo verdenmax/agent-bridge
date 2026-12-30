@@ -403,7 +403,6 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         boolean night=(getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
             == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        if(night)setTheme(android.R.style.Theme_Material_NoActionBar);
         super.onCreate(state);
         int canvas=night?0xff101010:Color.WHITE;
         systemBars(getWindow(),findViewById(android.R.id.content),canvas);

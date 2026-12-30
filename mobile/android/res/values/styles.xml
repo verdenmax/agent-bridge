@@ -1,0 +1,6 @@
+<resources>
+  <style name="BridgeTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">#ffffff</item>
+    <item name="android:windowSplashScreenBackground">#ffffff</item>
+  </style>
+</resources>
