@@ -4213,6 +4213,7 @@ async def check_quota_preferences(page,phone):
         await read()
         cards=page.locator(".quotaList section")
         await expect(cards).to_have_count(2)
+        two_cards=await page.locator("#modal").bounding_box()
         assert await cards.evaluate_all("rows=>rows.map(r=>r.dataset.harness)")==["antigravity","claude"]
         await expect(page.locator(".quotaList")).not_to_contain_text("正在读取")
         assert sorted(await page.evaluate("probeQuota.reads"))==["antigravity","claude"]
@@ -4235,6 +4236,7 @@ async def check_quota_preferences(page,phone):
         await read()
         await expect(cards).to_have_count(1)
         await expect(cards).to_have_attribute("data-harness","antigravity")
+        assert (await page.locator("#modal").bounding_box())["height"]<two_cards["height"]
         await expect(ring).to_have_attribute("aria-label",re.compile("^Antigravity"))
         assert await page.evaluate("probeQuota.reads")==["antigravity"]
         await page.locator("#close").click()

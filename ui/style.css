@@ -1329,7 +1329,7 @@ body:not(.mobile) #modal.quotaPage::backdrop{background:transparent}
 /* Keep the grant check compact. Reserve space only for enabled cards. */
 .mobile #modal.quotaPage:has(.quotaList section){--card-space:13rem;height:min(46rem,86dvh)}
 #modal.quotaPage:has(.quotaList section:nth-child(2):last-child){height:min(33rem,82dvh)}
-#modal.quotaPage:has(.quotaList section:only-child){height:auto}
+#modal.quotaPage:has(.quotaList section:only-child){height:min(23rem,82dvh)}
 #modal.quotaPage:has(.quotaList section) #dialogBody{flex:1 1 auto}
 /* Let long reports grow their grid rows inside the scrollable body. */
 .quotaList:has(section){min-height:100%;display:grid;grid-auto-rows:minmax(var(--card-space,10rem),auto)}
