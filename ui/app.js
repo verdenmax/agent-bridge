@@ -2056,7 +2056,7 @@ function keepFirstDraft(session,text){
 }
 // Only the client that closed a binding receives the verified history
 // destination. Offer a copy, never guess from a title.
-const closedDrafts=new Map();
+const closedDrafts=new Map(),unlistedCreations=new Map();
 function unviewedDrafts(record,includeReplies=true){
   const items=new Map();
   // Two file batches may both have empty text. Their notices identify
@@ -2096,15 +2096,22 @@ function preserveClosedDrafts(row,history,saved=closedDrafts,read=session=>
   if(items.size)saved.set(session,closed);
 }
 function rememberManagedDrafts(saved,remaining,read){
+  function remember(row){
+    if(row.session!==closing&&!remaining?.has(row.session))preserveClosedDrafts(row,null,saved,read);
+  }
   // A running binding can become idle and close between two reads.
-  for(const row of roster){
-    if(!row.managed||row.session===closing||remaining?.has(row.session))continue;
-    preserveClosedDrafts(row,null,saved,read);
+  for(const row of roster)if(row.managed)remember(row);
+  // A creation receipt can arrive after the binding has already closed.
+  // Only a roster started after that receipt can confirm its absence.
+  for(const [session,row] of unlistedCreations){
+    if(remaining&&row.after>=rosterRead&&!remaining.has(session))continue;
+    remember(row);
+    if(remaining)unlistedCreations.delete(session);
   }
 }
 function observeClosedDrafts(list){
   if(mobile&&(!catalog?.workspace||!catalog.write||computers.sealed()))return;
-  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size)return;
+  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size&&!unlistedCreations.size)return;
   const remaining=new Set(list.map(row=>row.session));
   const before=closedDrafts.size;
   for(const [key,item] of closedDrafts)if(remaining.has(item.session||key))closedDrafts.delete(key);
@@ -2260,7 +2267,7 @@ async function checkReceipt(r,onSettled){
       }
       if(r.creation){
         if(r.accepted){
-          consumeNewCommand(r.creation);
+          confirmCreation(result.detail,r.creation);
           r.createdSession=result.detail;
           keepFirstDraft(result.detail,r.creation.text);
         }else if(r.failed&&!onSettled?.(r))unconfirmed.add(r);
@@ -3487,7 +3494,10 @@ function finishOutgoing(r,late=false){
     syncOutgoing();
   }
 }
-function consumeNewCommand({origin,spec}){
+function confirmCreation(session,{origin,spec,text}){
+  // Keep only draft provenance. This receipt never supplies a writable row.
+  if(text&&!roster.some(row=>row.session===session))
+    unlistedCreations.set(session,{session,engine:spec.harness,title:"新任务",after:activityRead});
   // A first ACP connection can supply negotiated options that were
   // unavailable to the editor. Refresh only the next form.
   if(spec?.harness==="antigravity")invalidateTaskCatalog();
@@ -4301,7 +4311,7 @@ function clearWorkspaceMemory(){
   dispatching.clear();
   singleSession=null;
   railFilter.depth=0;
-  closedDrafts.clear();$("taskCheck").hidden=true;
+  closedDrafts.clear();unlistedCreations.clear();$("taskCheck").hidden=true;
   drafts.clear();draftModels.clear();questionDrafts.clear();refusedAnswers.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
@@ -5464,7 +5474,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(promptTop)prompt.scrollTop=promptTop;
         }
       }
-      consumeNewCommand(attempt.creation);
+      confirmCreation(row.session,attempt.creation);
       if(!open()){
         // Closing the editor stops the automatic first send, even if create succeeded.
         keepFirstDraft(row.session,text);
@@ -6887,6 +6897,7 @@ function confirmDisconnect(row,valid){
       if(linked?.session===session)delete linked.draftSource;
       const history=result.history;
       const matched=history&&history.project===row.project&&threadKey(history)===threadKey(row);
+      unlistedCreations.delete(session);
       preserveClosedDrafts(row,matched&&history);
       if(!matched)updateTaskChecks();
       // A different editor may have replaced the confirmation while we waited.

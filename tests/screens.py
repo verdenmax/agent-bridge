@@ -1004,18 +1004,18 @@ async def check_default_save(pc):
 async def check_creation_recovery(page):
     # A rejection learned after closing the editor must still require detection.
     created,checked=[],[]
-    rejection="HARNESS_UNAVAILABLE"
-    async def refuse(route):
+    result=dict(state="rejected",detail="HARNESS_UNAVAILABLE")
+    async def interrupted(route):
         req=route.request.post_data_json
         if req["op"]=="create":
             created.append(req["id"])
             data=dict(state="unknown",detail="TIMEOUT")
         elif req["op"]=="status" and req["id"] in created:
             checked.append(req["id"])
-            data=dict(state="rejected",detail=rejection)
+            data=result
         else:return await route.fallback()
         await route.fulfill(json=dict(ok=True,data=data))
-    await page.route("**/rpc",refuse)
+    await page.route("**/rpc",interrupted)
     try:
         await page.locator("#new").click()
         await page.locator(".taskOptions summary").click()
@@ -1047,7 +1047,7 @@ async def check_creation_recovery(page):
         await expect(go).to_be_enabled()
         await expect(page.locator("#taskPicker")).to_have_attribute("title",label)
         # Changing the effort cannot make a rejected model valid.
-        rejection="BAD_MODEL"
+        result=dict(state="rejected",detail="BAD_MODEL")
         await reopen()
         await expect(page.locator("#dialogError")).to_contain_text("没有这个模型")
         await page.locator("#taskPicker").click()
@@ -1063,11 +1063,26 @@ async def check_creation_recovery(page):
         assert len(created)==2 and checked==created
         await page.locator("#close").click()
         await page.locator("#taskCheck").click()
-        await page.get_by_role("button",name="丢弃草稿").click()
-        await page.get_by_role("button",name="确认丢弃").click()
-        await expect(page.locator("#taskCheck")).to_be_hidden()
+        async def discard():
+            await page.get_by_role("button",name="丢弃草稿").click()
+            await page.get_by_role("button",name="确认丢弃").click()
+            await expect(page.locator("#taskCheck")).to_be_hidden()
+        await discard()
+        # The other client closed this new task before the first roster saw it.
+        result=dict(state="accepted",detail="closed-before-check")
+        await page.locator("#new").click()
+        await page.locator("#prompt").fill("断开前的首稿")
+        await go.click()
+        await page.locator(".taskReceipt button").click()
+        await expect(page.locator(".taskReceipt")).to_contain_text("消息尚未发送")
+        await page.locator("#close").click()
+        await page.evaluate("refresh({writerCheck:true})")
+        await page.locator("#taskCheck").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_text("断开前的首稿")
+        assert len(created)==3 and checked==created
+        await discard()
     finally:
-        await page.unroute("**/rpc",refuse)
+        await page.unroute("**/rpc",interrupted)
 
 
 async def check_model_labels(page):
