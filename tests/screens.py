@@ -725,7 +725,8 @@ async def check_running_order(page):
 
 async def check_live_pages(pc,append):
     """Keep reading in place both before and after crossing a page boundary."""
-    reading=pc.get_by_text("History line 165",exact=True)
+    reading=pc.get_by_text("History line 206",exact=True)
+    await expect(pc.locator("#messages .bubble")).to_have_count(16)
     async def read_during_append(text):
         await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
         y=(await reading.bounding_box())["y"]
@@ -764,6 +765,10 @@ async def check_live_pages(pc,append):
     await earlier.press("Enter")
     await pc.wait_for_function("()=>document.getElementById('scroll').scrollTop>1000")
     await expect(pc.locator("#previous :focus")).to_be_in_viewport()
+    # The compact initial window must survive watch updates. Older pages
+    # retain the normal size, including the short page at the beginning.
+    await scroll.evaluate("s=>s.scrollTop=0")
+    await expect(scroll.locator(".bubble")).to_have_count(211)
     await scroll.evaluate("s=>s.scrollTop=0")
     await expect(earlier).to_be_hidden()
     assert await scroll.locator(".bubble").all_text_contents()==[history_line(i) for i in range(219)]
@@ -2762,6 +2767,17 @@ async def check_acp_history(b, link, browser):
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("replayed")
         assert not await b.call("list")
+        # Observe real foreground polling through a resume and task switch.
+        # The HTTP connection must be retired even if the host is still quiet.
+        await page.evaluate("""()=>{
+          const send=window.fetch;
+          window.polls={};
+          window.fetch=(url,options)=>{
+            const op=options?.body&&JSON.parse(options.body).op;
+            if(op==="watch"||op==="stream")polls[op]=options.signal;
+            return send(url,options);
+          };
+        }""")
         await page.locator("#text").fill("from-history")
         await page.locator("#send").click()
         await expect(page.locator("#messages")).to_contain_text("used a",timeout=11000)
@@ -2770,7 +2786,9 @@ async def check_acp_history(b, link, browser):
         # checked option still needs an explicit confirmation in that case.
         (root/"acp-startup").write_text("mode-drift-model")
         changed=(await b.call("new"))["session"]
+        await page.evaluate("window.priorPolls=[polls.watch,polls.stream]")
         await page.locator(f'[data-session="{changed}"]:visible').first.click(timeout=10000)
+        assert await page.evaluate("priorPolls.every(signal=>signal?.aborted)")
         await page.locator("#text").fill("check permissions")
         await page.locator("#modelPicker").click()
         await page.locator('#choicePanel [data-model="b"]').click()
@@ -4112,6 +4130,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".steps")).to_have_count(1)
         assert await reader.evaluate("d=>d.clientWidth>=document.querySelector('#scroll').clientWidth-48")
         await reader.locator(".steps>summary").click()
+        # Opening the summary must not build every hidden command body.
+        await expect(reader.locator(".record .toolRecord")).to_have_count(0)
         await reader.locator(".record>summary").first.click()
         record=reader.get_by_text("查看工具记录",exact=True).first
         await record.press("Enter")

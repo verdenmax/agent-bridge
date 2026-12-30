@@ -220,8 +220,8 @@ function native(req,signal){
 window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);};
 let auth;
 const consoleHelp="请重新打开电脑终端打印的完整控制台链接";
-let agentClient=mobile?null:createAgentClient(async body=>{
-  const res=await fetch("/rpc",{method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
+let agentClient=mobile?null:createAgentClient(async (body,signal)=>{
+  const res=await fetch("/rpc",{signal,method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
   // A response can stop after its headers. Neither a missing body nor a
   // gateway failure says anything about task membership or write delivery.
   if(res.status===408||res.status>=500)throw Error("INCOMPLETE_REPLY");
@@ -256,13 +256,17 @@ function sameCodexLog(a,b){
   return a?.engine==="codex"&&b?.engine==="codex"&&a.state==="history"&&b.state==="history"&&
     a.session===b.session&&a.project===b.project&&a.thread_ref&&a.thread_ref===b.thread_ref;
 }
-async function rpc(op,{session,...args}={}){
+async function rpc(op,{session,...args}={},signal){
   if(!agentClient)throw Error("OFFLINE");
   const agent=session===undefined?agentClient:agentClient.session(session);
-  if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args);
+  if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args,signal);
   const row=current,id=version,seenTitle=row?.title;
   async function read(page){
-    const data=await agent.call(op,page);
+    // Desktop ships with its host. Keep the mobile cache and older pages
+    // on their original windows. Watch and transcript must agree on the cut.
+    if(!mobile&&row?.session===session&&row.state==="history"&&row.engine!=="antigravity"&&page.before==null)
+      page={...page,tail_messages:16};
+    const data=await agent.call(op,page,signal);
     // Reconcile before saving. A delayed watch can still deliver new messages
     // with the previous name after the roster has observed a rename.
     const result=op==="watch"?data?.snapshot:data;
@@ -1196,12 +1200,17 @@ function trackTranscript(event){
 $("scroll").onscroll=trackTranscript;
 // Opening a long command can push the last reply below the viewport
 // without changing scrollTop or the scroll container's dimensions.
-$("scroll").addEventListener("toggle",e=>{
-  if(e.target.matches("details"))trackTranscript(e);
-},true);
-$("agentMessages").addEventListener("toggle",e=>{
-  if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
-},true);
+function trackDetails(event){
+  const {target,currentTarget}=event;
+  if(!target.matches("details"))return;
+  // Toggle does not bubble. Populate the first expansion during capture
+  // so both readers measure the final height and retire tail-following.
+  if(target.open)target.materializeTool?.();
+  if(currentTarget===$("scroll"))trackTranscript(event);
+  else if(childReading?.frame.contains(target))childReading.onscroll();
+}
+$("scroll").addEventListener("toggle",trackDetails,true);
+$("agentMessages").addEventListener("toggle",trackDetails,true);
 $("earlier").onclick=()=>loadEarlier();
 let liveAssistant=false,streamReady=false,flowPaused=false,flowReplyTurn,flowRevision=0;
 // Feed removes an assistant item independently of watch publishing its
@@ -1480,7 +1489,7 @@ function projectFiles(){
   return catalog?.files&&withinFileScope(current?.project||catalog.project)&&
     (!current?!!catalog.workspace:catalog.machine||!current.project||current.project===catalog.project);
 }
-async function stream(session,active){
+async function stream(session,active,signal){
   let since,parts=[],revision=flowRevision;
   while(active()){
     if(revision!==flowRevision){revision=flowRevision;since=undefined;parts=[];}
@@ -1492,7 +1501,7 @@ async function stream(session,active){
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
       const priorSettings=liveSettings;
-      const frame=await rpc("stream",{session,since});
+      const frame=await rpc("stream",{session,since},signal);
       if(!active())return;
       if(!has("stream")||revision!==flowRevision)continue;
       const superseded=priorSettings!==liveSettings&&!sameReading(frame,liveSettings);
@@ -2500,6 +2509,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   // The next visit to the same task may reuse its version-checked bytes.
   // Landing, a workspace replacement and a changed file grant purge them.
   messageFiles.reset({keepFiles:!!row});
+  retireReaders();
   const id=++version;
   if(current){
     if((row||browsing)&&catalog?.write!==false)keepAnswers();
@@ -2570,12 +2580,25 @@ let observationRevision=0,rosterInterruptions=0;
 const firstSendKey=()=>[observationRevision,writeRevision,rosterInterruptions].join("/");
 // Replacing a stalled watch need not invalidate the stream, grant or route.
 let watchSequence=0;
+// A stale-result guard cannot release a browser connection. Scope only
+// foreground reads to the view, never commands or receipt recovery.
+let viewReader,watchReader;
+function retireReaders(){
+  watchReader?.abort();
+  viewReader?.abort();
+  watchReader=viewReader=undefined;
+}
+function viewSignal(){
+  if(!mobile)return (viewReader??=new AbortController()).signal;
+}
 function observeSession(row,{initialText="",watchOnly=false}={}){
   const id=version,revision=observationRevision,sequence=++watchSequence;
   const active=()=>id===version&&revision===observationRevision;
-  watch(row.session,()=>sequence===watchSequence&&active(),initialText);
+  watchReader?.abort();
+  if(!mobile)watchReader=new AbortController();
+  watch(row.session,()=>sequence===watchSequence&&active(),initialText,watchReader?.signal);
   if(watchOnly)return;
-  if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active);
+  if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active,viewSignal());
 }
 function clearModelChoice(){
   rejectedSelection=false;
@@ -2635,7 +2658,7 @@ async function models(session,id){
     }
   }
 }
-async function watch(session,active,initialText=""){
+async function watch(session,active,initialText="",signal){
   let since,backoff=900,permission=watchScopeRevision;
   const initialWrite=firstSendKey();
   function releaseDraft(){
@@ -2664,7 +2687,7 @@ async function watch(session,active,initialText=""){
       // Returning to a task can start a read before resolve or status
       // confirms submission. Do not recreate an actionable card from that read.
       const resolving=unconfirmed.size?[...unconfirmed].filter(r=>r.session===session&&r.request):null;
-      const data=await rpc("watch",{session,since:waiting.length||pausedTurn?undefined:since,settled:streamReady||undefined});
+      const data=await rpc("watch",{session,since:waiting.length||pausedTurn?undefined:since,settled:streamReady||undefined},signal);
       if(!active())return;
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
@@ -4638,6 +4661,7 @@ async function boot(){
 // A route change and a return from the background both supersede old reads.
 // Never restart a command or auto-send a first draft on this path.
 function restartObservations(foreground=false){
+  retireReaders();
   ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
@@ -6293,7 +6317,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     paint(false);
     if(opening&&previewAllowed)preview();
     // A new search starts on page one even when the original drawer was deep.
-    if(debounce)timer=setTimeout(()=>load(0,0),220);
+    // Deleting the query restores the full list immediately. Keep the
+    // longer debounce on the phone, where a lookup can cross two networks.
+    if(debounce&&q.value.trim())timer=setTimeout(()=>load(0,0),mobile?220:90);
     else load(0,0);
   }
   q.oninput=()=>reset(true);
@@ -6376,7 +6402,7 @@ async function readTranscript(session,stale){
   for(;;){
     const permission=watchScopeRevision;
     try{
-      const page=await rpc("transcript",{session});
+      const page=await rpc("transcript",{session},viewSignal());
       if(permission===watchScopeRevision||stale())return page;
     }catch(err){
       if(permission===watchScopeRevision||stale())throw err;
@@ -6595,7 +6621,7 @@ async function refreshDesktop(){
     const newerReply=row.reply_at>(snapshot.reply_at||0);
     if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page)return;
     observing=id;observed=snapshot;
-    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
+    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation},viewSignal());
     if(outdated()||snapshot!==observed||!change.snapshot)return;
     watchError="";recovered("watch");snapshot=change.snapshot;
     observeDesktop(row,snapshot);

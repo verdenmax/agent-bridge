@@ -2712,8 +2712,16 @@ function toolCard(event,open,thread=current,previous){
   if(thread.offline)return phone.savedTool(event);
   if(mobile)return phone.tool(event,session,thread,previous);
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
-  if(!previous){box.dataset.id=callKey(event);box.open=open;}
+  if(!previous){box.dataset.id=callKey(event);box.open=open;box.append(bar);}
   const description=describeTool(event);
+  syncToolStatus(box,event,description);
+  // History can contain a full page of folded calls. Materialize the
+  // authorized body on first expansion, then keep its selection and scroll.
+  if(thread.state==="history"&&!box.open&&box.childElementCount===1){
+    box.materializeTool=()=>toolCard(box.toolEvent,true,thread,box);
+    return box;
+  }
+  box.materializeTool=null;
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);
@@ -2723,7 +2731,6 @@ function toolCard(event,open,thread=current,previous){
   if(event.record)parts.push(recordButton(box,session,box));
   else if(parts.length===1)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
-  syncToolStatus(box,event,description);
   return box;
 }
 function toolRecord(session,call,cursor,raw=false){
