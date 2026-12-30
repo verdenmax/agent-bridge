@@ -5092,6 +5092,22 @@ async def offline_history(b,link):
 
 async def directory_return(page,project):
     """Both clients must recover a deep row without replaying unchanged pages."""
+    # Cross the cache budget without making every CI run create 6000 files.
+    await page.evaluate("""()=>{
+      const cache=directoryCache(),options={sort:"name"},all=new Map();
+      for(let i=0;i<6000;i++){
+        const name="item "+i;
+        all.set(name,{name});
+        if(!(all.size%500))cache.put("root",options,{items:[...all.values()],next:name,listing_revision:"v1"});
+      }
+      cache.put("child",options,{items:[...all.values()].slice(0,500)});
+      const saved=cache.get("root",options);
+      if(!saved?.next||saved.next!==saved.items.at(-1).name||saved.items.length>4500)
+        throw Error("lost bounded prefix or continuation");
+      if(!cache.preview("root",{...options,query:"5999"},all).length)throw Error("lost loaded result");
+      cache.put("root",options,{items:[...all.values()],listing_revision:"v2"});
+      if(cache.get("root",options))throw Error("retained cursor across revisions");
+    }""")
     with tempfile.TemporaryDirectory(prefix="000-",dir=project) as path:
         folder=Path(path)
         for i in range(1008):

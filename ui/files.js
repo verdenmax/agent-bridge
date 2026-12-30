@@ -1710,6 +1710,7 @@ function directoryWindow(scroll,list,item,estimate=66){
 // for reads still requires a positive reply for this exact scope and version.
 function directoryCache(){
   const saved=new Map();
+  const capacity=5000,childPage=500;
   const key=(directory,options)=>json([directory,options]);
   const get=(directory,options)=>saved.get(key(directory,options));
   let count=0;
@@ -1738,7 +1739,12 @@ function directoryCache(){
     // Prefer the requested sort's loaded pages over a partial prefix.
     // A complete newer result also tells us which names disappeared.
     const source=(latest?.next&&get(directory,{sort,query:latest.query}))||latest;
-    const items=(source?.items||[...current.values()]).filter(entry=>entry.name.toLowerCase().includes(term));
+    // The visible listing may have grown past the retained prefix. Keep
+    // exposing its matches while a narrower query is in flight.
+    const prefix=source?.next&&current.size>source.items.length&&
+      current.get(source.items[0]?.name)===source.items[0];
+    const records=!source||prefix?[...current.values()]:source.items;
+    const items=records.filter(entry=>entry.name.toLowerCase().includes(term));
     if(sort&&source?.sort!==sort){
       const value=entry=>sort==="name"?0:entry[sort]||0;
       items.sort((a,b)=>Number(b.directory)-Number(a.directory)||value(b)-value(a)||
@@ -1748,10 +1754,15 @@ function directoryCache(){
   }
   return {get,forget,updateSize,preview,put(directory,options,page){
     const id=key(directory,options);
+    // Leave room for one child page. Keep only a real page boundary with
+    // the same revision, never invent a cursor for a sliced array.
+    if(page.items.length>(page.next?capacity-childPage:capacity)){
+      if(!page.listing_revision||saved.get(id)?.listing_revision!==page.listing_revision)drop(id);
+      return;
+    }
     drop(id);
-    if(page.items.length>5000)return;
     saved.set(id,{directory,...options,...page});count+=page.items.length;
-    while(count>5000||saved.size>16)drop(saved.keys().next().value);
+    while(count>capacity||saved.size>16)drop(saved.keys().next().value);
   }};
 }
 
@@ -1945,7 +1956,9 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
     // Entering an already visited child can also be a return, even with
     // no saved scroll position. Never take a cursor from provisional rows.
     const prior=preview();
-    if(visit||prior.length){
+    // A retained prefix may stop well before the original row. Don't put
+    // an unrelated folder under the pointer while its page is loading.
+    if(prior.length&&(!visit?.name||prior.some(entry=>entry.name===visit.name))){
       byName=new Map(prior.map(entry=>[entry.name,entry]));
       // Return to the same visual anchor even if earlier rows wrapped.
       // Wait for confirmation before moving keyboard focus to the row.
