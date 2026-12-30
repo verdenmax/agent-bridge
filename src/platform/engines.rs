@@ -29,7 +29,15 @@ pub(super) const USER_BINS: &[&str] = &[
 // Claude Code's npm tarball ships a text placeholder at this exact location.
 // The postinstall step replaces it with a platform binary, including on Unix.
 fn claude_npm_launcher(path: &Path) -> bool {
-    path.ends_with("@anthropic-ai/claude-code/bin/claude.exe")
+    let mut actual = path.iter().rev();
+    Path::new("@anthropic-ai/claude-code/bin/claude.exe")
+        .iter()
+        .rev()
+        .all(|part| {
+            actual
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(part))
+        })
 }
 
 fn binary_header(path: &Path, windows: bool) -> std::io::Result<bool> {
@@ -191,8 +199,8 @@ impl Engine {
         match path.metadata() {
             Ok(meta) if meta.is_file() => {
                 if (claude_npm_launcher(&path)
-                    || (path.ends_with("claude")
-                        && path.read_link().is_ok_and(|p| claude_npm_launcher(&p))))
+                    || ((source == "configured" || path.ends_with("claude"))
+                        && path.canonicalize().is_ok_and(|p| claude_npm_launcher(&p))))
                     && !binary_header(&path, false).unwrap_or(false)
                 {
                     self.note("wrapper");

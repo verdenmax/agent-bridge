@@ -1417,7 +1417,9 @@ async def installation_paths(root):
         launcher.write_text('echo "not installed"')
         launcher.chmod(0o755)
         expected["claude"].unlink()
-        expected["claude"].symlink_to(launcher)
+        proxy=prefix/"claude-link"
+        proxy.symlink_to(launcher)
+        expected["claude"].symlink_to(proxy)
         assert (await scan(b))["claude"]["status"]=="incomplete"
         launcher.write_bytes(b"\x7fELF fixture")
         assert (await scan(b))["claude"]["path"]==str(expected["claude"])
@@ -1435,11 +1437,19 @@ async def installation_paths(root):
         other.mkdir(parents=True)
         (other/"node").symlink_to(sys.executable)
         assert (await scan(b))["antigravity"]["status"]=="not_found"
+        # The selected version's interpreter must beat an older system Node.
+        (tools/"node").symlink_to(custom/"claude")
+        (root/".nvm/current").symlink_to(node.parent)
+        assert (await b.call("probe"))["managed"]
         if sys.platform=="darwin":
             bundled=root/"Applications/Codex.app/Contents/Resources/codex"
             bundled.parent.mkdir(parents=True)
             expected["codex"].rename(bundled)
             assert (await scan(b))["codex"]["path"]==str(bundled)
+    # A project change should not rebase the owner's chosen executable.
+    async with Bridge(env,root,root/"state",serve_flags=("--agy",".nvm/current/bin/agy")) as b:
+        result=await b.call("create","--harness","antigravity","--project",str(custom),"--id","other-project")
+        assert result["project"]==str(custom),result
     env.update(BRIDGE_CODEX_EXE=str(custom/"claude"),
                BRIDGE_CLAUDE_EXE="relative/claude",BRIDGE_AGY_EXE=str(root/"missing"))
     async with Bridge(env,root,root/"state") as b:

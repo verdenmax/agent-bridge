@@ -1269,11 +1269,12 @@ async fn windows_engine_discovery() {
     assert_eq!(report(&direct).program().unwrap(), nested);
     direct.search.pop();
     assert_eq!(report(&direct).report(false)["selected"], "desktop");
-    // A registered GUI without app.asar is still not a native CLI.
+    // A registered GUI without app.asar is still not a native CLI, even
+    // if the spelling kept by the installer differs from the PATH entry.
     let gui = tmp.path().join("registered");
     create(&gui.join("codex.exe"));
-    direct.search.insert(0, gui.clone());
-    direct.desktop.push(gui);
+    direct.search.insert(0, gui);
+    direct.desktop.push(tmp.path().join("REGISTERED"));
     assert_eq!(report(&direct).program().unwrap(), bundled);
     let cache = InventoryCache::default();
     let initial = dirs.clone();
@@ -1334,6 +1335,24 @@ async fn windows_engine_discovery() {
     );
     std::fs::write(&installed, b"MZ fixture").unwrap();
     assert_eq!(layout.inspect()["claude"].program().unwrap(), installed);
+    // The active npm prefix precedes a stale global installation. Among
+    // PATH entries, the wrapper's payload and a direct vendor bin keep order.
+    let mut active = layout.clone();
+    let alias = bin.join("node_modules/@Anthropic-AI/Claude-Code/bin/claude.exe");
+    active.search.extend([
+        bin.clone(),
+        codex.parent().unwrap().to_owned(),
+        alias.parent().unwrap().to_owned(),
+    ]);
+    create(&alias);
+    let current = active.inspect();
+    assert_eq!(current["codex"].program().unwrap(), nested);
+    assert_eq!(current["claude"].program().unwrap(), installed);
+    std::fs::write(&alias, b"MZ fixture").unwrap();
+    active.search.swap(0, 1);
+    let refreshed = active.inspect();
+    assert_eq!(refreshed["codex"].program().unwrap(), codex);
+    assert_eq!(refreshed["claude"].program().unwrap(), alias);
     let agy = bin.join("agy.exe");
     create(&agy);
     assert_eq!(dirs.inspect()["antigravity"].program().unwrap(), agy);

@@ -2,7 +2,7 @@
 //! Discover Windows installations without running shims or searching a project.
 use super::{Engine, Inventory};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -10,7 +10,10 @@ use std::{
 
 impl Engine {
     fn candidate(&mut self, source: &'static str, path: PathBuf) {
-        if !path.is_absolute()
+        // Keep looking for evidence of other sources, but no later match
+        // of the selected kind can change the choice.
+        if self.selected == Some(source)
+            || !path.is_absolute()
             || !path
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
@@ -72,6 +75,24 @@ pub struct Layout {
     pub desktop: Vec<PathBuf>,
     pub overrides: BTreeMap<&'static str, PathBuf>,
 }
+
+// Compare installer, PATH and package-manager spellings without resolving
+// links or probing directories a second time. Keep the original launch path.
+fn directory_key(dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    let dir = dir
+        .to_str()
+        .map(crate::platform::native_path)
+        .map(Path::new)
+        .unwrap_or(dir);
+    dir.as_os_str().to_ascii_lowercase().into()
+}
+
+enum NpmLocation<'a> {
+    Binary(PathBuf),
+    Prefix(&'a Path),
+}
+
 impl Layout {
     // Some installers only update the next login's PATH. Search the visible
     // commands, not private update caches or other executables beside them.
@@ -118,13 +139,13 @@ impl Layout {
 
     // PATH can contain either the GUI directory or its bundled CLI directory.
     // Registered installs are known even while app.asar is being replaced.
-    fn codex_desktop<'a>(&self, dir: &'a Path) -> Option<&'a Path> {
+    fn codex_desktop<'a>(dir: &'a Path, registered: &BTreeSet<PathBuf>) -> Option<&'a Path> {
         let root = if dir.file_name()?.eq_ignore_ascii_case("resources") {
             dir.parent()?
         } else {
             dir
         };
-        if self.desktop.iter().any(|p| p == root) {
+        if registered.contains(&directory_key(root)) {
             return Some(root);
         }
         (root.join("resources/app.asar").is_file()
@@ -135,6 +156,17 @@ impl Layout {
     }
 
     pub fn inspect(&self) -> Inventory {
+        let registered: BTreeSet<_> = self.desktop.iter().map(|p| directory_key(p)).collect();
+        let prefixes: BTreeSet<_> = self.npm.iter().map(|p| directory_key(p)).collect();
+        let mut seen = BTreeSet::new();
+        let mut distinct = |dir: &&PathBuf| dir.is_absolute() && seen.insert(directory_key(dir));
+        let search: Vec<_> = self
+            .search
+            .iter()
+            .filter(&mut distinct)
+            .map(|dir| (dir, prefixes.contains(&directory_key(dir))))
+            .collect();
+        let extra: Vec<_> = self.npm.iter().filter(distinct).collect();
         super::COMMANDS
             .into_iter()
             .map(|(key, name)| {
@@ -145,17 +177,16 @@ impl Layout {
                     found.candidate("configured", path.clone());
                     return (key, found);
                 }
-                let mut prefixes = self.npm.clone();
-                let mut npm_bins = Vec::new();
+                // Keep PATH order within npm (wrapper and direct vendor bin
+                // alike). An old default prefix must not mask the active one.
+                let mut npm = Vec::new();
                 let mut desktop = Vec::new();
-                for dir in self.search.iter().filter(|d| d.is_absolute()) {
+                for &(dir, known_prefix) in &search {
                     if name == "codex"
-                        && let Some(root) = self.codex_desktop(dir)
+                        && let Some(root) = Self::codex_desktop(dir, &registered)
                     {
                         // app/Codex.exe is the GUI, not the CLI.
-                        if !desktop.contains(&root) {
-                            desktop.push(root);
-                        }
+                        desktop.push(root);
                         continue;
                     }
                     let exe = dir.join(format!("{name}.exe"));
@@ -163,15 +194,16 @@ impl Layout {
                         .components()
                         .any(|c| c.as_os_str().eq_ignore_ascii_case("node_modules"))
                     {
-                        npm_bins.push(exe);
+                        npm.push(NpmLocation::Binary(exe));
                     } else {
                         found.candidate("native", exe);
                     }
-                    if wrapper(dir, name) {
+                    let shim = wrapper(dir, name);
+                    if shim {
                         found.note("wrapper");
-                        if !prefixes.contains(dir) {
-                            prefixes.push(dir.clone());
-                        }
+                    }
+                    if shim || known_prefix {
+                        npm.push(NpmLocation::Prefix(dir));
                     }
                 }
                 for (engine, exe) in &self.native {
@@ -179,13 +211,20 @@ impl Layout {
                         found.candidate("native", exe.clone());
                     }
                 }
-                for exe in npm_bins {
-                    found.candidate("npm", exe);
-                }
-                for prefix in prefixes.iter().filter(|d| d.is_absolute()) {
-                    if !self.search.contains(prefix) && wrapper(prefix, name) {
+                for &prefix in &extra {
+                    if wrapper(prefix, name) {
                         found.note("wrapper");
                     }
+                    npm.push(NpmLocation::Prefix(prefix));
+                }
+                for location in npm {
+                    let prefix = match location {
+                        NpmLocation::Binary(exe) => {
+                            found.candidate("npm", exe);
+                            continue;
+                        }
+                        NpmLocation::Prefix(prefix) => prefix,
+                    };
                     let modules = prefix.join("node_modules");
                     if name == "codex" {
                         codex_npm(&mut found, &modules);
@@ -209,9 +248,11 @@ impl Layout {
                     }
                 }
                 if name == "codex" {
+                    let mut checked = BTreeSet::new();
                     for dir in desktop
                         .into_iter()
                         .chain(self.desktop.iter().map(PathBuf::as_path))
+                        .filter(|dir| checked.insert(directory_key(dir)))
                     {
                         found.note("desktop");
                         found.candidate("desktop", dir.join("resources/codex.exe"));

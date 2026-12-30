@@ -91,6 +91,14 @@ fn dir(var: &str, default: &str) -> PathBuf {
 fn project_config(project: PathBuf, agy: PathBuf) -> Result<Config> {
     let project = platform::canonical_project(&project)?;
     ensure!(project.is_dir(), "BAD_PROJECT");
+    // Resolve an owner-supplied relative CLI once. Selecting a different
+    // task project must never redirect the executable into that project.
+    #[cfg(unix)]
+    let agy = if agy.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+        project.join(agy)
+    } else {
+        agy
+    };
     Ok(Config {
         installations: Default::default(),
         project,

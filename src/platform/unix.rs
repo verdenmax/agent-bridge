@@ -115,18 +115,25 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+fn nvm_bin(bin: &Path) -> bool {
+    bin.parent()
+        .and_then(Path::parent)
+        .is_some_and(|root| root.ends_with("versions/node"))
+        || bin.ends_with(".nvm/current/bin")
+        || engines::absolute_dir("NVM_BIN").as_deref() == Some(bin)
+        || engines::absolute_dir("NVM_DIR").is_some_and(|root| root.join("current/bin") == bin)
+}
+
 pub fn engine_path(program: Option<&Path>) -> OsString {
     let mut dirs = search_dirs();
-    // An npm launcher from nvm may need the matching Node interpreter.
+    // An npm launcher from nvm needs its matching interpreter, even when
+    // another Node appears before this bin in the service's PATH.
     if let Some(bin) = program.and_then(Path::parent)
-        && bin
-            .parent()
-            .and_then(Path::parent)
-            .is_some_and(|root| root.ends_with("versions/node"))
         && bin.is_absolute()
         && std::env::join_paths([bin]).is_ok()
-        && !dirs.iter().any(|d| d == bin)
+        && nvm_bin(bin)
     {
+        dirs.retain(|d| d != bin);
         dirs.insert(0, bin.to_owned());
     }
     std::env::join_paths(dirs).expect("absolute PATH components")

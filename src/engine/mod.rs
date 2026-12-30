@@ -27,18 +27,8 @@ pub struct Config {
     pub installations: std::sync::Arc<crate::platform::Installations>,
 }
 impl Config {
-    fn configured_agy(&self) -> PathBuf {
-        #[cfg(unix)]
-        if self.agy.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
-            return self.project.join(&self.agy);
-        }
-        self.agy.clone()
-    }
     pub async fn engine_report(&self, local: bool) -> Result<Value> {
-        let items = self
-            .installations
-            .read(&self.configured_agy(), None)
-            .await?;
+        let items = self.installations.read(&self.agy, None).await?;
         Ok(Value::Object(
             items
                 .iter()
@@ -47,9 +37,7 @@ impl Config {
         ))
     }
     pub async fn program(&self, name: &str) -> Result<PathBuf> {
-        self.installations
-            .program(&self.configured_agy(), name)
-            .await
+        self.installations.program(&self.agy, name).await
     }
 }
 // All CLI launches, including catalog probes and local joins, get the same
