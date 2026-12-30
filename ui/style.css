@@ -642,6 +642,12 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 /* Keep a complete focus ring even against a clipped list edge. */
 .entry[data-session]:focus-visible{outline-offset:-3px}
 @media(forced-colors:active){
+  /* The system may replace both the button and the SVG fill with black. */
+  :root .badge.codex,:root .harnessChoice:has(option[value="codex"]:checked)::before{
+    forced-color-adjust:none;background:ButtonText;
+    -webkit-mask:var(--harness-icon) center/88% auto no-repeat;
+    mask:var(--harness-icon) center/88% auto no-repeat;
+  }
   .entry[data-session][aria-current=true]{position:relative}
   .entry[data-session][aria-current=true]::before{
     content:"";position:absolute;inset-block:24%;inset-inline-start:5px;

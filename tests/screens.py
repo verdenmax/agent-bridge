@@ -4381,11 +4381,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#send")).to_be_enabled()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # System colors remove the usual border color and focus shadow.
-        await pc.emulate_media(forced_colors="active")
-        for field in ("#filter","#text"):
-            await pc.locator(field).focus()
-            assert await pc.locator(field).evaluate("e=>parseFloat(getComputedStyle(e).outlineWidth)>0"),field
-        await pc.emulate_media(forced_colors="none")
+        for scheme in ("light","dark"):
+            await pc.emulate_media(forced_colors="active",color_scheme=scheme)
+            # A decoded black mark can still disappear against a black button.
+            mark=await links.first.locator(".badge.codex").screenshot()
+            low,high=Image.open(io.BytesIO(mark)).convert("L").getextrema()
+            assert high>low
+            for field in ("#filter","#text"):
+                await pc.locator(field).focus()
+                assert await pc.locator(field).evaluate("e=>parseFloat(getComputedStyle(e).outlineWidth)>0"),field
+        await pc.emulate_media(forced_colors="none",color_scheme="light")
         assert not await b.call("list")
         # Leaving a log while resume is pending must not strand its progress text.
         release_denial=asyncio.Event()
