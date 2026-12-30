@@ -237,7 +237,7 @@ const historyCache=(()=>{
     if(current||local)return !!local;
     if(online)return false;
     const count=heads().length,visible=count>0,copies=!$("savedFileList").hidden;
-    if(!visible&&!copies&&isConnecting())return false;
+    if(isConnecting()&&(state.starting||!visible&&!copies))return false;
     $("empty").hidden=false;
     $("create").hidden=true;
     $("showSessions").hidden=!visible&&!hasTitles(state);
@@ -419,7 +419,13 @@ const historyCache=(()=>{
   }
   function mount(peer){
     detach();
-    const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),known:new Map(),epoch:0,reads:0};
+    const s=state={peer,enabled:computers.offlineReading(peer),hot:new Map(),known:new Map(),epoch:0,reads:0,starting:true};
+    // Give a fast initial roster one chance to win over the offline home.
+    // Explicit drawer visits and confirmed outages can still read immediately.
+    setTimeout(()=>{
+      s.starting=false;
+      if(state===s&&isConnecting()&&!online)refresh();
+    },200);
     loadIndex(s);
   }
   // Only an explicit interrupted forget/opt-out retires received files.

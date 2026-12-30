@@ -120,7 +120,19 @@ const computers=(()=>{
     const generation=cycle;
     removing=forgetId;
     saving=writeBook({entries,active,preferred},paired,progress);
-    if(progress&&!$("shell").hidden)manage({progress});
+    // Keep the existing drawer through a fast save. The outgoing host is
+    // already inert. A slow write still shows its own dismissible status.
+    const dialog=$("modal");
+    let waiting;
+    if(progress&&!$("shell").hidden){
+      if(dialog.matches("[open].navDrawer")){
+        dialog.inert=true;
+        waiting=setTimeout(()=>{
+          dialog.inert=false;
+          if(dialog.open&&page===sheetPage)manage({progress});
+        },140);
+      }else manage({progress});
+    }
     const page=sheetPage;
     try{await saving;recovered("computer");}
     catch(e){
@@ -136,7 +148,10 @@ const computers=(()=>{
         }else if(!editor&&page!==sheetPage&&!$("deviceSaving"))flash(message);
       }
       throw e;
-    }finally{saving=null;removing=null;}
+    }finally{
+      if(waiting){clearTimeout(waiting);dialog.inert=false;}
+      saving=null;removing=null;
+    }
   }
   // A grant can end while a switch or local cleanup is still pending.
   // Detach immediately, but keep pairing disabled until both operations

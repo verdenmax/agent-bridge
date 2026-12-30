@@ -955,6 +955,9 @@ class Device:
         self.disconnect_gate=asyncio.Event()
         try:
             await choices.get_by_text("电脑 · "+first[:6],exact=True).tap()
+            # A slow drawer switch still needs a dismissible status. The
+            # outgoing task must stay locked even after dismissing it.
+            await expect(page.locator("#deviceSaving")).to_have_text("正在切换电脑…")
             await page.locator("#close").click()
             await expect(page.locator("#shell")).to_have_js_property("inert",True)
             self.save_gate.set()

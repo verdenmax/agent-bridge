@@ -5391,9 +5391,13 @@ async def offline_history(b,link):
             await app.wait_for_function("()=>!!snapshot&&!pages.local")
             await expect(text).to_have_value("切换会话前的草稿")
             await app.locator("#switcher").click()
-            await other.click()
+            # Restart while the first read still awaits the phone cache.
+            # Only the new route should send a transcript request.
+            reads=len(requests)
+            await other.evaluate("row=>{row.click();changeRoute({...target})}")
             await expect(app.locator("#messages")).to_contain_text("Another task")
-            await app.wait_for_function("()=>!refreshing")
+            await app.wait_for_function("()=>!!snapshot&&!pages.local&&!refreshing")
+            assert len(requests)==reads+1
             offline=True
             await app.evaluate("refresh()")
             await app.locator("#switcher").click()

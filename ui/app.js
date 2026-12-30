@@ -3045,7 +3045,8 @@ function observeSession(row,{initialText="",watchOnly=false,firstRead}={}){
   if(!mobile)watchReader=firstRead?.controller||new AbortController();
   watchRetry=watchOnly?sequence:undefined;
   watch(row.session,()=>sequence===watchSequence&&active(),initialText,watchReader?.signal,firstRead?.page);
-  if(watchOnly)return;
+  // A route restart will own the stream for this selection.
+  if(watchOnly||firstRead?.restarting)return;
   if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active,viewSignal());
 }
 function clearModelChoice(){
@@ -5146,7 +5147,6 @@ function enter(){
   pairingRequest=null;
   taskReplies.start();
   $("taskFolder").hidden=$("computerFiles").hidden=true;
-  if(mobile&&computers.sealed())banner("正在核实权限…","list");
   $("welcome").hidden=true;$("shell").hidden=false;
   $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
   // The catalog may finish before the first roster. Keep actions gated
@@ -7943,9 +7943,14 @@ function stageTask(row,trigger,open){
       if(!valid()||!restarting&&document.hidden)return opening.cancel();
       const focus=keyboard&&dialogKeys&&(document.activeElement===trigger||document.activeElement===document.body);
       release();
+      opening.restarting=restarting;
       open(opening);
-      selectedVersion=version;
-      if(!restarting&&!mobile&&afterMutation&&!refreshing)refresh({afterMutation});
+      // An old request still waiting on the local cache must not dial
+      // alongside the fresh reader after a restart.
+      if(!restarting){
+        selectedVersion=version;
+        if(!mobile&&afterMutation&&!refreshing)refresh({afterMutation});
+      }
       if(waiting)opening.preview?.();
       if(focus&&!document.hidden)focusTaskReader();
     }
