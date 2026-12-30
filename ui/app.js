@@ -3851,7 +3851,8 @@ function finishOutgoing(r,late=false,lockedChoice){
     // The earlier choice may only return with its own text and authority.
     const choice=draft.pendingChoice;
     const refusedChoice=choice&&rejectsChoice(r.rejection)&&choice.writeAtStart===writeRevision&&
-      choice.grant===catalog?.grant_revision&&catalog?.write!==false;
+      choice.grant===catalog?.grant_revision&&catalog?.write!==false&&
+      (!choice.resumeGrant||catalog&&choice.resumeGrant===grantKey(catalog));
     const origin=choice?.origin;
     const returning=origin&&current?.session===r.session&&current.engine===origin.engine&&
       current.project===origin.project&&sameDraftThread(origin.thread_ref,current);
@@ -3886,8 +3887,7 @@ function finishOutgoing(r,late=false,lockedChoice){
       // An archive can still list the model the resumed engine refused.
       // Reuse the verified live binding, only for this untouched draft.
       if(refused&&choice.binding&&current.state==="history"&&r.draftSource===current.session&&
-         !document.querySelector("dialog[open]")&&attempts.get(r.session)===r&&
-         (!choice.resumeGrant||choice.resumeGrant===grantKey(catalog))){
+         !document.querySelector("dialog[open]")&&attempts.get(r.session)===r){
         // The resume response itself verifies this binding until the first
         // newer roster. A newer list that omits the row always wins.
         const live=roster.find(row=>row.session===r.session)||
@@ -4240,11 +4240,12 @@ async function submit(op,reply){
     if(args.model&&grant===catalog?.grant_revision&&writeAtStart===writeRevision){
       if(!linked&&rejectedModel&&retireOfferedModels(offered))rejectedSelection=true;
       else if(r.outgoing&&(r.check||!sameDraft&&rejectsChoice(r.rejection))){
-        // An explicit model must not silently become the default after a
-        // rejection. Never restore privileges or transfer across a resume.
-        const origin=!linked&&source.state!=="history"&&{session:r.session,engine:source.engine,
-          project:source.project,thread_ref:source.thread_ref||null};
-        if(sameDraft||origin)r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,
+        // Preserve a rejected choice only for the binding that received
+        // this send. After a resume that is the verified live session.
+        const recipient=linked||source;
+        const origin={session:recipient.session,engine:recipient.engine,
+          project:recipient.project,thread_ref:recipient.thread_ref||null};
+        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,
           writeAtStart,grant,origin,binding:linked,listed,resumeGrant};
       }
     }

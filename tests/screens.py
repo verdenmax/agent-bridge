@@ -1218,32 +1218,39 @@ async def check_lost_close(b,link,browser,*,revisit=None):
         await page.get_by_role("button",name="查看已断开任务的草稿").click()
         await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
         assert not await b.call("list")
-        if revisit:return
-
-        # The opposite race: lose the send receipt, then close an empty
-        # task elsewhere. Only a confirmed refusal may restore that text.
-        session=(await b.call("create","--harness","codex","--id","empty-binding"))["session"]
-        await page.reload()
-        await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
-        # A late model refusal belongs to the original binding. Returning
-        # must not silently submit with the default or touch a second draft.
+        if revisit=="before":return
+        # Exercise the same late refusal on an existing task and on the
+        # first message sent to a new binding from the reopened log.
+        if revisit:
+            await page.locator("#close").click()
+            await expect(page.locator("#text")).to_have_value("历史页的新草稿")
+        else:
+            session=(await b.call("create","--harness","codex","--id","empty-binding"))["session"]
+            await page.reload()
+            await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
         other=(await b.call("create","--harness","codex","--id","other-binding"))["session"]
         await page.evaluate("refresh({writerCheck:true})")
         await page.locator("#modelPicker").click()
         await page.locator('[data-model="gpt-5.5"]').click()
         await page.locator("#effortRange").press("End")
         await page.keyboard.press("Escape")
-        entered,reply=asyncio.Event(),asyncio.Event()
+        sent,reply=asyncio.get_running_loop().create_future(),asyncio.Event()
         async def refuse(route):
-            if route.request.post_data_json["op"]!="send":return await route.fallback()
-            entered.set()
+            body=route.request.post_data_json
+            if body["op"]!="send":return await route.fallback()
+            sent.set_result(body)
             await reply.wait()
             await route.fulfill(json=dict(ok=True,data=dict(state="rejected",detail="BAD_MODEL")))
         await page.route("**/rpc",refuse)
         try:
             await page.locator("#text").fill("按指定模型发送")
             await page.locator("#send").click()
-            await asyncio.wait_for(entered.wait(),6)
+            request=await asyncio.wait_for(sent,6)
+            assert request["model"]=="gpt-5.5" and request["effort"]=="xhigh"
+            if revisit:
+                assert request["session"] not in (session,history["session"],other)
+                session=request["session"]
+            else:assert request["session"]==session
             await page.locator(f'#roster [data-session="{other}"]').click()
             await page.locator("#text").fill("另一个任务")
         finally:
@@ -1260,6 +1267,9 @@ async def check_lost_close(b,link,browser,*,revisit=None):
         await expect(page.locator("#send")).to_be_disabled()
         await page.unroute("**/rpc",refuse)
         await b.call("close",other)
+        if revisit:return
+        # Lose the send receipt, then close an empty task elsewhere.
+        # Only a confirmed refusal may restore that text.
         await page.reload()
         await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
         (b.project/"bad-handshake").touch()
