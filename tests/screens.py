@@ -2677,24 +2677,36 @@ async def check_composer(page):
             const previous=$("previous"),partial={role:"assistant",streaming:true,text:"working"};
             const done={...older,position:3,text:"working copy"};
             const show=(...tail)=>draw({before:1,events:[...prior.events,...tail]});
-            resetPages();draw({events:[{...older,position:0,text:"earlier"},...prior.events]});
+            const table=["|A".repeat(20)+"|","|---".repeat(20)+"|","|X".repeat(20)+"|",formula].join("\\n");
+            resetPages();draw({events:[{...older,position:0,text:table},...prior.events]});
             const anchor=$("messages").firstElementChild;
+            const blocks=anchor.querySelectorAll(".markdownTable,.katex-display");
+            for(const block of blocks)block.scrollLeft=40;
             pages.paging=true;
             show(partial);show({...partial,text:"working c"});show(done);
+            if(blocks.length!==2||[...blocks].some(block=>block.scrollLeft!==40))
+              throw Error("paging reset a wide table or equation");
             if(!previous.contains(anchor)||$("messages").childElementCount!==3||
                $("messages").lastElementChild.querySelector(".bubble").textContent!==done.text)
               throw Error("watch partial displaced older history or duplicated the reply");
             // A burst can straddle the next partial. Discard the temporary
             // row immediately, then join only a verified transcript overlap.
             show(done,partial);
-            response={before:1,events:[...prior.events,done,{...done,position:4,text:"published"}]};
+            let publish;
+            response=new Promise(resolve=>publish=resolve);
             const next={...older,position:5,text:"next"};
             draw({before:5,events:[next]});
             if(previous.querySelectorAll(".msg").length!==4)throw Error("froze a temporary reply");
-            await Promise.resolve();
+            // The directory may already have indexed both sides of the gap.
+            await new Promise(requestAnimationFrame);
+            publish({before:1,events:[...prior.events,done,{...done,role:"user",position:4,text:"published"}]});
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
             if(!previous.contains(anchor)||previous.querySelector(".earlier")||
                previous.querySelectorAll(".msg").length!==5||!previous.textContent.includes("published"))
               throw Error("lost the earlier page across a gap");
+            $("outlineButton").click();
+            if(!$("outlinePanel")?.textContent.includes("published"))throw Error("missing prompt after gap fill");
+            conversationNav.back();
             draw({before:5,events:[next,partial]});
             draw({before:5,events:[{...next,text:"rewritten"},partial]});
             if(previous.childElementCount)throw Error("partial hid a rewritten history");

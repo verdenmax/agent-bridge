@@ -1585,12 +1585,12 @@ function readingInteraction(container){
   const picked=selection&&!selection.isCollapsed&&(container.contains(anchorNode)||container.contains(focusNode));
   const refocus=container.contains(focused)?readingRef(focused):null;
   const expanded=container.querySelectorAll(".steps[open] > .activityLog > :last-child");
-  // Moving a note or an open desktop tool to a previous page can also
-  // reset the scroll position inside the block.
+  // Moving a block to an earlier page can reset its inner scroll position,
+  // even when the browser preserved the text selection in a wide table.
   const scrolled=[];
-  for(const block of container.querySelectorAll(".note[open] > pre,.record[open] pre")){
-    const top=block.scrollTop;
-    if(top)scrolled.push([block,top]);
+  for(const block of container.querySelectorAll(".note[open]>pre,.record[open] pre,.markdownTable,.snippet pre,bridge-formula>*")){
+    const {scrollTop:top,scrollLeft:left}=block;
+    if(top||left)scrolled.push({block,top,left});
   }
   if(!picked&&!refocus&&!expanded.length&&!scrolled.length)return;
   function reveal(node){
@@ -1608,7 +1608,10 @@ function readingInteraction(container){
       reveal(anchorNode);reveal(focusNode);
       selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
     }
-    for(const [block,top] of scrolled)if(block.isConnected&&block.scrollTop!==top)block.scrollTop=top;
+    for(const {block,top,left} of scrolled)if(block.isConnected){
+      if(top&&block.scrollTop!==top)block.scrollTop=top;
+      if(left&&block.scrollLeft!==left)block.scrollLeft=left;
+    }
   };
 }
 function frozenRows(events,before,container,prior){
@@ -1693,6 +1696,8 @@ function bridgeGap(before,container){
         // Replacement or truncation: never splice incompatible snapshots.
         resetPages();draw(snapshot);return;
       }
+      // A delayed gap page can land after the directory indexed the live window.
+      conversationNav.sync();
       if(mobile)phone.syncToolSheet([],current);
       if(following)end();
       else if(below)scroll.scrollTop+=scroll.scrollHeight-height;
