@@ -119,8 +119,8 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     if(follow)follow();
   }
   function pressedAnchor(follow){
-    if(!press?.file||press.view!==$("scroll"))return;
-    const restore=readingAnchor([press.file],press.view);
+    if(!press?.target||press.view!==$("scroll"))return;
+    const restore=readingAnchor([press.target],press.view);
     if(!restore)return;
     const held=press;
     // A wheel or PageUp can move the reader without cancelling the pointer.
@@ -134,7 +134,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     if(view!==press?.view)release();
     clearTimeout(press?.timer);
     if(view)press={view,id:e.pointerId,changes:press?.changes||[],
-      file:e.target.closest(".fileOpen,.fileSave,.fileLink")};
+      target:e.target.closest(".fileOpen,.fileSave,.fileLink,.record>.tool,.activityLog .activity")};
   },true);
   document.addEventListener("pointerup",e=>{
     // A busy WebView may paint between pointerup and the native click.
