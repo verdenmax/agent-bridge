@@ -1056,13 +1056,18 @@ function revealDrawerSelection(){
   const body=$("dialogBody"),row=body.querySelector(".entry.selected");
   if(!row)return;
   row.scrollIntoView({block:"nearest"});
-  if(mobile&&drawerVisit)drawerVisit.revealed=body.scrollTop;
+  if(drawerVisit)drawerVisit.revealed={top:body.scrollTop,width:body.clientWidth,height:body.clientHeight};
 }
+// WebKit can adjust scrollTop *before* delivering a viewport resize. Only
+// relinquish the initial selection on a scroll in the original layout.
+$("dialogBody").addEventListener("scroll",({target})=>{
+  const pinned=drawerVisit?.revealed;
+  if(pinned&&Math.abs(pinned.top-target.scrollTop)>2&&!reflowing(target,pinned))delete drawerVisit.revealed;
+},{passive:true});
 function revealTaskControl(pane){
   const field=document.activeElement;
-  // Follow the initially selected task on rotation, never after a manual scroll.
-  if(mobile&&field===$("dialogTitle")&&pane===$("dialogBody")&&$("modal").classList.contains("navDrawer")&&
-     drawerVisit?.revealed===pane.scrollTop)return revealDrawerSelection();
+  if(pane===$("dialogBody")&&drawerVisit?.revealed&&$("modal").classList.contains("navDrawer")&&
+     (field===$("dialogTitle")||field===$("close")))return revealDrawerSelection();
   // In a very short, narrow drawer search scrolls with the results.
   if(pane.contains(field)&&field.matches(".drawerTools input")&&getComputedStyle(field.parentElement).position==="static")
     return field.scrollIntoView({block:"nearest"});
