@@ -1797,6 +1797,7 @@ function controls(){
   attach.disabled=attach.hidden||lock||!!fileCheck||!readable;
   attach.onclick=canUpload?attachmentOptions:()=>browse();
   attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
+  syncFileRemoval();
   const count=!$("attachments").hidden&&selected.length;
   attach.setAttribute("aria-label",attach.title+(count?"，已选 "+count+" 个附件":""));
   const sendable=!waiting&&(history?!issue:liveSendable());
@@ -3031,6 +3032,12 @@ function syncUploadError(r,items){
   if(!item){delete r.failedFile;r.message="";return;}
   r.message=[messageFiles.copyLabel(item)?.folder,r.failedFile.get(item.local)].filter(Boolean).join(" · ");
 }
+function syncFileRemoval(){
+  if(!selected.length)return;
+  const locked=mainDraftBusy(current.session);
+  for(const remove of $("attachments").querySelectorAll(".chip button.quiet"))
+    remove.toggleAttribute("disabled",locked);
+}
 function renderFiles(){
   const tray=$("attachments"),session=current?.session;
   tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing?.files;
@@ -3047,7 +3054,7 @@ function renderFiles(){
     const chip=messageFiles.card(item,true,false,folder,similar.has(file.name));
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
-      if(busy.has(current.session))return;
+      if(!remove.isConnected||remove.disabled)return;
       const index=selected.indexOf(file);
       projectFilesRemoved=false;
       selected=selected.filter(f=>f!==file);
@@ -3680,6 +3687,8 @@ async function submit(op,reply){
       syncPickers(sessionReady(),true);
     }
     dispatching.set(r,saved=>{Object.assign(r,saved);unconfirmed.add(r);});
+    // Only now can the tray distinguish this write from an older receipt.
+    if(reply||op==="interrupt")syncFileRemoval();
     const res=await rpc(op,args);
     if(r.generation!==cycle)return;
     record(r,res);

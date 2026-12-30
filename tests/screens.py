@@ -1707,8 +1707,13 @@ async def check_composer(page):
         if(send.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
           throw Error("answer crossed turns");
         snapshot.active_turn="turn";
-        send.click();send.click();await Promise.resolve();
+        // An independent answer does not own the main draft's attachments.
+        selected.push(new File(["drop"],"drop.txt"));renderFiles();
+        send.click();send.click();
+        $("attachments").lastElementChild.querySelector("button.quiet").click();
+        await Promise.resolve();
         if(calls.length!==1||calls[0].op!=="steer"||calls[0].turn!=="turn"||
+           selected.length!==1||selected[0]!==file||
            calls[0].text!=="「Choose」Second"||calls[0].attachments||$("text").value!=="original"||
            box.querySelector("textarea")?.value!=="Second")throw Error("direct steer or draft isolation");
         box.querySelector(".deferReply").click();
@@ -6286,6 +6291,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await asyncio.wait_for(held_upload.wait(),8)
             assert phone_uploads[-2:]==["明细.txt","plan.md"]
             await expect(app.locator("#outgoing .fileCard")).to_have_count(3)
+            await expect(drafts.locator(".chip button.quiet").last).to_be_disabled()
             # An editor can replace a later input while an earlier file uploads.
             local_note.write_text("本机已更新")
             await app.locator("#outgoing").get_by_label("预览 本机.txt").click()
