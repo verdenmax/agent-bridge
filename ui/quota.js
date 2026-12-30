@@ -9,29 +9,36 @@ const quotaDisplay=(()=>{
   const enabled=()=>order.filter(key=>!disabled.includes(key));
   function read(){
     let saved;
-    try{saved=JSON.parse((ios?window.bridgeQuotaDisplay:localStorage.getItem(storageKey()))||"null");}catch{}
+    try{saved=JSON.parse((ios?window.bridgeQuotaDisplay:localStorage.getItem(storageKey()))||"null");}catch{return false;}
     const known=list=>Array.isArray(list)?list.filter(key=>engines.includes(key)):[];
     order=[...new Set([...known(saved?.order),...engines])];
     disabled=known(saved?.disabled);
     temporary=false;
+    return true;
   }
   function init(refresh){
     changed=refresh;
     read();
     if(!ios)window.addEventListener("storage",e=>{
       if(e.key!==null&&e.key!==storageKey())return;
-      read();reflect();changed();
+      // An inaccessible store must not silently enable a disabled probe.
+      if(!read())return;
+      reflect();changed();
     });
   }
-  function save(){
+  function save(source){
     const value=json({order,disabled}),id=++revision;
-    temporary=false;
-    function failed(){
+    if(source)$("quotaOrder").lastEdit=source;
+    function finish(failed){
       if(id!==revision)return;
-      temporary=true;reflect();
+      temporary=failed;reflect();
     }
-    if(ios)native({action:"quotaDisplay",value}).catch(failed);
-    else try{localStorage.setItem(storageKey(),value);}catch{failed();}
+    if(ios){
+      // Keep a focused retry mounted until the device confirms the write.
+      reflect();changed();
+      return native({action:"quotaDisplay",value}).then(()=>finish(false),()=>finish(true));
+    }
+    try{localStorage.setItem(storageKey(),value);temporary=false;}catch{temporary=true;}
     reflect();changed();
   }
   function summary(){
@@ -42,7 +49,7 @@ const quotaDisplay=(()=>{
     const detail=$("quotaSettings")?.querySelector("small");
     if(detail)detail.textContent=summary();
     const list=$("quotaOrder");
-    if(!list)return;
+    if(!list||!inDialog(list))return;
     const focus=document.activeElement;
     for(const [index,key] of order.entries()){
       const item=list.querySelector('[data-harness="'+key+'"]');
@@ -51,15 +58,28 @@ const quotaDisplay=(()=>{
       item.querySelector(".raise").setAttribute("aria-disabled",String(!index));
       item.querySelector(".lower").setAttribute("aria-disabled",String(index===order.length-1));
     }
-    if(list.contains(focus)&&document.activeElement!==focus)focus.focus({preventScroll:true});
-    $("quotaRetry").hidden=!temporary;
+    // Use the dialog footer so a failed write is visible even above a
+    // landscape keyboard. Return to the edited control when Retry goes away.
+    let retry=$("quotaRetry");
+    if(temporary&&!retry){
+      retry=button("偏好未保存，点击重试","quiet",save,{keepFocus:true});
+      retry.id="quotaRetry";
+      $("dialogError").append(retry);
+    }else if(!temporary&&retry){
+      retry.remove();
+      if(focus===retry)(list.lastEdit||list.querySelector(".quotaToggle")).focus();
+    }
+    if(list.contains(focus)){
+      if(document.activeElement!==focus)focus.focus({preventScroll:true});
+      if(dialogKeys)focus.scrollIntoView({block:"nearest"});
+    }
   }
   function item(key){
     const row=el("div",null,"quotaOption"),name=names[key];
     row.dataset.harness=key;
     const toggle=button("","quotaToggle",()=>{
       disabled=disabled.includes(key)?disabled.filter(k=>k!==key):[...disabled,key];
-      save();
+      save(toggle);
     });
     toggle.setAttribute("role","switch");
     toggle.append(badge(key),el("span",name),el("i",null,"noticeSwitch"));
@@ -69,7 +89,7 @@ const quotaDisplay=(()=>{
         const i=order.indexOf(key),to=i+step;
         if(!order[to])return;
         [order[i],order[to]]=[order[to],order[i]];
-        save();
+        save(action);
         action.scrollIntoView({block:"nearest"});
         $("quotaPosition").textContent=name+" 已移至第 "+(to+1)+" 位";
       });
@@ -88,9 +108,7 @@ const quotaDisplay=(()=>{
       list.id="quotaOrder";
       position.id="quotaPosition";position.setAttribute("role","status");
       list.append(...order.map(item));
-      const retry=button("偏好未保存，点击重试","quiet",save);
-      retry.id="quotaRetry";
-      settingsModal("账户额度",list,position,retry,
+      settingsModal("账户额度",list,position,
         el("p","用箭头调整顺序。关闭后停止查询额度，仍可正常使用引擎。"),
         el("p","圆环跟随当前任务或默认引擎。若未开启对应额度，则显示第一个已开启的引擎。"));
       parentPage(()=>{back();restoreSetting($("quotaSettings"),top);});
@@ -215,6 +233,7 @@ const quota=(()=>{
       const entry=cache.get(row.dataset.harness);
       return entry?.view?.status==="offline"&&(!online||entry.until!==Infinity);
     })){
+      if(list.contains(document.activeElement))list.focus({preventScroll:true});
       list.replaceChildren(el("p",messages.offline,"quotaOffline"));
       return;
     }
@@ -385,9 +404,20 @@ const quota=(()=>{
     const active=quotaDisplay.enabled();
     for(const key of cache.keys())if(!active.includes(key))cache.delete(key);
     const list=document.querySelector("#modal[open].quotaPage .quotaList");
-    if(list){
-      if(!active.length)dismiss();
-      else if(!mobile||catalog)populate(list);
+    // Another tab can reorder or retire the focused card. Never move
+    // keyboard activation to a different engine at the same position.
+    if(!active.length&&(list||document.activeElement.matches(".quotaRing"))){
+      if(list)dismiss();
+      const target=$("modal").matches("[open].navDrawer")?$("disconnect"):sidebar?$("settings"):$("switcher");
+      target.focus({preventScroll:true});
+    }else if(list&&(!mobile||catalog)){
+      const row=document.activeElement.closest(".quotaList section");
+      populate(list);
+      if(row){
+        const retry=visibleCard(row.dataset.harness)?.querySelector(".quotaRefresh");
+        (retry||list).focus({preventScroll:true});
+        if(retry&&dialogKeys)retry.scrollIntoView({block:"nearest"});
+      }
     }
     sync();
   }

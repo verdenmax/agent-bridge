@@ -3794,6 +3794,30 @@ async def check_quota_preferences(page,phone):
     def toggle(name):return choices.get_by_role("switch",name=name,exact=True)
     await settings()
     if phone:await touch_targets(page,"#quotaOrder button")
+    # The retry must be visible without scrolling away from the first switch.
+    size=page.viewport_size
+    retry=page.locator("#quotaRetry")
+    await page.evaluate("""()=>{
+      const write=window.quotaWrite=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){
+        if(key.endsWith(".quotaDisplay"))throw new DOMException("Full","QuotaExceededError");
+        return write.call(this,key,value);
+      };
+    }""")
+    try:
+        await page.set_viewport_size({"width":640,"height":192})
+        await toggle("Codex").press("Enter")
+        await expect(retry).to_be_in_viewport(ratio=.99)
+        await expect(toggle("Codex")).to_be_in_viewport(ratio=.99)
+        await retry.press("Enter")
+        await expect(retry).to_be_focused()
+    finally:
+        await page.evaluate("()=>{Storage.prototype.setItem=quotaWrite;delete window.quotaWrite}")
+        await page.set_viewport_size(size)
+    await retry.press("Enter")
+    await expect(retry).to_be_hidden()
+    await expect(toggle("Codex")).to_be_focused()
+    await toggle("Codex").press("Enter")
     await choices.get_by_role("button",name="上移 Antigravity").click()
     await toggle("Codex").click()
     await page.evaluate("""()=>{
@@ -3841,6 +3865,38 @@ async def check_quota_preferences(page,phone):
         await page.locator("#close").click()
     finally:
         await page.evaluate("rpc=probeQuota.original;delete window.probeQuota")
+    if not phone:
+        # Follow the engine through a storage event, never its row number.
+        async def change(order,disabled):
+            await page.evaluate("""prefs=>{
+              const key="console.quotaDisplay";
+              localStorage.setItem(key,JSON.stringify(prefs));
+              window.dispatchEvent(new StorageEvent("storage",{key}));
+            }""",dict(order=order,disabled=disabled))
+        await ring.click()
+        reload=page.get_by_role("button",name="刷新 Claude Code 额度")
+        await reload.focus()
+        try:
+            await change(["claude"],[])
+            await expect(reload).to_be_focused()
+            await change([],["claude"])
+            await expect(page.locator(".quotaList")).to_be_focused()
+            await change([],["claude","codex","antigravity"])
+            await expect(page.locator("#modal")).to_be_hidden()
+            await expect(page.locator("#settings")).to_be_focused()
+            await page.evaluate("""()=>{
+              const read=Storage.prototype.getItem,key="console.quotaDisplay";
+              try{
+                Storage.prototype.getItem=function(k){
+                  if(k===key)throw Error("Unavailable");
+                  return read.call(this,k);
+                };
+                window.dispatchEvent(new StorageEvent("storage",{key}));
+              }finally{Storage.prototype.getItem=read;}
+            }""")
+            await expect(ring).to_be_hidden()
+        finally:
+            await change([],[])
 
 
 async def check_initial_quota(page,link,delayed):
@@ -9482,10 +9538,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if(!text.includes("剩余 41%")||!text.includes("上次读取")||text.includes("剩余 0%"))
                   throw Error("quota timeout discarded the valid window or revived an expired one");
                 // A cold page with no valid readings gets one explanation.
+                document.querySelector(".quotaRefresh").focus();
                 quota.reset();quota.tick();
                 await new Promise(requestAnimationFrame);
                 if(document.querySelector(".quotaList").textContent!=="暂时连不上电脑")
                   throw Error("duplicate connection errors");
+                if(document.activeElement!==document.querySelector(".quotaList"))
+                  throw Error("lost quota focus after disconnect");
               }finally{rpc=call;Date.now=now;}
               quota.reconnect();
             }""")

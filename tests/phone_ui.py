@@ -92,6 +92,7 @@ class Device:
         self.scan_reply = None
         self.settings_failure = False
         self.notice_read_failure = False
+        self.stale_defaults = False
         self.save_gate = None
         self.save_error = None
         self.watch_gate = None
@@ -117,6 +118,8 @@ class Device:
         if action=="historyCache":return self.history.call(req)
         if action=="fileCache":return self.copies.call(req)
         body=req.get("body",{})
+        if body.get("op")=="configure" and self.stale_defaults:
+            return {"ok":False,"error":"STALE_DEFAULTS"}
         if body.get("scope_only"):self.scope_reads+=1
         if ((body.get("scope_only") and self.scope_offline) or
                 (body.get("op")=="list" and self.list_offline) or
@@ -1251,6 +1254,15 @@ class Device:
         await expect(page.locator("#harness")).to_have_value("claude")
         await page.locator("#dialogBack").click()
         await page.get_by_role("button",name="继续编辑").click()
+        self.stale_defaults=True
+        try:
+            await page.locator("#startTask").press("Enter")
+            retry=page.locator(".taskReceipt button")
+            await expect(retry).to_have_text("重新读取")
+            await expect(retry).to_be_focused()
+            await touch_targets(page,".taskReceipt button")
+        finally:
+            self.stale_defaults=False
         await expect(page.locator("#harness")).to_have_value("claude")
         await page.locator("#dialogBack").click()
         await page.get_by_role("button",name="放弃修改并退出").click()
