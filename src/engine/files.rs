@@ -413,13 +413,23 @@ impl Listing {
     }
 }
 
-pub fn browse(root: &Path, op: &Op, access: &Access) -> Result<Value> {
+// A validated native path stays inside the host. It is never a wire reply.
+pub enum Browse {
+    Data(Value),
+    Reveal(std::path::PathBuf),
+}
+
+pub fn browse(root: &Path, op: &Op, access: &Access) -> Result<Browse> {
     let policy = &access.file_policy;
     access::check_root(root)?;
     check_project(root)?;
     ensure!(policy.describes(root), "DENIED");
     let (path, is_file) = match op {
         Op::Files { folder, .. } => (folder.as_deref().unwrap_or(""), false),
+        Op::RevealFile { path, .. } => {
+            ensure!(access.peer == crate::wire::LOCAL, "DENIED");
+            (path.as_str(), true)
+        }
         Op::ReadFile { path, .. } | Op::FileChunk { path, .. } => (path.as_str(), true),
         _ => bail!("UNSUPPORTED"),
     };
@@ -443,6 +453,18 @@ pub fn browse(root: &Path, op: &Op, access: &Access) -> Result<Value> {
     #[cfg(windows)]
     let file = crate::platform::browse(root, path, is_file, &mut listing).context("DENIED")?;
     if let Some(f) = file {
+        if matches!(op, Op::RevealFile { .. }) {
+            // Reuse the same component, owner and link checks as file_chunk,
+            // without reading contents or applying the transfer size limit.
+            let mut target = root.to_path_buf();
+            target.extend(path.split('/'));
+            ensure!(
+                crate::platform::file_stamp(&f)?
+                    == crate::platform::path_stamp(&target).context("DENIED")?,
+                "FILE_CHANGED"
+            );
+            return Ok(Browse::Reveal(target));
+        }
         if let Op::FileChunk {
             offset,
             version,
@@ -450,18 +472,18 @@ pub fn browse(root: &Path, op: &Op, access: &Access) -> Result<Value> {
             ..
         } = op
         {
-            return project_chunk(f, *offset, version.as_deref(), *length);
+            return project_chunk(f, *offset, version.as_deref(), *length).map(Browse::Data);
         }
         ensure!(f.metadata()?.len() <= PREVIEW as u64, "DENIED");
         let mut data = vec![];
         f.take(PREVIEW as u64 + 1).read_to_end(&mut data)?;
         ensure!(data.len() <= PREVIEW, "DENIED");
-        return content(&data);
+        return content(&data).map(Browse::Data);
     }
     let Op::Files { listing_base, .. } = op else {
         bail!("DENIED");
     };
-    Ok(listing.finish(listing_base.as_deref()))
+    Ok(Browse::Data(listing.finish(listing_base.as_deref())))
 }
 
 #[cfg(unix)]

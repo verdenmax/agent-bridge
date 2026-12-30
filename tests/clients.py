@@ -147,7 +147,7 @@ async def protocol(b, link):
         await local("shutdown", error="DENIED")
         about = await local("about")
         assert about["network"]=="direct" and about["version"].startswith("v") and about["platform"]
-        assert {"check_update","engine_check"} <= (await local("actions")).keys()
+        assert {"check_update","engine_check","reveal_file"} <= (await local("actions")).keys()
         for op in ("check_update","engine_check"):
             await local(op,error="BAD_FIELD",url="https://example.invalid/")
         assert {"codex","claude","antigravity"} == (await local("engine_check")).keys()
@@ -202,6 +202,7 @@ async def protocol(b, link):
             await phone.call(op,error="DENIED")
         path = "records.txt"
         (b.project/path).write_bytes(b"\x1e" * (1 << 20))
+        await phone.call("reveal_file",path=path,error="DENIED")
         for call in (local, phone.call):
             await call("read_file",path=path,error="FRAME_TOO_LARGE")
             page = await call("file_chunk",path=path)

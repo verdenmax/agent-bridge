@@ -150,9 +150,33 @@ async def reply_file_limits(page,project):
             await expect(cards.last.locator(".fileOpen")).to_be_focused()
             await expect(cards.first.locator(".fileSave")).to_be_visible()
             await row.locator(".fileLink").last.press("Shift+F10")
-            await expect(menu.locator("button")).to_have_text(["文件信息","复制路径","引用路径"])
+            phone=await page.evaluate("mobile")
+            label="打开所在文件夹"
+            await expect(menu.locator("button")).to_have_text(
+                ["文件信息","复制路径","引用路径"]+([] if phone else [label]))
             await menu.get_by_text("文件信息",exact=True).click()
             await expect(viewer).to_contain_text("超过 64 MiB")
+            reveal=viewer.get_by_role("button",name=label)
+            if phone:
+                await expect(reveal).to_have_count(0)
+            else:
+                # Substitute only desktop dispatch. A failed launch leaves the
+                # preview in place and must never retry or transfer the file.
+                trace=await page.evaluate_handle("""()=>{
+                  const send=rpc,calls=[];
+                  rpc=async(op,args)=>{
+                    if(op!=="reveal_file")return send(op,args);
+                    calls.push(args);throw Error("FILE_MANAGER_UNAVAILABLE");
+                  };
+                  return ()=>{rpc=send;return calls;};
+                }""")
+                try:
+                    await reveal.click()
+                    await expect(viewer).to_contain_text("无法打开文件管理器")
+                finally:
+                    calls=await trace.evaluate("finish=>finish()")
+                    await trace.dispose()
+                assert calls==[dict(path=path,session=await page.evaluate("current.session"))],calls
             await page.locator("#fileClose").click()
             other.unlink()
             await row.locator(".fileLink").last.click()

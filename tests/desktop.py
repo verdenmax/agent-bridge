@@ -113,6 +113,28 @@ print(json.dumps(end),flush=True)
         await b.call("close",fresh)
 
 
+async def reveal_file(b,root,session):
+    # A real owner dispatch with a directory handler substituted on PATH.
+    opener=root/"bin"/"xdg-open"
+    opener.write_text("""#!/usr/bin/env python3
+import json,sys
+from pathlib import Path
+with (Path.home()/"revealed").open("a") as out:
+    print(json.dumps(sys.argv[1:]),file=out)
+sys.exit(int((Path.home()/"fail-open").exists()))
+""")
+    opener.chmod(0o700)
+    with tempfile.TemporaryDirectory(dir=root,prefix="工作区 ' & ") as directory:
+        target=Path(directory)/"large.txt"
+        with target.open("wb") as f:f.truncate(64*1024*1024+1)
+        path=target.relative_to(root).as_posix()
+        assert await b.call("reveal-file",path,"--session",session)=={"requested":True}
+        (root/"fail-open").touch()
+        request=dict(op="reveal_file",project=str(root),path=path)
+        await b.call("action",stdin=json.dumps(request).encode(),error="FILE_MANAGER_UNAVAILABLE")
+        assert [json.loads(s) for s in (root/"revealed").read_text().splitlines()]==[[directory],[directory]]
+
+
 async def workspace(b,root,session,other,peer,remote):
     # Exercise public owner, agent and paired phone transports using the same operations.
     actions=await b.call("actions")
@@ -167,11 +189,16 @@ async def workspace(b,root,session,other,peer,remote):
     await b.call("scope",peer,"--workspace","--files")
     assert (await remote("files","--folder","manual"))["items"]==[{"name":"readme.md","directory":False}]
     assert (await remote("read-file","manual/readme.md"))["text"]=="project preview"
+    assert catalog["file_policy"]["reveal"] and "reveal" not in (await remote("catalog","--scope-only"))["file_policy"]
+    await remote("reveal-file","manual/readme.md",error="DENIED")
+    if sys.platform.startswith("linux"):
+        await reveal_file(b,root,session)
     from bridge import file_chunks
     await file_chunks(remote,root)
     for path in ["manual/link","manual/.env","manual/alias/readme.md","../anything","/absolute","manual/../manual/readme.md"]:
         await remote("read-file",path,error="DENIED")
         await remote("file-chunk",path,error="DENIED")
+        await b.call("reveal-file",path,error="DENIED")
     # An old project grant must not become a general filesystem selector.
     await remote("file-roots",error="DENIED")
     assert (await remote("read-file","manual/readme.md","--session",session))["text"]=="project preview"

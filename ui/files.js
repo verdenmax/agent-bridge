@@ -410,6 +410,23 @@ const messageFiles=(()=>{
     }
   }
   const zipHeader=b=>b[0]===80&&b[1]===75&&(b[2]===3&&b[3]===4||b[2]===5&&b[3]===6);
+  function fileTarget(f){
+    const selector=f.root?{root:f.root}:f.fileSession&&catalog.file_policy?{session:f.fileSession}:{project:f.project};
+    return {...selector,path:f.path};
+  }
+  const revealLabel="打开所在文件夹",revealing=new Set();
+  const canReveal=f=>!mobile&&catalog?.file_policy?.reveal&&f.path&&!f.local&&inScope(f);
+  async function reveal(f){
+    if(!canReveal(f))return;
+    const args=fileTarget(f),key=json(args);
+    if(revealing.has(key))return;
+    revealing.add(key);
+    try{await rpc("reveal_file",args);}
+    catch(e){
+      if(e.message==="DENIED")throw Error("无法定位文件，请确认文件仍在原位置且有访问权限。");
+      throw e;
+    }finally{revealing.delete(key);}
+  }
   // One version for the entire preview, including member reads after Back.
   // A source outlives a particular view. Each read supplies its own liveness check.
   function byteSource(f){
@@ -417,8 +434,7 @@ const messageFiles=(()=>{
       return fileSnapshots.source(f,(offset,length,version,live,recovery)=>{
         if(!f.path)return attachment(f,offset,live,recovery,length);
         if(!catalog?.files||!f.root&&!catalog.machine&&catalog.project!==f.project&&!!f.project)throw Error("DENIED");
-        const selector=f.root?{root:f.root}:f.fileSession&&catalog.file_policy?{session:f.fileSession}:{project:f.project};
-        return rpc("file_chunk",{...selector,path:f.path,offset,version,length});
+        return rpc("file_chunk",{...fileTarget(f),offset,version,length});
       },zipHeader);
     }
     const total=f.local.size,ranges=new Map();
@@ -994,6 +1010,7 @@ const messageFiles=(()=>{
       let ready=quoteAllowed(f),refresh;
       if(reference)items.push(()=>["paste",mobile&&phone.recording()?"引用路径（转写中）":"引用路径",
         canQuote(f)?()=>quote(f):null]);
+      if(canReveal(f))items.push(["folder",revealLabel,()=>reveal(f)]);
       if(!limited&&!catalog.file_policy?.preview_only){
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
@@ -1143,6 +1160,14 @@ const messageFiles=(()=>{
         try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
         catch(e){if(live()&&e!==staleCopy)clearPathError=report(e.message);}
       },{keepFocus:true}));
+      if(canReveal(f)){
+        let clearError;
+        actions.append(button(revealLabel,"border",async()=>{
+          if(!live())return;
+          clearError?.();
+          try{await reveal(f);}catch(e){if(live())clearError=report(failure(e));}
+        },{keepFocus:true}));
+      }
     }
     async function render(){
       if(f.path&&overLimit(f.size))throw Error("FILE_TOO_LARGE");

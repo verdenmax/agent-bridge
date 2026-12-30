@@ -226,10 +226,18 @@ fn manifest() -> Value {
         "tool_detail":"session call [offset before raw]","watch":"session [since settled event_base]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
         "interrupt":"id session turn","redirect":"id session turn text",
-        "upload":"session name data [offset token finish]","file_roots":"","files":"[session root project folder after sort query]","read_file":"path [session root project]",
-        "file_chunk":"path [session root project offset version length]","attachment":"session id [offset length]",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     });
+    let files = json!({
+        "upload":"session name data [offset token finish]","file_roots":"",
+        "files":"[session root project folder after sort query listing_base]",
+        "read_file":"path [session root project]","reveal_file":"path [session root project]",
+        "file_chunk":"path [session root project offset version length]","attachment":"session id [offset length]"
+    });
+    actions
+        .as_object_mut()
+        .unwrap()
+        .extend(files.as_object().unwrap().clone());
     #[cfg(windows)]
     {
         actions["check_wsl"] = json!("");
