@@ -428,25 +428,36 @@ const messageFiles=(()=>{
   }
   const revealLabel="打开所在文件夹",revealing=new Map(),revealFeedback=new WeakMap();
   const canReveal=f=>!mobile&&catalog?.file_policy?.reveal&&f.path&&!f.local&&inScope(f);
+  const locationError=host=>host===document.body?$("banner"):host===$("modal")?$("dialogError"):
+    host===$("agentDialog")?$("agentError"):host.querySelector(".problem");
+  function clearLocation(host,key){
+    const prior=revealFeedback.get(host);
+    if(!prior||key&&key!==prior.key)return;
+    revealFeedback.delete(host);
+    prior.tip?.remove();
+    const notice=locationError(host);
+    if(!prior.error||notice?.textContent!==prior.error)return;
+    if(host===document.body)recovered("action");
+    else notice.replaceChildren();
+  }
   async function reveal(f,live,host){
     if(!canReveal(f))return;
     // A menu can close long before the file manager answers. Share the
     // dispatch with a preview retry, but let only the latest caller report.
     const args=fileTarget(f),key=json(args),page=sheetPage,turn=version;
-    const prior=revealFeedback.get(host),result={};
-    prior?.tip?.remove();
-    if(prior?.error){
-      if(host===document.body&&$("banner").textContent===prior.error)recovered("action");
-      if(host===$("modal")&&$("dialogError").textContent===prior.error)$("dialogError").textContent="";
-    }
+    clearLocation(host);
+    const result={key},notice=locationError(host),before=notice?.firstChild;
     revealFeedback.set(host,result);
     const current=()=>page===sheetPage&&turn===version&&live()&&revealFeedback.get(host)===result;
     if(!revealing.has(key))revealing.set(key,rpc("reveal_file",args).finally(()=>revealing.delete(key)));
     try{
       await revealing.get(key);
-      if(current())result.tip=flash("已请求电脑打开所在文件夹",host);
-    }catch(e){
       if(!current())return;
+      // A successful preview retry also resolves this file's menu error.
+      if(host===$("fileViewer"))clearLocation(covered.at(-1)||document.body,key);
+      result.tip=flash("已请求电脑打开所在文件夹",host);
+    }catch(e){
+      if(!current()||notice?.firstChild!==before)return;
       const error=e.message==="DENIED"?Error("无法定位文件，请确认文件仍在原位置且有访问权限。"):e;
       result.error=failure(error);
       throw error;
@@ -1358,11 +1369,9 @@ const messageFiles=(()=>{
         catch(e){if(live()&&e!==staleCopy)clearPathError=report(e.message);}
       },{keepFocus:true}));
       if(canReveal(f)){
-        let clearError;
         const revealButton=button(revealLabel,"border",async()=>{
           if(!live())return;
-          clearError?.();
-          try{await reveal(f,live,viewer);}catch(e){if(live())clearError=report(failure(e));}
+          try{await reveal(f,live,viewer);}catch(e){if(live())report(failure(e));}
         },{keepFocus:true});
         guardFileAction(revealButton);
         actions.append(revealButton);

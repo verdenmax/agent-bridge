@@ -1179,6 +1179,7 @@ async function copyText(text,parent,valid=()=>true){
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");
   if(dialog===$("modal")&&$("dialogError").textContent===copyDenied)$("dialogError").textContent="";
+  if(dialog===$("agentDialog")&&$("agentError").textContent===copyDenied)$("agentError").textContent="";
   const attempt=beginCopy(),page=sheetPage;
   function check(){
     const dialog=document.activeElement?.closest("dialog");

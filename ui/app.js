@@ -299,7 +299,7 @@ function button(label,cls,fn,{keepFocus=false,anchor}={}){
     // A menu item disappears at activation. Route its result to the originating view.
     const owner=cycle,source=anchor||b,dialog=source.closest("#modal,#agentDialog");
     const child=dialog===$("agentDialog"),message=source.closest(".messageFooter,.snippet");
-    if(child)$("agentError").textContent="";
+    if(child&&!source.fileReference)$("agentError").textContent="";
     else if(message&&!dialog)recovered("message");
     try{
       const result=fn();
