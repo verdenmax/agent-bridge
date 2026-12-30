@@ -5783,6 +5783,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             const keys=Object.keys(result.installations);
             if(catalogRequest)catalogRequest.projectRead=result;
             const changed=keys.some(key=>json(installed?.[key])!==json(result.installations[key]));
+            // An install change seen here invalidates the other project's
+            // menu too. Fetch it on return, using the existing deferred lookup.
+            if(result.installations.codex&&(installed?.codex?.selected!==result.installations.codex.selected||
+                force&&installationErrors.has("codex"))){
+              if(base)scoped=null;
+              else if(!data.deferred_models?.includes("codex"))
+                data={...data,deferred_models:[...(data.deferred_models||[]),"codex"],harnesses:{...data.harnesses,codex:[]}};
+            }
             quota.recheckInstallations(result.installations,installed);
             installed={...installed,...result.installations};
             if(changed){
