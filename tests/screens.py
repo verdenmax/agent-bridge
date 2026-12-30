@@ -963,6 +963,10 @@ async def check_live_pages(pc,append):
     for viewport in ({"width":650,"height":360},pc.viewport_size):
         await pc.set_viewport_size(viewport)
         await expect(older_target.locator(".bubble")).to_be_in_viewport(ratio=.95)
+        # Scrolling the menu to the reader midpoint must leave its hit area
+        # outside the outline rail even in a narrow desktop window.
+        assert await older_target.locator(".messageMore").evaluate(
+            "b=>b.getBoundingClientRect().right<=$('outlineButton').getBoundingClientRect().left")
     await pc.locator("#jumpBack").click()
     await expect(pc.locator("#jumpWindow")).to_be_hidden()
     await expect(pc.locator("#text")).to_have_value(draft)

@@ -1455,9 +1455,16 @@ function readingAnchor(rows,viewport=$("scroll"),tasks=false,reference=readingRe
       const view=viewport.getBoundingClientRect();
       // Returning from an older page after rotation can put the original
       // line entirely below the new viewport. Only then scale its offset.
-      const y=viewport===$("scroll")&&offset>=view.height&&bounds.height?
-        offset*view.height/bounds.height:offset;
-      viewport.scrollTop+=row.getBoundingClientRect().top-view.top-y;
+      const next=row.getBoundingClientRect();
+      let y=offset;
+      if(viewport===$("scroll")&&bounds.height&&rect.height){
+        if(offset>=view.height)y=offset*view.height/bounds.height;
+        else if(offset+next.height<=0){
+          const fraction=Math.min(1,(bounds.height/2-offset)/rect.height);
+          y=view.height/2-fraction*next.height;
+        }
+      }
+      viewport.scrollTop+=next.top-view.top-y;
       // The saved offset can fall outside a shorter task drawer on return.
       if(tasks&&view.height<bounds.height)row.scrollIntoView({block:"nearest"});
     };
