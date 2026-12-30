@@ -1674,7 +1674,7 @@ function draw(view,settled){
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   // Grouping can temporarily detach the live stack and clamp scrollTop.
   // Measure the individual step before messageNodes moves it.
-  const local=pages.local;
+  const local=pages.local,localFocus=local&&container.contains(document.activeElement);
   const restore=bottom?null:local?readingAnchor(container.children,$("scroll"),false,node=>
     ()=>Array.from(container.children).find(r=>r.readPosition===node.readPosition)||
       Array.from($("previous").children).find(r=>r.readPosition===node.readPosition)):
@@ -1724,6 +1724,8 @@ function draw(view,settled){
   updateRows(container,out);
   joinActivity($("previous").lastElementChild,out[0]);
   restoreInteraction?.();
+  // Do not move focus to a potentially different action in the new snapshot.
+  if(localFocus&&document.activeElement===document.body)$("scroll").focus({preventScroll:true});
   reconcileFlow(events);
   if(mobile)phone.syncToolSheet(events,current);
   if(view===snapshot&&!pages.resuming&&!view.readFailed&&current&&catalog?.write!==false&&questionDrafts.size){
@@ -2001,7 +2003,8 @@ function messageRow(e,thread,status,replies){
   row.setAttribute("aria-label",label);
   if(e.role==="peer")wrap.append(el("div",label,"who"));
   const footer=messageFooter(e,agent);
-  if(thread?.session&&e.text&&!e.followup)messageActions.bind(bubble,footer,()=>e.text,e.truncated);
+  if((thread?.session||thread?.offline)&&e.text&&!e.followup)
+    messageActions.bind(bubble,footer,()=>e.text,e.truncated,thread.savedUntil);
   if(status)footer.prepend(el("span",status));
   const files=messageFiles.cards(e,thread,refs);
   if(files&&!agent)wrap.append(files);

@@ -3331,11 +3331,26 @@ async def offline_history(b,link):
             # A new reply displaces one message from the cached window.
             # Its old first row must remain visible exactly once.
             displaced=await app.locator("#messages .msg .bubble").first.inner_text()
+            # A local selection is independent of the draft and stays put
+            # while the roster reconnects. No write controls until a live read.
+            message_menu=app.locator("#messages .messageMore").last
+            await message_menu.press("Enter")
+            await app.locator("#choicePanel").get_by_text("选择文本",exact=True).click()
+            message_edit=app.locator(".messageEdit")
+            await expect(message_edit).to_have_value(f"Cached message {count-1}.")
+            await message_edit.fill("仅编辑离线摘录")
             with log.open("a") as output:print(message(count),file=output)
             count+=1
             offline=False
             await app.evaluate("refresh()")
+            await app.wait_for_function("()=>online&&!pages.local?.checking")
+            await expect(message_edit).to_have_value("仅编辑离线摘录")
+            await expect(message_edit).to_be_focused()
+            await expect(app.locator("#footer")).to_be_hidden()
+            await app.locator("#close").press("Enter")
+            await app.evaluate("refresh()")
             await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
+            await expect(app.locator("#scroll")).to_be_focused()
             await expect(app.locator("#scroll").get_by_text(displaced,exact=True)).to_have_count(1)
             await expect(app.locator("#previous").get_by_text(displaced,exact=True)).to_be_visible()
             await expect(text).to_have_value("切换会话前的草稿")
@@ -3507,10 +3522,14 @@ async def offline_history(b,link):
             await app.locator("#switcher").click()
             await saved_task.click()
             await expect(app.locator("#messages")).to_contain_text(f"Cached message {count-1}.")
+            await message_menu.press("Enter")
+            await app.locator("#choicePanel").get_by_text("分享",exact=True).click()
+            await expect(app.locator(".sharePreview")).to_have_text(f"Cached message {count-1}.")
             await b.call("revoke",peer)
             offline=False
             await app.evaluate("refresh({verifyScope:true})")
             await expect(app.locator("#welcome")).to_be_visible()
+            await expect(app.locator(".sharePreview")).to_have_count(0)
             await expect(app.locator("#messages")).to_be_empty()
             async with asyncio.timeout(6):
                 while files:await asyncio.sleep(.05)

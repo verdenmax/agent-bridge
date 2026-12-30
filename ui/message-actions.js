@@ -11,8 +11,17 @@ const messageActions=(()=>{
   document.addEventListener("scroll",event=>{
     if(hold&&event.target.contains(hold.target))clearHold();
   },true);
-  function bind(bubble,footer,readText,truncated){
+  // A saved page can expire while its menu, a local copy or speech is open.
+  // A newer live row may be in the same reader. Only retire saved actions.
+  function savedActions(){
+    const menu=$("choicePanel").open&&document.querySelector(".messageMore[aria-expanded=true]");
+    const sheet=$("modal").open&&$("dialogBody").querySelector(".messageEdit,.sharePreview");
+    return [{until:menu?.savedUntil,close:pickers.close},{until:sheet?.savedUntil,close:dismiss},
+      {until:reading?.source.savedUntil,close:stop}].filter(action=>action.until);
+  }
+  function bind(bubble,footer,readText,truncated,savedUntil){
     const more=button("","quiet messageMore",()=>menu());
+    more.savedUntil=savedUntil;
     more.title="消息操作";more.setAttribute("aria-label",more.title);
     more.setAttribute("aria-haspopup","dialog");more.append(icon("more"));footer.append(more);
     function menu(at){
@@ -22,10 +31,10 @@ const messageActions=(()=>{
       const text=readText(),waiting=mobile&&phone.recording();
       const refresh=pickers.actions(more,[[
         ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制",footer);}],
-        ["select","选择文本",()=>edit(text)],
+        ["select","选择文本",()=>edit(text,savedUntil)],
         ()=>reading?.source===more?["stop","停止朗读",stop]:
           mobile&&phone.recording()?["speaker","朗读（转写中）",null]:["speaker","朗读",()=>speak(more,text)],
-        ["share","分享",()=>share(text,truncated),"›"]
+        ["share","分享",()=>share(text,truncated,savedUntil),"›"]
       ]],()=>live(more),"消息操作",null,at);
       if(reading?.source===more)reading.refresh=refresh;
       if(waiting)phone.afterDictation(refresh);
@@ -71,8 +80,9 @@ const messageActions=(()=>{
   }
   // Keep edits local to this one invocation. The clipboard shortcut also
   // works without having to open the system selection toolbar.
-  function edit(text){
+  function edit(text,savedUntil){
     const field=el("textarea",null,"messageEdit");
+    field.savedUntil=savedUntil;
     field.value=text;field.spellcheck=false;
     const original=field.value; // The textarea normalizes CRLF to LF.
     field.rows=Math.max(4,Math.min(14,original.split("\n").length+Math.floor(original.length/24)));
@@ -155,9 +165,10 @@ const messageActions=(()=>{
   function cancelShare(){sharing?.abort();}
   window.addEventListener("pagehide",()=>{stop();cancelShare();});
 
-  function share(text,truncated){
+  function share(text,truncated,savedUntil){
     const intro=el("p",truncated?"仅分享当前可见的这部分文字。":"只包含这条消息，不附带其他对话。");
     const preview=el("pre",text,"sharePreview");
+    preview.savedUntil=savedUntil;
     readingBlock(preview,"待分享的原文");
     const choices=el("div",null,"shareChoices");
     const pdfOnly=mobile&&!fitsBytes(json({action:"shareMessage",format:"image",text}),plainLimit);
@@ -232,5 +243,5 @@ const messageActions=(()=>{
     const link=el("a");link.download="message.png";link.href=URL.createObjectURL(blob);
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }
-  return {bind,bindHold,stop,cancelShare};
+  return {bind,bindHold,stop,cancelShare,savedActions};
 })();

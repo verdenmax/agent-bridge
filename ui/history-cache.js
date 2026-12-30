@@ -243,7 +243,9 @@ const historyCache=(()=>{
   }
   function clearView(stale){
     const saved=pages.local||pages.savedPrefix;
-    if(!saved||stale&&!stale.some(r=>saved.displayed.has(r)))return;
+    if(stale&&!stale.some(r=>saved?.displayed.has(r)))return;
+    for(const action of messageActions.savedActions())action.close();
+    if(!saved)return;
     if(pages.savedPrefix){
       resetPages();
       if(state&&snapshot)draw(snapshot);
@@ -367,7 +369,12 @@ const historyCache=(()=>{
     const visible=[...(pages.local||pages.savedPrefix)?.displayed||[]];
     const expired=visible.filter(r=>!fresh(r));
     if(expired.length)clearView(expired);
-    const oldest=Math.min(...[...s.book.rows,...visible.filter(fresh)].map(r=>r.time+retention-Date.now()));
+    let oldest=Math.min(...[...s.book.rows,...visible.filter(fresh)].map(r=>r.time+retention-Date.now()));
+    // A local editor can outlive its row when a verified snapshot replaces it.
+    for(const {until,close} of messageActions.savedActions()){
+      if(!validTime(until))close();
+      else oldest=Math.min(oldest,until-Date.now());
+    }
     expiry=setTimeout(()=>expire(s),Math.min(left,oldest,3600000));
   }
   document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state)expire(state);});
@@ -791,8 +798,8 @@ const historyCache=(()=>{
     }
     return rows;
   }
-  function offlineThread({engine,session,project}){
-    return {engine,offline:{session,project}};
+  function offlineThread({engine,session,project,time}){
+    return {engine,offline:{session,project},savedUntil:time+retention};
   }
   function present(row,events){
     const local=pages.local={row,events,displayed:new Set(events?[row]:[]),book:state.book,
@@ -887,7 +894,7 @@ const historyCache=(()=>{
   // list. Neither a display alias nor a matching title can choose a writer.
   async function reconnect(list){
     const local=pages.local,s=state;
-    if(!local||current||!online||local.checking||computers.sealed()||!s?.directory||
+    if(!local||current||!online||local.checking||computers.sealed()||messageActions.savedActions().length||!s?.directory||
        s.book!==local.book||local.grant!==s.directory||!validTime(s.until))return;
     const {row}=local,revision=observationRevision;
     const match=r=>same(identity(r),row);
@@ -905,8 +912,8 @@ const historyCache=(()=>{
         local.missing=true;local.retryAt=Date.now()+16000;
         controls();return;
       }
-      // A saved file may have opened while the history lookup was in flight.
-      if(readingOfflineFiles())return;
+      // A saved file or message may have opened while the lookup was in flight.
+      if(readingOfflineFiles()||messageActions.savedActions().length)return;
       const log=verified.state==="history";
       select(log?{...verified,actions:["transcript"]}:verified,{rejoining:true});
       if(log)readHistory();
