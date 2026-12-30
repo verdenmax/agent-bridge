@@ -3511,6 +3511,41 @@ async def check_composer(page):
     }""")
 
 
+async def check_initial_quota(page,link):
+    # No task is open and the saved default is Antigravity. The first list
+    # and its heartbeat must not start Codex while the catalog is unavailable.
+    started,release=asyncio.Event(),asyncio.Event()
+    reads=[]
+    async def delay(route):
+        body=route.request.post_data_json
+        if body["op"]=="quota":reads.append(body["harness"])
+        if body["op"]=="catalog" and not started.is_set():
+            started.set()
+            await release.wait()
+            return await route.abort()
+        await route.fallback()
+    await page.route("**/rpc",delay)
+    ring=page.locator("aside .quotaRing")
+    try:
+        await page.goto(link)
+        await asyncio.wait_for(started.wait(),6)
+        try:
+            await page.wait_for_function("()=>online&&!refreshing&&!current")
+            await expect(ring).to_have_accessible_name("查看账户额度")
+            assert not reads
+        finally:
+            release.set()
+            await page.wait_for_function("()=>!catalogRequest")
+        await page.evaluate("refresh({writerCheck:true})")
+        assert not reads
+        await page.locator("#new").click()
+        await expect(ring).to_have_accessible_name(re.compile("^Antigravity .*61%"))
+        assert reads==["antigravity"]
+    finally:
+        release.set()
+        await page.unroute("**/rpc",delay)
+
+
 async def check_acp_history(b, link, browser):
     # Cold options and an occupied conversation must coexist. Read without
     # attaching, then prove that the first send reaches the restored writer once.
@@ -3525,8 +3560,7 @@ async def check_acp_history(b, link, browser):
     (root/"held").touch()
     page=await browser.new_page()
     try:
-        await page.goto(link)
-        await page.locator("#new").click()
+        await check_initial_quota(page,link)
         await expect(page.locator("#taskModel")).to_have_value("b")
         await expect(page.locator("#startTask")).to_be_enabled()
         # The saved ACP preference needs no Codex CLI. Its first explicit

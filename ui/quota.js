@@ -3,7 +3,9 @@
 // A ring always refers to one harness. Different plans never share a denominator.
 const quota=(()=>{
   const cache=new Map(),buttons=()=>document.querySelectorAll(".quotaRing");
-  const selected=()=>current?.engine||pages.local?.row.engine||catalog?.defaults?.harness||"codex";
+  // The first roster may precede the owner's defaults. Keep a generic
+  // button until a task or a confirmed default identifies the account.
+  const selected=()=>current?.engine||pages.local?.row.engine||catalog?.defaults?.harness;
   const allowed=()=>!mobile||catalog?.machine===true;
   const format=n=>n>0&&n<0.01?"<0.01":n.toLocaleString("zh-CN",{maximumFractionDigits:2});
   const percent=n=>n>0&&n<1?"<1%":n<100&&n>99?">99%":Math.round(n)+"%";
@@ -75,8 +77,9 @@ const quota=(()=>{
     const value=limited?.remaining;
     const text=limited?limited.label+"剩余 "+percent(value):data?.unlimited?"不限量":
       Number.isFinite(data?.credits)?"余额 "+format(data.credits):"查看账户额度";
+    const name=names[selected()];
     for(const b of buttons()){
-      b.title=names[selected()]+" · "+text+(data?.stale?" · 上次读取":"");
+      b.title=(name?name+" · ":"")+text+(data?.stale?" · 上次读取":"");
       b.setAttribute("aria-label",b.title);
       b.classList.toggle("unknown",value===undefined);
       b.classList.toggle("low",value!==undefined&&value<=10);
@@ -86,7 +89,7 @@ const quota=(()=>{
   function sync(){
     const key=selected();
     paint(allowed()?usable(cache.get(key)?.view):null);
-    if(online&&allowed()&&!$("modal").matches("[open].quotaPage")&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
+    if(key&&online&&allowed()&&!$("modal").matches("[open].quotaPage")&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
     // Either scope discovery or the first successful read after an outage
     // can supply the initial grant. Only fill the still-open waiting page.
     const waiting=mobile&&catalog&&document.querySelector("#modal[open].quotaPage .quotaGrant");
@@ -213,7 +216,7 @@ const quota=(()=>{
     if(document.hidden||!allowed())return;
     expire();
     if(!online)return;
-    const panel=document.querySelector("#modal[open].quotaPage");
+    const panel=document.querySelector("#modal[open].quotaPage"),key=selected();
     if(panel){
       const offline=panel.querySelector(".quotaOffline");
       if(offline&&[...cache.values()].every(entry=>entry.until<=Date.now()))populate(offline.parentElement);
@@ -221,7 +224,7 @@ const quota=(()=>{
         const entry=cache.get(node.dataset.harness);
         if(!entry||entry.until<=Date.now())update(node);
       }
-    }else if(!mobile||$("modal").matches("[open].navDrawer"))fetchQuota(selected());
+    }else if(key&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
   }
   function reconnect(){
     // An old read can report a network failure after the roster reconnects.
