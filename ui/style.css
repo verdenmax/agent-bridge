@@ -1357,6 +1357,9 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .mobile .msg .bubble:has(~ .messageFooter .messageMore){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .mobile .messageFooter :is(.messageMore,.copyAnswer){width:48px;height:48px;padding:10px}
 .mobile .messageFooter{gap:2px;margin-top:0}
+/* The floating outline control occupies the last 56px of the reader.
+   Reserve its hit area only on right-aligned action rows. */
+.mobile #scroll .me .messageFooter{padding-right:calc(56px - var(--gutter))}
 #choicePanel[aria-label="消息操作"]{width:min(224px,100vw - 32px);padding:4px;border-radius:18px}
 #choicePanel[aria-label="消息操作"] .actionRow{min-height:48px;font-size:16px;padding-inline:14px}
 #choicePanel[aria-label="消息操作"] .actionRow+.actionRow{position:relative}

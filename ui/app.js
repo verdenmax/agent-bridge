@@ -272,10 +272,9 @@ async function rpc(op,{session,...args}={},signal){
     const result=op==="watch"?data?.snapshot:data;
     if(result&&id===version&&row?.session===session&&current?.title&&current.title!==seenTitle&&
       (sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current))){
-      // With three distinct names, the delayed reply may itself be newest.
-      // Its cursor cannot confirm the name we keep for this paint. Read a
-      // fresh snapshot on the next regular poll, without replaying a write.
-      if(result.name&&result.name!==seenTitle&&result.name!==current.title){
+      // The user may even have restored the original name. Do not let
+      // a conflicting cursor certify the title we keep for this paint.
+      if(result.name&&result.name!==current.title){
         delete result.observation;
         if(op==="watch")delete data.cursor;
       }
@@ -7246,7 +7245,7 @@ function historyTitleRead(){
 function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
   // The running section can show authorized logs outside the history page.
   // Include their titles without counting them toward index completeness.
-  const directory=mobile&&page.desktop_tasks?.length?fetched.concat(page.desktop_tasks):fetched;
+  const directory=page.desktop_tasks?.length?fetched.concat(page.desktop_tasks):fetched;
   // A delayed history page still supplies the requested rows, but a newer
   // activity check may already have changed which threads are writable.
   if(read<appliedActivity){
@@ -7262,12 +7261,20 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
   if(current?.state==="history"){
     const log=fetched.find(item=>item.session===current.session);
     if(log)current.reply_at=log.reply_at;
-    if(seen?.row===current&&log?.title&&sameCodexLog(log,current)&&!seen.stale()){
-      if(current.title&&current.title!==seen.title)log.title=current.title;
-      else if(log.title!==current.title){
-        current.title=log.title;
-        if(snapshot?.name)snapshot.name=log.title;
-        header();
+    if(seen?.row===current&&!seen.stale()){
+      // A running log can appear twice, or only in desktop_tasks.
+      const copies=directory.filter(item=>sameCodexLog(item,current));
+      const title=copies.find(item=>item.title)?.title;
+      if(title){
+        if((!current.title||current.title===seen.title)&&title!==current.title){
+          current.title=title;
+          if(snapshot?.name)snapshot.name=title;
+          // Restoring the previous title can also restore its old cursor.
+          // Re-read once without invalidating the draft's write proof.
+          if(historyContent)historyContent.recheckTitle=true;
+          header();
+        }
+        for(const copy of copies)copy.title=current.title;
       }
     }
   }
@@ -7391,7 +7398,8 @@ async function refreshReader(row,due,outdated){
     const attentive=row.engine==="antigravity"&&performance.now()<writerInterest;
     if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!snapshot.writer_busy&&!attentive&&!due)return;
     observing=read;
-    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation,...logWindow(row)},viewSignal());
+    const cursor=watchError||historyContent?.recheckTitle?undefined:observed.observation;
+    const change=await rpc("watch",{session:row.session,since:cursor,...logWindow(row)},viewSignal());
     if(observing!==read||outdated()||snapshot!==observed||!change.snapshot)return;
     publishHistory(row,change.snapshot);controls();
   }catch(err){

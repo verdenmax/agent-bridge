@@ -960,6 +960,12 @@ async def check_live_pages(pc,append):
     await pc.locator("#jumpNext").click()
     older_target=pc.locator("#jumpWindow .jumpTarget")
     await expect(older_target).to_contain_text(history_line(136))
+    # Explicit positioning has priority even in the tail-following band.
+    assert await older_target.evaluate("""row=>{
+      const state={};
+      rememberReading($("jumpWindow"),state,true);
+      return !state.following&&state.anchor?.row===row;
+    }""")
     for viewport in ({"width":650,"height":360},pc.viewport_size):
         await pc.set_viewport_size(viewport)
         await expect(older_target.locator(".bubble")).to_be_in_viewport(ratio=.95)
@@ -3401,7 +3407,8 @@ async def check_composer(page):
             !$("draftError").textContent.includes("已归档"))throw Error("stale name or hidden archive notice");
           // An open log is updated in place, even if the delayed read comes
           // from the same object as the newer entry in the library.
-          current={...idle,title:"初始名称",state:"history",thread_ref:"history-native"};
+          // A rename back can match both the original name and its cursor.
+          current={...idle,title:"旧名称",state:"history",thread_ref:"history-native"};
           const delayed=rpc("watch",{session:id});
           current.title="历史新名称";
           const late=(await delayed).snapshot;
@@ -4593,7 +4600,8 @@ async def offline_history(b,link):
             # A local selection is independent of the draft and stays put
             # while the roster reconnects. No write controls until a live read.
             message_menu=app.locator("#messages .messageMore").last
-            await message_menu.press("Enter")
+            # Tap the side nearest the floating outline, not a keyboard shortcut.
+            await message_menu.tap(position={"x":39,"y":24})
             await app.locator("#choicePanel").get_by_text("选择文本",exact=True).click()
             message_edit=app.locator(".messageEdit")
             await expect(message_edit).to_have_value(f"Cached message {count-1}.")

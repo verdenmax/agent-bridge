@@ -434,16 +434,20 @@ const conversationNav=(()=>{
     if(visit){visit.saved.clear();visit.reading=null;}
   }
   const jumpInset=.2;
+  let jumpLocked=false;
   // Preserve a jump through rotation only while the row remains where we
   // placed it. Once the reader scrolls, the usual paragraph anchor wins.
-  function jumpAnchor(reader,bounds){
-    if(!highlight||!reader.contains(highlight))return;
-    const delta=highlight.getBoundingClientRect().top-bounds.top-reader.clientHeight*jumpInset;
-    if(Math.abs(delta)<2)return {row:highlight,offset:0,align:jumpInset};
+  function jumpAnchor(reader){
+    if(!jumpLocked||!highlight||!reader.contains(highlight))return;
+    const delta=highlight.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight*jumpInset;
+    // The first and last entries may not have enough room for the inset.
+    const position=Math.max(0,Math.min(reader.scrollTop+delta,reader.scrollHeight-reader.clientHeight));
+    if(Math.abs(position-reader.scrollTop)<2)return {row:highlight,offset:0,align:jumpInset};
+    jumpLocked=false;
   }
   function mark(node,reader){
     highlight?.classList.remove("jumpTarget");
-    highlight=node;node.classList.add("jumpTarget");
+    highlight=node;jumpLocked=true;node.classList.add("jumpTarget");
     reader.scrollTop+=node.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight*jumpInset;
     node.tabIndex=-1;node.focus({preventScroll:true});
     if(reader===root)trackTranscript();

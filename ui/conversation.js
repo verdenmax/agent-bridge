@@ -1242,10 +1242,11 @@ function rememberReading(view,state,following){
   const {clientWidth:width,clientHeight:height,scrollTop:top}=view;
   Object.assign(state,{width,height,top,following});
   rememberSelection(view,state);
+  // An explicit jump can land inside the tail-following threshold.
+  const jump=conversationNav.jumpAnchor(view);
+  if(jump){state.anchor=jump;state.following=false;return;}
   if(following){state.anchor=null;return;}
   const bounds=view.getBoundingClientRect(),y=bounds.top+height/2;
-  const jump=conversationNav.jumpAnchor(view,bounds);
-  if(jump){state.anchor=jump;return;}
   if(state.anchor?.align!=null)state.anchor=null;
   const x=bounds.left+width/2;
   for(const dy of [0,-24,24]){
