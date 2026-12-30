@@ -885,9 +885,9 @@ const messageFiles=(()=>{
     // or complex scripts, and keep a marked line inside one element.
     function write(node,from,to){
       if(from===to)return;
-      const value=text.slice(from,to);
-      if(value.length<=65536||/[^ -~\n]/.test(value))return node.append(value);
-      for(let i=0;i<value.length;i+=8192)node.append(value.slice(i,i+8192));
+      const value=text.slice(from,to),run=8192;
+      if(value.length<=run||/[^ -~\n]/.test(value))return node.append(value);
+      for(let i=0;i<value.length;i+=run)node.append(value.slice(i,i+run));
     }
     const focus=found&&el("mark");
     if(focus)write(focus,start,end);
@@ -898,7 +898,7 @@ const messageFiles=(()=>{
     }
     // Keep complete, selectable source text, but only lay out nearby lines.
     // Group only on line boundaries, retaining blank lines and the target mark.
-    if(text.length>65536&&CSS.supports("contain-intrinsic-block-size","auto 1lh")){
+    if(text.length>65536&&text.includes("\n")&&CSS.supports("contain-intrinsic-block-size","auto 1lh")){
       const group=Math.max(128,Math.ceil(text.length/4096));
       for(let from=0,to=0;from<text.length;from=to){
         let lines=0;

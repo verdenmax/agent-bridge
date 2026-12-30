@@ -450,6 +450,7 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .savedTool>summary{color:var(--muted);display:list-item;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:48px;cursor:pointer}
 .savedTool .callBox{margin-top:0}
 .mobile .queryLink{display:block;width:calc(100% - 48px);text-decoration:underline;text-underline-offset:3px;padding:4px 0 13px 14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+#scroll .record :is(.callMeta summary,.toolRecord){scroll-margin-bottom:44px}
 .callMeta{margin-top:16px}.callMeta summary{color:var(--muted);font-size:14px}
 @media(prefers-color-scheme:dark){
   .mobile{
