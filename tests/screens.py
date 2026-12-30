@@ -6188,8 +6188,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # A receipt proves a grant even while polling and phone storage are pending.
         await expect(pc.locator("#dialogTitle")).to_have_text("电脑已授权")
         await expect(pc.locator("#dialogBody")).to_contain_text(phone_tag)
-        await expect(pc.get_by_text("查看设备",exact=True)).to_be_visible()
-        await pc.get_by_text("完成",exact=True).click()
+        await expect(pc.get_by_text("完成",exact=True)).to_be_visible()
+        await pc.get_by_text("查看设备",exact=True).click()
+        permission=pc.locator(".grantRow").filter(has_text=phone_tag).get_by_role("button",name=re.compile("^权限"))
+        await expect(permission).to_be_focused()
+        await expect(permission).to_be_in_viewport()
+        await pc.locator("#close").click()
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
         # The initial watch can change the menu or bring a pending decision.

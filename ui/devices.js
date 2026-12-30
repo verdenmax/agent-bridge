@@ -680,6 +680,12 @@ const phoneAccess=(()=>{
         for(const b of [edit,revoke])b.setAttribute("aria-label",b.textContent+" · 手机 "+r.peer.slice(0,8));
         row.append(info,edit,revoke);return row;
       });
+      // A post-pairing link names a device, not a list position. A grant
+      // that expired during the read must never focus a different phone.
+      if(restore&&!target&&restore.index===undefined){
+        $("dialogError").textContent=phoneLabel(restore.peer)+" 不在已授权设备列表中，请核对配对结果。";
+        restore=null;
+      }
       if(lines.length){
         if(notice?.approved&&target){
           const granted=el("p",notice.note,"settingNote");
@@ -691,6 +697,9 @@ const phoneAccess=(()=>{
           // non-destructive editor rather than a different revoke button.
           target??=lines[Math.min(restore.index,lines.length-1)].querySelector(".quiet");
           restoreSetting(target,restore.top);
+          const row=target.closest(".grantRow");
+          if(restore.index===undefined&&row.offsetHeight<=$("dialogBody").clientHeight)
+            row.scrollIntoView({block:"nearest"});
         }
       }else{
         const pair=button("全局配对手机","primary wide",()=>start(true,devices));
@@ -710,10 +719,11 @@ const phoneAccess=(()=>{
     modal(...content);
     if(back)parentPage(()=>{cancel();back();});
   }
+  const pairedTarget=peer=>({peer,action:"edit",top:0});
   function checkPairedDevice(peer,back){
     ticket=null;
     pairingPage(back,"请核对配对结果",el("p",phoneLabel(peer)+" 的授权可能已生效。请先在「已配对设备」核对权限，必要时撤销。"),
-      button("查看设备","primary wide",devices));
+      button("查看设备","primary wide",()=>devices("",pairedTarget(peer))));
   }
   function pairingError(error,machine,back){
     // Confirmation may consume the ticket even on refusal. Retire polling
@@ -791,13 +801,19 @@ const phoneAccess=(()=>{
       const machine=workspace.checked&&scope.value==="*";
       const project=workspace.checked&&!machine?scope.value:undefined;
       q.confirming=form.disabled=true;
+      q.connection.textContent="";
+      confirm.textContent="正在确认配对…";
       const request=confirmGrant({machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,
         files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,
         persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)},code);
       confirming.add(request);
       let outcome;
       try{outcome=await request;}
-      finally{confirming.delete(request);q.confirming=form.disabled=false;}
+      finally{
+        confirming.delete(request);
+        q.confirming=form.disabled=false;
+        confirm.textContent="确认连接";
+      }
       const {grant,error,waiting}=outcome;
       if(ticket!==q||!inDialog(form)){
         // The owner left during confirmation. Publish only a device-specific
@@ -806,18 +822,22 @@ const phoneAccess=(()=>{
         const note=error?failure(error):waiting?"配对未完成，请重新扫码。":
           !grant?"配对结果未确认，请核对设备和授权范围。":
           grant.relay_synced===false?"电脑已授权，中继暂未同步。":"电脑已授权，请在手机上确认连接。";
-        rememberChange(peer,note,grant?{peer,index:0,top:0,action:"edit"}:null,!!grant&&grant.relay_synced!==false);
+        rememberChange(peer,note,grant?pairedTarget(peer):null,!!grant&&grant.relay_synced!==false);
         return;
       }
       if(error)return pairingError(error,q.machine,q.back);
-      if(waiting)throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
+      if(waiting){
+        if(document.activeElement===document.body&&!document.hidden)confirm.focus({preventScroll:true});
+        throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
+      }
       if(!grant)return checkPairedDevice(peer,q.back);
       ticket=null;
       // The phone still has to poll this receipt and save its connection.
-      const manage=button("查看设备","quiet wide",devices);
+      const manage=button("查看设备","quiet wide",()=>devices("",pairedTarget(peer)));
       if(grant?.relay_synced===false){pairingPage(q.back,"电脑已授权，中继待同步",targetLabel,el("p","若手机不能直连，请在「已配对设备」中撤销后重新扫码。"),manage);return;}
       pairingPage(q.back,"电脑已授权",targetLabel,el("p","请在手机上确认连接结果。"),button("完成","primary wide",dismiss),manage);
-    });
+    },{keepFocus:true});
+    confirm.setAttribute("aria-live","polite");
     // A fast scan can beat engine discovery. Never default a normal pairing
     // to the whole computer just because its project list is still pending.
     const pending=!catalog&&catalogRequest?.promise;

@@ -1866,17 +1866,21 @@ function syncPairButtons(){
 // editable draft through transport retries, never the authority to send.
 let typingOffline,editableDraft;
 function interruptedDraft(error){
-  const box=$("text");
   // A watch can be refused while the phone still has write access, e.g.
   // during a file grant update. Keep only local typing until scope is known.
   const checking=mobile&&["DENIED","STALE_GRANT"].includes(error.message);
+  if(checking||connectionInterrupted(error))keepEditingDraft();
+  else typingOffline=null;
+}
+function keepEditingDraft(){
+  const box=$("text");
   // A second failed poll can arrive while Settings or a file reader has
   // focus. The draft stays editable only for the same view and prior access.
   // Clicking Send clears the field before a refusal can restore the text.
   const sent=attempts.get(current?.session);
   const editing=mobile||box===document.activeElement||typingOffline===version||!!box.value||
     selected.length||fileCheck||$("picker").onchange||sent?.outgoing&&!sent.accepted&&!sent.followup;
-  typingOffline=editableDraft===version&&editing&&(checking||connectionInterrupted(error))?version:null;
+  typingOffline=editableDraft===version&&editing?version:null;
 }
 function controls(){
   if(mobile&&$("modal").open)computers.syncSwitch();
@@ -4929,7 +4933,7 @@ function restartObservations(foreground=false){
     controls();
   }
   if(current?.state==="history"&&snapshot&&!snapshot.readFailed){
-    if($("text")===document.activeElement&&!$("text").disabled)typingOffline=version;
+    keepEditingDraft();
     watchError="正在重新核对原会话";
     controls();
   }
