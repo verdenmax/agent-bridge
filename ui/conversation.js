@@ -1569,20 +1569,23 @@ function formulaReading(live,center){
 }
 // The first complete formula can turn a single plain text node into Markdown
 // mid-stream. Preserve the same source offsets as the final watch handoff.
-function replyReading(live,source,following){
+function replyReading(live,source,following,plan=false){
   const view=$("scroll"),selection=getSelection();
-  const matching=source?.startsWith(live.replySource);
-  const picked=matching&&!mobile&&selection&&!selection.isCollapsed&&
+  const matching=source?.startsWith(plan?live.textContent:live.replySource);
+  const picked=matching&&(!mobile||plan)&&selection&&!selection.isCollapsed&&
     live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
   if(following&&!picked&&!live.firstElementChild)return;
   const bounds=view.getBoundingClientRect(),rect=live.getBoundingClientRect();
   const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
-  const reading=!following&&rect.top<=y&&y<rect.bottom;
+  const range=plan&&picked&&selection.getRangeAt(0);
+  const selected=range&&visibleWithin(range,view)&&range.getBoundingClientRect().height<bounds.height/2;
+  const reading=!following&&(selected||rect.top<=y&&y<rect.bottom);
   const center=reading&&matching&&live.firstElementChild&&document.elementFromPoint(x,y)?.closest("bridge-formula");
   const formulas=matching&&live.firstElementChild?formulaReading(live,center):null;
   if(!reading&&!picked&&!formulas)return;
-  const point=reading&&matching&&!center?.firstElementChild&&readingPoint(live,x,y);
+  const point=reading&&matching&&!center?.firstElementChild&&(selected?range:readingPoint(live,x,y));
   function at(target,offset){
+    if(plan&&target===live)return offset?live.textContent.length:0;
     for(const {node,start,end,base} of replyRuns(live,source))
       if(node===target&&offset>=base&&offset-base<=end-start)return start+offset-base;
   }
@@ -1608,12 +1611,20 @@ function replyReading(live,source,following){
     if(target)range.setStart(...target);
     const box=formula?.getBoundingClientRect()||target&&range.getBoundingClientRect();
     const next=body.getBoundingClientRect();
-    const top=box?.height?box.top-offset:next.top+next.height*(y-rect.top)/rect.height-view.clientHeight/2;
+    // A final plan scrolls inside its disclosure. Center the same line there
+    // before positioning the outer transcript, or use progress after a rewrite.
+    const position=box?.height?box.top-next.top+(plan?body.scrollTop:0):
+      (plan?body.scrollHeight:next.height)*(y-rect.top)/rect.height;
+    if(plan){
+      body.scrollTop=position-body.clientHeight/2;
+      if(!atTail(body))pages.readingPlan=body;
+    }
+    const top=next.top+position-(plan?body.scrollTop:0)-(box?.height?offset:view.clientHeight/2);
     view.scrollTop+=top-view.getBoundingClientRect().top;
   };
 }
-// Only the exact event identified by settleReplies may inherit the stream's
-// reading position. Measure all live rows before detaching any of them.
+// Only the exact event identified by the stream may inherit its reading
+// position. Measure all live rows before detaching any of them.
 function replyHandoff(settled,following){
   const pane=$("flow"),restore=[];
   for(const row of [...pane.children]){
@@ -1621,9 +1632,10 @@ function replyHandoff(settled,following){
     if(!record||!live.firstChild)continue;
     // The final authorized projection can be shorter than the stream. Map
     // the old offsets, then restore only endpoints found in the visible body.
-    const source=record.truncated&&live.replySource?.startsWith(record.text)?live.replySource:record.text;
-    const apply=replyReading(live,source,following);
-    if(apply)restore.push(()=>apply(echoRows.get(record)?.querySelector(".bubble")));
+    const plan=record.role==="plan",text=plan?live.textContent:live.replySource;
+    const source=record.truncated&&text?.startsWith(record.text)?text:record.text;
+    const apply=replyReading(live,source,following,plan);
+    if(apply)restore.push(()=>apply(echoRows.get(record)?.querySelector(plan?"pre":".bubble")));
   }
   for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
   pane.hidden=!pane.childElementCount;
@@ -1664,6 +1676,10 @@ function draw(view,settled){
     pages.resuming?resumePosition(container):transcriptAnchor(container);
   if(local)historyCache.handoff(view,events);
   const preview=!liveAssistant&&watchHandoff(events,bottom);
+  for(const row of $("flow").children){
+    const plan=recordedPlan(row.flowPart,events);
+    if(plan)(settled??=new Map()).set(row.partKey,plan);
+  }
   const handoff=settled&&replyHandoff(settled,bottom);
   if(pages.resuming)resetPages();
   let displaced;
@@ -1824,6 +1840,7 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
     }
     if(["system","summary","plan"].includes(e.role)){
       out.push(row(e,i,[e.role,e.turn,e.position??e.id??e.timestamp],previous=>transcriptNote(e,previous)));
+      if(liveWindow&&e.role==="plan")echoRows.set(e,out.at(-1));
       continue;
     }
     if(liveWindow&&thread.managed&&view.active_turn&&e.streaming&&e.role==="assistant"&&e.text&&

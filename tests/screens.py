@@ -1216,6 +1216,37 @@ async def check_composer(page):
             throw Error("missing reading marker");
           };
           const distance=range=>range.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight/2;
+          // Identical wording, missing IDs and late frames cannot identify a
+          // plan. A final item can also replace a differently worded draft.
+          const otherPlan={...plan,id:"other"},note={...plan,kind:"text",position:3};
+          snapshot=prior;draw(snapshot);
+          await tick(stream,{parts:[plan,otherPlan]});await tick(stream,Error("OFFLINE"));
+          await tick(watch,{snapshot:{...prior,events:[...prior.events,{...note,id:undefined}]}});
+          if($("flow").childElementCount!==2)throw Error("guessed a legacy plan by text");
+          await tick(watch,{snapshot:{...prior,events:[...prior.events,{...note,text:"revised",turn:undefined}]}});
+          if($("flow").childElementCount!==1||$("flow").firstChild.flowPart.id!==otherPlan.id)
+            throw Error("retired the wrong plan after the stream dropped");
+          renderFlow([]);
+          // A short outer transcript can hide a long plan's own scroll.
+          for(const pick of [false,true]){
+            snapshot=prior;draw(snapshot);end();
+            const draft={...plan,text:plain},saved={...note,text:plain+" done"};
+            await tick(stream,{parts:[draft]});
+            const line=mark($("flow"));
+            reader.scrollTop+=distance(line);rememberReading(reader,pages,false);
+            if(pick)selection.addRange(line);
+            await tick(stream,Error("OFFLINE"));
+            await tick(watch,{snapshot:{...prior,events:[...prior.events,saved]}});
+            await tick(stream,{parts:[draft]});
+            await tick(watch,{snapshot:{...prior,events:[...prior.events,saved,{...older,position:4,text:plain}]}});
+            const block=$("messages").querySelector(".note pre"),position=mark(block);
+            if(!$("flow").hidden||!visibleWithin(position,block)||!visibleWithin(position,reader)||
+               $("latest").hidden||pick&&selection.toString()!==needle)throw Error("lost the plan being read");
+            selection.removeAllRanges();$("latest").click();
+            await tick(stream,{parts:[{...output,text:plain}]});
+            if(!atTail(reader))throw Error("a plan prevented returning to the latest output");
+            renderFlow([]);
+          }
           const formula="$$"+"x+".repeat(60)+"1$$";
           const equation=lines.map((s,i)=>i%5?s:"### "+s).join("\\n")+"\\n"+formula;
           const quoted=["> ~~~js",...lines.map(s=>"> "+s),"> ~~~","$x$"].join("\\r\\n");

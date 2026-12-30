@@ -1069,7 +1069,11 @@ compactWindow.addEventListener("change",()=>{
   }else if(toMenu)$("switcher").focus({preventScroll:true});
 });
 function nearEnd(){
-  const s=$("scroll");
+  const s=$("scroll"),plan=pages.readingPlan;
+  // A long plan may now fit the transcript while the reader is still
+  // halfway through the final, independently scrolling note.
+  if(plan&&s.contains(plan)&&visibleWithin(plan,s)&&!atTail(plan))return false;
+  pages.readingPlan=null;
   // The first long reply can push a selected output or focused disclosure
   // out of a transcript that previously fit on screen.
   const selection=getSelection();
@@ -1084,6 +1088,7 @@ function nearEnd(){
 }
 function end(){
   const s=$("scroll");
+  pages.readingPlan=null;
   s.scrollTop=s.scrollHeight;
   rememberReading(s,pages,true);
   $("latest").hidden=true;
@@ -1282,11 +1287,15 @@ function settleReplies(view,waiting){
 // Stream and watch are independent. Whichever arrives second must remove
 // duplicate output without touching other streamed text or its selection.
 const toolPart=item=>item.id&&["command","patch"].includes(item.role);
+// The final plan may be rewritten. Only the host's turn-scoped ID can
+// identify it. Managed history does not repeat the turn on every row.
+const recordedPlan=(part,events)=>part.role==="plan"&&part.turn&&part.id&&events?.find(e=>
+  e.role==="plan"&&e.id===part.id&&(!e.turn||e.turn===part.turn)&&!e.streaming&&e.text?.trim());
 function retiredOutput(item,events){
   // Assistant rows have their own selection-preserving handoff. A new turn
   // can stream before watch has announced it, so a mismatch is not an end.
   if(item.role==="assistant")return false;
-  if(finishedFlowTurn(item.turn))return true;
+  if(finishedFlowTurn(item.turn)||recordedPlan(item,events))return true;
   // A start row, or a result with no output yet, cannot replace the only
   // visible command output. Tool IDs already include the turn on newer hosts.
   const replied=flowReplyTurn===(item.turn??null);
