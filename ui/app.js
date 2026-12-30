@@ -119,6 +119,7 @@ Object.assign(errors,{
   STALE_DEFAULTS:"其他窗口或设备已更改默认设置，请重新读取后再修改。",
   DEFAULTS_UNCONFIRMED:"没有收到保存确认，请核对默认设置。",
   BAD_GRANT:"请明确授权工作区后再连接。",
+  INCOMPLETE_REPLY:"未收到电脑端的完整响应",
   OFFLINE_OR_BUSY:"引擎暂不可用，请稍后重试。"
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -129,7 +130,9 @@ Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_
   FRAME_TOO_LARGE:"响应过大，文件可分片读取",
   DEVICE_STORAGE:"无法读写手机上的电脑列表，请检查应用存储和可用空间。",
   FILE_EXPIRED:"附件缓存已过期，当前无法读取",SAVE_FAILED:"未能保存文件，请稍后重试。若仍失败，请检查设备空间和保存位置。"});
-const networkFailure=e=>/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
+const networkFailure=e=>e.message==="INCOMPLETE_REPLY"||/^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.)$/i.test(e.message);
+const connectionInterrupted=e=>networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
+const missingReceipt=e=>connectionInterrupted(e)||e.message==="FRAME_TOO_LARGE";
 const failure = e => errors[e.message] || (networkFailure(e)?"连接中断，请检查网络":e.message) || "操作失败";
 const readFailure="无法读取原会话，请重试。";
 // A failed send remains readable after another client has finished its turn.
@@ -220,10 +223,15 @@ let auth;
 const consoleHelp="请重新打开电脑终端打印的完整控制台链接";
 let agentClient=mobile?null:createAgentClient(async body=>{
   const res=await fetch("/rpc",{method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
+  // A response can stop after its headers. Neither a missing body nor a
+  // gateway failure says anything about task membership or write delivery.
+  if(res.status===408||res.status>=500)throw Error("INCOMPLETE_REPLY");
   if(!res.ok) throw Error(consoleHelp);
-  const data=await res.json();
-  if(!data.ok) throw Error(data.error);
-  return data.data;
+  let data;
+  try{data=await res.json();}catch{throw Error("INCOMPLETE_REPLY");}
+  if(data?.ok===true&&"data" in data)return data.data;
+  if(data?.ok===false&&typeof data.error==="string"&&data.error)throw Error(data.error);
+  throw Error("INCOMPLETE_REPLY");
 });
 function bindDevice(destination){
   target=destination;
@@ -2220,7 +2228,7 @@ async function command(op,args,uncertain,id=nonce()){
     if(!["dispatching","unknown"].includes(result.state))return result;
     record(r,result);
   }catch(e){
-    if(errors[e.message]&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
+    if(errors[e.message]&&!missingReceipt(e))throw e;
     r.message=checkReason(e);r.check=true;
   }finally{dispatching.delete(r);}
   uncertain(r);
@@ -5363,7 +5371,6 @@ async function queryScope(request=++scopeRead,share=false){
   if(revision!==defaultsRevision)delete data.defaults;
   return applyScope(data,false,request);
 }
-const connectionInterrupted=e=>networkFailure(e)||["OFFLINE","DIRECT_FAILED","RELAY_OFFLINE"].includes(e.message);
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying a write.
 async function recheckGrant(){
@@ -6555,7 +6562,7 @@ async function setPin(row,pinned){
     }
   }catch(e){
     if(generation!==cycle||!matches(current))return;
-    if(!networkFailure(e)&&!["OFFLINE","DIRECT_FAILED","FRAME_TOO_LARGE"].includes(e.message))throw e;
+    if(!missingReceipt(e))throw e;
     banner("暂时无法确认置顶状态，请重新打开或刷新任务列表核对。","pin:"+pinned);
   }finally{pinning.delete(key);}
 }

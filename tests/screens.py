@@ -180,6 +180,8 @@ async def check_history_reply(b,pc):
     # if the next query also fails. Neither attempt may touch the draft.
     async def unavailable(route):
         if route.request.post_data_json["op"] not in ("library","transcript"):return await route.fallback()
+        if route.request.post_data_json["op"]=="transcript":
+            return await route.fulfill(content_type="application/json",body='{"ok":true,"data":')
         await route.fulfill(json={"ok":False,"error":"OFFLINE"})
     await pc.route("**/rpc",unavailable)
     try:
@@ -191,6 +193,7 @@ async def check_history_reply(b,pc):
         await pc.evaluate("readHistory()")
         await expect(pc.locator("#messages")).to_contain_text("Passive task")
         await expect(pc.locator("#text")).to_have_value("保留草稿")
+        await expect(pc.locator("#send")).to_be_disabled()
     finally:
         await pc.unroute("**/rpc",unavailable)
         await pc.evaluate("sidebar.load()")
@@ -3970,7 +3973,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     return await route.fulfill(json={"ok":True,"data":result})
             if req["op"]=="send":
                 sent.append(req)
-                if len(sent) in (1,3):return await route.abort()
+                if len(sent)==1:return await route.abort()
+                if len(sent)==3:return await route.fulfill(content_type="application/json",body='{"ok":')
                 await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":"BUSY"}})
             else: await route.continue_()
         await pc.route("**/rpc",observe_send)
