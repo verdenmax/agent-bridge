@@ -5281,7 +5281,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 started.set()
                 await release.wait()
             if op=="send":phone_sends.append(v["body"]["id"])
-            if op=="upload":phone_uploads.append(v["body"]["name"])
+            if op=="upload":
+                phone_uploads.append(v["body"]["name"])
+                if replies:=store.get("upload_replies"):
+                    return {"ok":True,"data":replies.pop(0)}
             if op in ("pair_claim","pair_withdraw"):
                 pairing_steps.append(op)
                 if error:=store.get("claim_error"):
@@ -6457,6 +6460,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_label("移除 笔记.txt（本机 2）").click()
         await expect(app.locator("#receipt")).not_to_contain_text("本机 2")
         await expect(app.locator("#attachments .chip")).to_have_count(2)
+        # Missing and repeated upload references must both stop before Send.
+        store["upload_replies"]=[None]+[dict(token="same",offset=n,finished=True)
+                                        for n in (len(photo),len(b"only-in-preview"))]
+        for count in (1,3):
+            await app.locator("#send").press("Enter")
+            await app.wait_for_function("()=>!busy.size")
+            assert len(phone_uploads)==uploads+count and len(phone_sends)==before_upload
+            await expect(app.locator("#receipt")).to_contain_text("附件上传未完成")
+            await expect(app.locator("#text")).to_have_value("预览附件")
+            await expect(drafts.locator(".chip")).to_have_count(2)
         thumbnail_lost=store["offline_thumbnail"]=asyncio.Event()
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:

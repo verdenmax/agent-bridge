@@ -3160,7 +3160,7 @@ function attachmentOptions(){
   projectChoice.id="browseAttachment";projectChoice.hidden=!projectFiles();
   composerModal("添加到对话",...items,projectChoice);
 }
-async function upload(session,file,checkDraft){
+async function upload(session,file,checkDraft,prior){
   let token,offset=0;
   while(offset<file.size){
     const end=Math.min(offset+32768,file.size);
@@ -3168,7 +3168,9 @@ async function upload(session,file,checkDraft){
     checkDraft();
     const data=btoa(String.fromCharCode(...bytes));
     const result=await rpc("upload",{session,name:file.name,offset,data,token,finish:end===file.size});
-    if(result.offset!==end||!result.token||result.finished!==(end===file.size))throw Error("附件上传未完成");
+    // A new file starts its own reference. Every later chunk must confirm it.
+    if(result?.offset!==end||result.finished!==(end===file.size)||typeof result.token!=="string"||
+       !result.token||(offset?result.token!==token:prior.includes(result.token)))throw Error("附件上传未完成");
     token=result.token;offset=end;
   }
   return token;
@@ -3648,7 +3650,7 @@ async function submit(op,reply){
       for(const file of uploads){
         r.message="正在发送附件 "+(args.attachments.length+1)+" / "+files.length;
         if(version===guard)syncOutgoing();
-        args.attachments.push(await upload(session,file,checkDraft));
+        args.attachments.push(await upload(session,file,checkDraft,args.attachments));
       }
       checkDraft();
     }catch(e){
