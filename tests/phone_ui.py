@@ -1325,7 +1325,7 @@ class Device:
             view.dispatchEvent(new Event("resize"));
             return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
           };
-          ++observationRevision;refreshing={client:agentClient};
+          ++observationRevision;refreshing={client:agentClient,version};
           try{
             const followup={id:"edit",questions:[{question:"目录"},{question:"文件名"}]};
             const page={...snapshot,events:[...snapshot.events,{role:"assistant",kind:"text",followup}]};
@@ -1389,7 +1389,7 @@ class Device:
         await page.evaluate("""()=>{
           // The live fixture is idle. Retire its pending reads while presenting
           // the independent steering controls, then resume normal observation.
-          ++observationRevision;refreshing={client:agentClient};
+          ++observationRevision;refreshing={client:agentClient,version};
           window.testTurn=[current,snapshot];
           current={...current,managed:true,state:"active",actions:["history","steer","interrupt"]};
           snapshot={...snapshot,active_turn:"test-turn"};controls();
@@ -1597,7 +1597,7 @@ class Device:
         self.voice_failure=None
         # A question arriving does not end dictation. Moving to the answer
         # does, and a late transcription error must not take the keyboard.
-        await page.evaluate("()=>{++observationRevision;refreshing={client:agentClient};}")
+        await page.evaluate("()=>{++observationRevision;refreshing={client:agentClient,version};}")
         try:
             await box.fill("/new 独立任务")
             await box.evaluate("el=>el.select()")
@@ -2118,7 +2118,7 @@ async def agent_contract(page):
           bindDevice({...peer,fallback:"forward"});
           const result=rpc("create",{id:"original"});
           const revision=observationRevision;
-          refreshing={client:agentClient};
+          refreshing={client:agentClient,version};
           changeRoute(peer);
           if(refreshing||observationRevision===revision)throw Error("stale route observation");
           bridgeResult(calls[0].id,{ok:true,data:"created"});

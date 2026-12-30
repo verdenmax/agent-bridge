@@ -103,9 +103,16 @@ const quota=(()=>{
       return;
     }
     // A slower card above the last one can grow after the user scrolled down.
-    const atEnd=body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
+    // Several windows may expire together, temporarily removing the
+    // scrollbar. Follow the bottom only if the reader was already there.
+    const atEnd=body.scrollHeight<=body.clientHeight?list.keepEnd:
+      body.scrollTop>0&&body.scrollTop+body.clientHeight>=body.scrollHeight-1;
     renderCard(node,data);
-    if(atEnd)body.scrollTop=body.scrollHeight;
+    list.keepEnd=false;
+    if(atEnd){
+      body.scrollTop=body.scrollHeight;
+      list.keepEnd=body.scrollTop===0;
+    }
   }
   function renderCard(node,data){
     const head=node.querySelector("h3");
@@ -180,7 +187,7 @@ const quota=(()=>{
     // soon as all cards are mounted, then accept any late reading in place.
     if(!online&&!verified&&entry.until===Infinity)queueMicrotask(show);
     else if(old!==pending||opening&&hasReading(pending)){
-      renderCard(node,pending||{status:"updating"});
+      (opening?renderCard:render)(node,pending||{status:"updating"});
       // A settled cache hit has already been painted in this dialog.
       if(hasReading(pending)&&entry.until!==Infinity)return;
     }
