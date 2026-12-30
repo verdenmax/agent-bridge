@@ -1745,7 +1745,7 @@ function syncPairButtons(){
 }
 // Dictation blurs the editor and can open a retry sheet. Keep this phone's
 // editable draft through transport retries, never the authority to send.
-let typingOffline;
+let typingOffline,editableDraft;
 function interruptedDraft(error){
   const box=$("text");
   // A watch can be refused while the phone still has write access, e.g.
@@ -1757,7 +1757,7 @@ function interruptedDraft(error){
   const sent=attempts.get(current?.session);
   const editing=mobile||box===document.activeElement||typingOffline===version||!!box.value||
     selected.length||fileCheck||$("picker").onchange||sent?.outgoing&&!sent.accepted&&!sent.followup;
-  typingOffline=!box.disabled&&editing&&(checking||connectionInterrupted(error))?version:null;
+  typingOffline=editableDraft===version&&editing&&(checking||connectionInterrupted(error))?version:null;
 }
 function controls(){
   if(mobile&&$("modal").open)computers.syncSwitch();
@@ -1863,8 +1863,11 @@ function controls(){
   const blocked=errors[current.readonly_reason]||(active||executing(current)?"当前轮次正在运行":"此会话为只读");
   // Never briefly disable a focused draft while reconciling a read-only turn.
   const localDraft=typingOffline===version&&snapshot&&!taskOffline()&&(!mobile||catalog?.write);
-  $("text").disabled=!readable&&!localDraft||(history||issue?!!blockedIssue||lock:!sendable&&!draftOnly);
-  if(readable||$("text").disabled)typingOffline=null;
+  // Resuming or forking temporarily locks an otherwise editable draft.
+  // A lost connection can outlive that lock, including a late refusal.
+  editableDraft=(readable||localDraft)&&(history||issue?!blockedIssue:sendable||draftOnly)?version:null;
+  $("text").disabled=editableDraft!==version||(history||issue)&&lock;
+  if(readable||editableDraft!==version)typingOffline=null;
   let message="";
   if(history||issue){
     $("text").placeholder=!snapshot?"正在检查原会话…":blockedIssue?"":lock?"正在连接原会话…":"继续对话…";
@@ -1879,7 +1882,7 @@ function controls(){
     else if(ready&&modeCheck())message=active?"权限模式已变化，请等待本轮结束或停止后重新确认。":has("mode")?
       "权限模式已变化，请点权限按钮重新确认后再发送。":"权限模式已变化，请在电脑上核对权限。若无法切换模式，请重新连接。";
   }
-  if(typingOffline===version)$("text").placeholder="正在重连，可继续写草稿…";
+  if(typingOffline===version&&!$("text").disabled)$("text").placeholder="正在重连，可继续写草稿…";
   if(ready&&!active&&sendable&&(snapshot.last_turn?.status==="failed"||snapshot.stop_reason==="error")){
     message="上一轮未完成，可以继续发送。";
   }

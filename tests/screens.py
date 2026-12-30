@@ -1556,13 +1556,21 @@ async def check_composer(page):
            document.activeElement!==latest.querySelector(".copyAnswer"))throw Error("message echo displaced text or focus");
         // Clicking Send clears the draft and moves focus. A refusal can
         // restore it after the reader has already lost its connection.
-        write("保留在本机");response={state:"rejected",detail:"BUSY"};
-        const refused=submit("steer");
-        failedWatch(Error("OFFLINE"));controls();
-        await refused;
-        if($("text").value!=="保留在本机"||$("text").disabled||!$("send").disabled||!stop.disabled)
-          throw Error("late refusal lost offline editing or restored writes");
-        watchError="";recovered("watch");controls();
+        for(const history of [false,true]){
+          const row=current,frame=snapshot;
+          if(history){
+            current={...row,state:"history",actions:["transcript"],can_resume:true,same_project:true};
+            snapshot={events:[]};
+          }
+          write("保留在本机");response={state:"rejected",detail:"BUSY"};
+          const refused=submit(history?"send":"steer");
+          failedWatch(Error("OFFLINE"));controls();
+          if(history&&!$("text").disabled)throw Error("pending resume lost its lock");
+          await refused;
+          if($("text").value!=="保留在本机"||$("text").disabled||!$("send").disabled||!stop.disabled)
+            throw Error("late refusal lost offline editing or restored writes");
+          current=row;snapshot=frame;watchError="";recovered("watch");controls();
+        }
         // A valid envelope with no recognized receipt cannot establish
         // rejection. Only a later, conclusive lookup restores this text.
         {
