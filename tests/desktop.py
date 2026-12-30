@@ -1564,7 +1564,14 @@ async def installation_paths(root):
             path.unlink()
         # ENOENT while launching an installed script need not mean the CLI
         # itself disappeared. Distinguish the missing interpreter on both paths.
-        expected["claude"].write_text("#!/missing/bridge-test-interpreter\n")
+        cli=expected["claude"]
+        assert (await b.call("catalog"))["installations"]["claude"]["selected"]
+        cli.unlink()
+        assert (await b.call("quota","claude"))["status"]=="missing"
+        # Reinstalled at the same location before the next catalog check.
+        cli.write_text("#!/missing/bridge-test-interpreter\n")
+        cli.chmod(0o700)
+        assert (await b.call("catalog"))["installations"]["claude"]["selected"]
         usage=await b.call("quota","claude")
         assert usage["status"]=="unavailable" and usage["live_error"]=="launch",usage
         task=await b.call("create","--harness","claude","--id","broken-launcher")

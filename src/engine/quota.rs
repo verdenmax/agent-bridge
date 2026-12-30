@@ -110,6 +110,11 @@ impl Quotas {
             }),
             Err(_) => json!({"status":"unavailable","live_error":"timeout"}),
         };
+        // An uninstall and reinstall can happen between two catalog reads.
+        // A missing executable is itself evidence of the intervening gap.
+        if view["status"] == "missing" || view["live_error"] == "missing" {
+            self.0[i].detected.store(false, Ordering::Relaxed);
+        }
         view["harness"] = json!(engine);
         view["checked"] = json!(seconds());
         *slot = Some((Instant::now(), view.clone()));

@@ -9075,11 +9075,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 // If the startup catalog failed, an earlier missing quota still
                 // proves this CLI was unavailable before the first good catalog.
                 const found={codex:{selected:"path"}};
-                const first=finish;
-                quota.recheckInstallations(found);
-                first({status:"unavailable",live_error:"missing"});
-                await new Promise(requestAnimationFrame);
-                if(finish===first)throw Error("stale missing quota after first catalog");
+                for(const previous of [undefined,found]){
+                  const first=finish;
+                  quota.recheckInstallations(found,previous);
+                  first({status:"unavailable",live_error:"missing"});
+                  await new Promise(requestAnimationFrame);
+                  if(finish===first)throw Error("stale missing quota after installation");
+                }
                 // A detection completed while the old quota lookup was in flight.
                 // Return to the same dialog after installation, login or switching plans.
                 for(const status of ["missing","sign_in","no_plan"]){
