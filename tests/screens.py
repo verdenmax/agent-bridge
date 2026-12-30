@@ -3665,7 +3665,7 @@ async def check_composer(page):
           const sequence=Array.from({length:56},(_,i)=>({...run,id:"live"+i,position:i}));
           const move=start=>draw({before:start,active_turn:"run",events:sequence.slice(start,start+48)});
           move(0);
-          const stack=$("messages").firstElementChild,kept=stack.children[26];
+          const stack=$("messages").querySelector(".activityLog"),kept=stack.children[26];
           const focused=mobile?kept:kept.querySelector("summary");
           focused.focus();focused.scrollIntoView({block:"center"});
           const y=focused.getBoundingClientRect().top;
