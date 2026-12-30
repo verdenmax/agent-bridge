@@ -172,7 +172,13 @@ const messageActions=(()=>{
     readingBlock(preview,"待分享的原文");
     const choices=el("div",null,"shareChoices");
     const pdfOnly=mobile&&!fitsBytes(json({action:"shareMessage",format:"image",text}),plainLimit);
-    const formats=pdfOnly?[]:[["text",mobile||navigator.share?"分享文本":"复制文本"],["image",mobile?"分享图片":"保存图片"]];
+    // The browser may expose Web Share but reject this particular text.
+    // Keep the label and the operation aligned for the lifetime of the preview.
+    let webShare=!mobile&&!!navigator.share;
+    if(webShare&&navigator.canShare){
+      try{webShare=navigator.canShare({text});}catch{webShare=false;}
+    }
+    const formats=pdfOnly?[]:[["text",mobile||webShare?"分享文本":"复制文本"],["image",mobile?"分享图片":"保存图片"]];
     formats.push(["pdf",mobile?"分享 PDF":"打印或另存为 PDF"]);
     for(const [format,label] of formats){
       const action=button(label,"border wide",async()=>{
@@ -190,7 +196,7 @@ const messageActions=(()=>{
             }
           }
           else if(format==="text"){
-            if(navigator.share)await navigator.share({text});
+            if(webShare)await navigator.share({text});
             else{
               await copyText(text,choices);
               if(inDialog(choices)){dismiss();flash("已复制");}
@@ -202,7 +208,9 @@ const messageActions=(()=>{
         }catch(err){
           if(mobile&&err.message==="BUSY")throw Error("正在准备另一条分享，请稍后重试。");
           if(err.message==="SHARE_TIMEOUT")throw Error("准备分享超时，请先查看系统分享面板。");
-          if(err.name!=="AbortError"&&err.message!=="CANCELLED")throw err;
+          if(err.name==="AbortError"||err.message==="CANCELLED")return;
+          if(webShare&&format==="text")throw Error("浏览器无法分享这条消息。可返回消息菜单复制文字，或另存为 PDF。");
+          throw err;
         }
         finally{choices.removeAttribute("aria-disabled");}
       },{keepFocus:true});

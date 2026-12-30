@@ -7969,6 +7969,35 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             row=pc.locator("#messages "+selector).last
             await row.locator(".copyAnswer").click()
             assert await pc.evaluate("navigator.clipboard.readText()")==await row.locator(".bubble").inner_text()
+        # An exposed Web Share API need not accept this message. A rejection
+        # keeps the preview in place and never copies without another click.
+        await pc.evaluate("""()=>{
+          const test=window.textShare={supported:true,copies:[],calls:[]};
+          navigator.clipboard.writeText=async text=>test.copies.push(text);
+          Object.defineProperties(navigator,{
+            canShare:{configurable:true,value:({text})=>test.supported&&!!text},
+            share:{configurable:true,value:async({text})=>{
+              test.calls.push(text);throw new DOMException("Blocked","NotAllowedError");
+            }}
+          });
+        }""")
+        try:
+            action=pc.locator(".shareChoices button").first
+            for label in ("分享文本","复制文本"):
+                await row.locator(".messageMore").press("Enter")
+                await pc.locator("#choicePanel").get_by_text("分享",exact=True).click()
+                await expect(action).to_have_text(label)
+                await action.press("Enter")
+                if label=="分享文本":
+                    await expect(pc.locator("#dialogError")).to_contain_text("复制")
+                    await expect(action).to_be_focused()
+                    assert not await pc.evaluate("textShare.copies.length")
+                    await pc.keyboard.press("Escape")
+                    await pc.evaluate("textShare.supported=false")
+            await expect(pc.locator("#modal")).to_be_hidden()
+            assert await pc.evaluate("textShare.calls.length===1&&textShare.copies.length===1&&textShare.calls[0]===textShare.copies[0]")
+        finally:
+            await pc.evaluate("delete navigator.clipboard.writeText;delete navigator.canShare;delete navigator.share;delete window.textShare")
         # The desktop text fallback confirms the copy in the conversation
         # after closing the preview, never in the next message's dialog.
         await pc.evaluate('Object.defineProperty(navigator,"share",{value:undefined,configurable:true})')
