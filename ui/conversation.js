@@ -2010,9 +2010,9 @@ function interruptionLine(text){
   return line;
 }
 function transcriptNote(e,previous){
-  // A bare interruption is already the whole notice. Keep longer notes
-  // expandable, including updates to the same position in a live window.
-  if(interruptionNotice(e)&&e.text==="本轮已中断"){
+  // Only a typed terminal notice is final. Untyped system text may
+  // still grow and must retain its disclosure state and keyboard focus.
+  if(e.role==="system"&&e.notice==="turn_aborted"&&e.text==="本轮已中断"){
     if(previous?.matches(".turnEnd"))return previous;
     const line=interruptionLine(e.text);
     line.classList.add("note");
@@ -2756,8 +2756,8 @@ function showOutgoing(draft,status){
 function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
-const interruptionNotice=e=>e?.role==="system"&&(e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
-const turnInterrupted=e=>interruptionNotice(e)&&!e.turn_boundary;
+const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
+  (e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
 const activityStack=node=>node.classList.contains("steps")?node.lastElementChild:node;
 // A rolling window can archive one call per refresh. Fold across known page
 // seams, retaining each original control and the cursor that owns its detail.

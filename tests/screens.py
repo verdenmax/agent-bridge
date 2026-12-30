@@ -701,14 +701,13 @@ async def check_tool_interrupt(page):
         throw Error("lost progress or interruption");
       for(const rows of [render(stop,tool),render(tool,{...stop,turn_boundary:true}),
                          render({...tool,turn:"a"},{...stop,turn:"b"}),
-                         render(compact,stop)]){
-        const end=rows.find(node=>node.matches(".note.turnEnd"));
-        if(rows.length!==2||end?.textContent!==stop.text||end.matches("details"))throw Error("lost standalone interruption");
+                         render(tool,{...stop,text:"需要确认"}),render(compact,stop)]){
+        if(rows.length!==2||!rows.some(node=>node.matches(".note[open]")))throw Error("hidden system note");
       }
-      for(const detail of [{role:"system",text:"需要确认"},{...stop,notice:"turn_aborted",text:"本轮已中断，保留草稿"}]){
-        const note=render(detail)[0];
-        if(!note.matches(".note[open]")||note.lastElementChild.textContent!==detail.text)throw Error("hidden system note");
-      }
+      const typed={...stop,notice:"turn_aborted"};
+      const [end,detail]=render(typed,{...typed,text:"本轮已中断，保留草稿"});
+      if(!end.matches(".turnEnd")||end.textContent!==stop.text||!detail.matches(".note[open]")||
+         detail.lastElementChild.textContent!=="本轮已中断，保留草稿")throw Error("lost interruption details");
       // A long interrupted run keeps its per-page cursors and one stop notice.
       const older=document.createElement("div"),body=document.createElement("div");
       const prepend=events=>prependRows(messageNodes(events,{},{thread}),older,body);
