@@ -758,6 +758,20 @@ async def check_running_order(page):
           throw Error("unexpected ID in the untitled task");
         draw(unnamed,{...right,title:null});
         if(tags()!=="#12345678a #12345678b")throw Error("indistinguishable untitled tasks");
+        // A first message can name a live task without changing the host list.
+        // Both rows must lose their shared collision tags in that same paint.
+        const selected=current,focused=document.activeElement;
+        try{
+          current=unnamed;redrawTaskLists();
+          const neighbor=subtitle(right).closest("button");
+          neighbor.focus({preventScroll:true});
+          messageNodes([{role:"user",text:"首条指令"}],{});
+          if(tags()||subtitle(unnamed).previousElementSibling.textContent!=="首条指令"||
+             document.activeElement!==neighbor)throw Error("stale task markers after first message");
+        }finally{
+          current=selected;roster=previous;previews.delete(unnamed.session);redrawTaskLists();
+          focused.focus({preventScroll:true});
+        }
         const long="调研任务列表中的重复标题和长项目名".repeat(3);
         const ordinary={...old,session:"ordinary",title:"独立任务"};
         draw({...left,title:long},{...right,title:long},{...other,title:long,project:"/"+long},ordinary);

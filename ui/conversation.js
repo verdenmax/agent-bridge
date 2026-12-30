@@ -1936,7 +1936,8 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   if(thread===current&&first&&!previews.has(current.session)){
     const title=taskTitle(current);
     previews.set(current.session,first.text.trim().slice(0,44));
-    if(taskTitle(current)!==title)renderList();
+    // A new preview can create or clear a collision with either list.
+    if(taskTitle(current)!==title)redrawTaskLists();
   }
   for(let i=0;i<events.length;i++) {
     const e=events[i];
