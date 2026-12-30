@@ -5153,6 +5153,23 @@ async def offline_history(b,link):
                         break
                     await asyncio.sleep(.05)
             await cold_reader(count)
+            # The current task belongs in view even before the live index
+            # arrives. Rotate while the read-only drawer is still visible.
+            await app.wait_for_function("()=>!refreshing&&!scopeRequest")
+            scope_gate=asyncio.Event()
+            try:
+                await app.locator("#switcher").tap()
+                await expect(saved_task).to_have_attribute("aria-current","true")
+                await app.set_viewport_size({"width":640,"height":180})
+                await expect(saved_task).to_be_in_viewport(ratio=.98)
+                await app.locator("#close").tap()
+                await app.locator("#switcher").tap()
+                await expect(saved_task).to_be_in_viewport(ratio=.98)
+                await app.locator("#close").tap()
+            finally:
+                scope_gate.set()
+                scope_gate=None
+                await app.set_viewport_size(portrait)
             # Tap a cached row while the drawer is still checking its grant.
             # The composer must not push the same visible reply up on arrival.
             await app.wait_for_function("()=>!refreshing")

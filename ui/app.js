@@ -1043,9 +1043,18 @@ function taskSelector(item){
   if(item.matches(".fieldPicker"))return "#"+item.id;
   return item.matches("#sideProject,#projectFilter")?"#sideProject,#projectFilter":"#sideOrder,#historyOrder";
 }
+function revealDrawerSelection(){
+  const body=$("dialogBody"),row=body.querySelector(".entry.selected");
+  if(!row)return;
+  row.scrollIntoView({block:"nearest"});
+  if(mobile&&drawerVisit)drawerVisit.revealed=body.scrollTop;
+}
 function revealTaskControl(pane){
-  // In a very short, narrow drawer search scrolls with the results.
   const field=document.activeElement;
+  // Follow the initially selected task on rotation, never after a manual scroll.
+  if(mobile&&field===$("dialogTitle")&&pane===$("dialogBody")&&$("modal").classList.contains("navDrawer")&&
+     drawerVisit?.revealed===pane.scrollTop)return revealDrawerSelection();
+  // In a very short, narrow drawer search scrolls with the results.
   if(pane.contains(field)&&field.matches(".drawerTools input")&&getComputedStyle(field.parentElement).position==="static")
     return field.scrollIntoView({block:"nearest"});
   taskControl(pane)?.scrollIntoView({block:"nearest",inline:"nearest"});
@@ -6616,6 +6625,13 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
     top.classList.add("connectionPath");
     if(online&&!isConnecting()){
       panel.preview();
+      // A fresh drawer can already show the current task from the last
+      // authorized index. Anchor that row before the first paint. A scroll
+      // during verification replaces this anchor through rememberPreview.
+      if(!visit&&!focusSearch){
+        visit=drawerVisit;
+        visit.anchor=revealDrawerSelection;
+      }
       restoreDrawer(visit,search,true);
     }
     top.addEventListener("connectionchange",e=>{
@@ -6706,7 +6722,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
         const active=document.activeElement;
         const sticky=active===search&&getComputedStyle(search.parentElement).position==="sticky";
         if(position&&(!body.contains(active)||sticky))restoreRail(body,position);
-        else if(!body.contains(active))body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
+        else if(!body.contains(active))revealDrawerSelection();
       }
     });
     if(mobile&&!local)restoreDrawer(visit,search,true);

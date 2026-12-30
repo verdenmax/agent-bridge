@@ -1050,6 +1050,12 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .entry{min-height:56px;border-radius:18px;gap:12px;padding:8px 10px}
 #modal.navDrawer .entry b{font-size:15px;font-weight:500}
 #modal.navDrawer .entry small{font-size:12px;margin-top:3px}
+@supports (contain-intrinsic-block-size:auto 1lh){
+  /* The drawer uses a larger title than the rail. Keep the same tap target
+     even when WebKit lays out its children between press and release. */
+  #modal.navDrawer .results>.entry.log{content-visibility:auto;contain-intrinsic-block-size:auto calc((15px + 12px) * 1.6 + 3px)}
+  #modal.navDrawer .results>.entry.log>*{pointer-events:none}
+}
 #modal.navDrawer .entry.selected{background:var(--chip);color:var(--ink)}
 /* Let the second line use the space below the pin and spinner. */
 :is(#sessionPane,#modal) .entry:has(.taskAccess){
