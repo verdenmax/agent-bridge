@@ -237,13 +237,61 @@ class Bridge:
         raise AssertionError("state did not converge: " + str(snap)[:600])
 
 
+async def archive_chunks(call,project):
+    """One protocol for the directory, pinned slices and version drift."""
+    import base64, gzip, io, tarfile, tempfile
+    text=b"example"*48000
+    with tempfile.TemporaryDirectory(dir=project) as tmp:
+        folder=Path(tmp)
+        for fmt in ("tar","tar.gz","tar.bz2","tar.xz","gz"):
+            path=folder/("报告."+fmt)
+            if fmt=="gz":
+                path.write_bytes(gzip.compress(text))
+            else:
+                with tarfile.open(path,"w:"+fmt.partition(".")[2]) as pack:
+                    for name,data in [("目录/报告.txt",text),("../skip",b"!"),("next",b"other")]:
+                        info=tarfile.TarInfo(name)
+                        info.size=len(data)
+                        pack.addfile(info,io.BytesIO(data))
+                    link=tarfile.TarInfo("link")
+                    link.type=tarfile.SYMTYPE
+                    link.linkname="next"
+                    pack.addfile(link)
+            op=("file-chunk",path.relative_to(project).as_posix())
+            meta=await call(*op,"--length","0")
+            args=(*op,"--version",meta["version"],"--archive-entry")
+            page=await call(*args,"0")
+            listing=json.loads(base64.b64decode(page["data"]))
+            assert listing["skipped"]==(0 if fmt=="gz" else 2)
+            assert listing["items"][0]==dict(path="报告" if fmt=="gz" else "目录/报告.txt",size=len(text),entry=1)
+            part=await call(*args,"1","--offset","230021","--length","18")
+            assert part["version"]==meta["version"] and part["size"]==len(text)
+            assert base64.b64decode(part["data"])==text[230021:230039]
+            if fmt=="tar.gz":
+                await call(*op,"--archive-entry","1",error="FILE_CHANGED")
+                await call(*args,"3",error="BAD_CURSOR")
+                path.write_bytes(b"truncated")
+                await call(*args,"1",error="FILE_CHANGED")
+                newer=await call(*op,"--length","0")
+                await call(*op,"--version",newer["version"],"--archive-entry","0",error="BAD_ARCHIVE")
+
+
 async def file_chunks(call,project):
     """The CLI, owner API and phone must agree on byte offsets and immutable versions."""
     import base64
     import tempfile
+    await archive_chunks(call,project)
     with tempfile.TemporaryDirectory(dir=project,prefix="目录 ") as tmp:
         folder=Path(tmp)
         (folder/"子目录").mkdir()
+        sample=folder/"计划.pptx"
+        sample.write_bytes(b"original")
+        op=("file-chunk",sample.relative_to(project).as_posix())
+        stamp=(await call(*op,"--length","0"))["version"]
+        await call(*op,"--office-pdf",error="FILE_CHANGED")
+        sample.write_bytes(b"new original")
+        await call(*op,"--version",stamp,"--office-pdf",error="FILE_CHANGED")
+        sample.unlink()
         names=[f"{n:03}.md" for n in range(501)]
         if os.name=="nt":
             names.append("文"*90+".md")

@@ -2,6 +2,9 @@
 //! Untrusted phone bytes never become a host path. Host reads use a separate capability.
 use super::*;
 mod access;
+mod archive;
+mod derived;
+mod office;
 use crate::store::Access;
 pub use access::{FilePolicy, location, roots};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -465,14 +468,8 @@ pub fn browse(root: &Path, op: &Op, access: &Access) -> Result<Browse> {
             );
             return Ok(Browse::Reveal(target));
         }
-        if let Op::FileChunk {
-            offset,
-            version,
-            length,
-            ..
-        } = op
-        {
-            return project_chunk(f, *offset, version.as_deref(), *length).map(Browse::Data);
+        if matches!(op, Op::FileChunk { .. }) {
+            return project_chunk(f, path, op).map(Browse::Data);
         }
         ensure!(f.metadata()?.len() <= PREVIEW as u64, "DENIED");
         let mut data = vec![];
@@ -588,12 +585,19 @@ fn chunk(data: &[u8], offset: usize, size: usize, version: &str) -> Value {
     json!({"offset":offset,"size":size,"next":(end<size).then_some(end),
            "version":version,"data":STANDARD.encode(data)})
 }
-fn project_chunk(
-    mut file: std::fs::File,
-    offset: usize,
-    version: Option<&str>,
-    length: Option<usize>,
-) -> Result<Value> {
+fn project_chunk(mut file: std::fs::File, path: &str, op: &Op) -> Result<Value> {
+    let Op::FileChunk {
+        offset,
+        version,
+        length,
+        archive_entry,
+        office_pdf,
+        ..
+    } = op
+    else {
+        bail!("UNSUPPORTED")
+    };
+    let (offset, version, length) = (*offset, version.as_deref(), chunk_limit(*length));
     use std::io::Seek;
     let stamp = crate::platform::file_stamp(&file)?;
     ensure!(stamp.len <= DOWNLOAD as u64, "FILE_TOO_LARGE");
@@ -602,9 +606,19 @@ fn project_chunk(
         "{}:{}:{}:{:?}:{:?}",
         stamp.dev, stamp.ino, size, stamp.changed, stamp.modified
     ));
+    if archive_entry.is_some() || *office_pdf {
+        ensure!(version == Some(key.as_str()), "FILE_CHANGED");
+        let response = match (*archive_entry, *office_pdf) {
+            (Some(entry), false) => archive::read(&file, path, &key, entry, offset, length)?,
+            (None, true) => office::read(&file, path, &key, offset, length)?,
+            _ => bail!("BAD_FIELD"),
+        };
+        ensure!(crate::platform::file_stamp(&file)? == stamp, "FILE_CHANGED");
+        return Ok(response);
+    }
     ensure!(version.map_or(offset == 0, |v| v == key), "FILE_CHANGED");
     ensure!(offset == 0 || offset < size, "BAD_CURSOR");
-    let mut bytes = vec![0; chunk_limit(length).min(size - offset)];
+    let mut bytes = vec![0; length.min(size - offset)];
     file.seek(std::io::SeekFrom::Start(offset as u64))?;
     file.read_exact(&mut bytes).context("FILE_CHANGED")?;
     ensure!(crate::platform::file_stamp(&file)? == stamp, "FILE_CHANGED");

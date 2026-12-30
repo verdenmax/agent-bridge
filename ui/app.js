@@ -125,6 +125,7 @@ Object.assign(errors,{
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 64 MiB，请在电脑查看",
   FILE_MANAGER_UNAVAILABLE:"无法打开文件管理器，请检查电脑的桌面会话和默认文件管理器。",
+  ARCHIVE_LIMIT:"压缩包超过预览上限（2048 项或解压后 96 MiB）。",BAD_ARCHIVE:"压缩包损坏或格式不受支持。",
   UPLOAD_FULL:"电脑上的临时附件空间已满，请稍后重试",
   BAD_ATTACHMENT:"上次发送的附件可能已失效，请核对原附件后重试",
   BAD_FIELD:"请求参数不兼容，请核对手机和电脑上的版本",
@@ -3121,7 +3122,7 @@ async function addLocalFiles(files){
     else sessionModal("无法添加附件",el("p",reason));
   }
   // Preview-only documents must never silently enter a message or split a batch.
-  const documentFile=batch.find(f=>/\.(pdf|zip)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
+  const documentFile=batch.find(f=>/\.(pdf|zip|tar|gz|tgz|docx?|pptx?)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
     f.size>256*1024&&(/^text\//i.test(f.type)||/\.(html?|md|markdown|mdown|mkd|txt|csv|tsv|json|xml|svg|ya?ml|toml|ini|log|css|[cm]?js|jsx|tsx?|py|rs|go|java|kt|swift|cpp|c|h|sh|sql)$/i.test(f.name)));
   if(documentFile){
     const kind=/\.pdf$/i.test(documentFile.name)||documentFile.type==="application/pdf"?"PDF":"此文件";
@@ -3189,7 +3190,7 @@ function attachmentOptions(){
   const items=[button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF 或 ZIP 可在本机预览，不会添加到消息。")];
+  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF、Word、PPT、ZIP、TAR 或 GZ 可在本机预览，不会添加到消息。")];
   const projectChoice=button("浏览项目文件","border wide",()=>browse({fromAttach:true},id));
   projectChoice.id="browseAttachment";projectChoice.hidden=!projectFiles();
   composerModal("添加到对话",...items,projectChoice);
