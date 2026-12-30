@@ -3278,6 +3278,9 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
     // Finish this roster's automatic task selection before asking for the
     // ring's account. The default and the first live task can differ.
     queueMicrotask(quota.tick);
+    // A failed startup catalog can leave desktop file controls hidden.
+    // Recheck scope with the ordinary roster, without repeating model discovery.
+    if(!mobile&&!writerCheck&&!catalog&&!catalogRequest)readScope().catch(()=>{});
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if((reconnect||retryDrawer)&&grant)phone.syncConnection(grant);
     if(mobile&&drawer?.local)syncLocalDrawer();

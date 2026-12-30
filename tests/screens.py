@@ -4225,6 +4225,12 @@ async def check_initial_quota(page,link,delayed):
         await page.evaluate("refresh({writerCheck:true})")
         if delayed=="catalog":
             assert not reads
+            # A regular refresh restores file access and the correct default
+            # without opening a task or repeating engine discovery.
+            await page.evaluate("refresh()")
+            await expect(page.locator("#computerFiles")).to_be_visible()
+            await expect(ring).to_have_accessible_name(re.compile("^Antigravity .*61%"))
+            assert not await page.evaluate("!!catalog.harnesses")
             await page.locator("#new").click()
         else:
             await page.wait_for_function("()=>current?.engine==='antigravity'")
