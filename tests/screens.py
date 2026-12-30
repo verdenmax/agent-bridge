@@ -10038,10 +10038,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     await expect(app.locator("#dialogBody")).to_contain_text("暂时连不上电脑")
                     await app.evaluate("refresh()")
                     await app.wait_for_function("()=>!online&&!refreshing")
-                    # The sliding transform can round a 48 px target down in
-                    # getBoundingClientRect. Measure the settled offline drawer.
                     await expect(app.locator("#dialogBody .readRetry")).to_be_visible()
-                    await app.locator("#modal").evaluate("d=>Promise.all(d.getAnimations().map(a=>a.finished))")
                     await touch_targets(app,"#dialogBody button:visible")
                 finally:
                     device_ui.scope_offline=device_ui.list_offline=False
@@ -10564,8 +10561,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.set_viewport_size({"width":640,"height":160})
         await expect(match).to_be_in_viewport(ratio=.95)
         await expect(match).to_be_focused()
-        # The sliding transform can round a 48px box down to 47.99998 mid-frame.
-        await app.locator("#modal").evaluate("el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))")
         await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
         # A narrow split view may not have space for sticky search and a row.
         await app.set_viewport_size({"width":320,"height":96})
