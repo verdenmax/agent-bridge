@@ -7185,7 +7185,12 @@ async function setPin(row,pinned){
   const generation=cycle,session=row.session,key=pinKey(session);
   if(pinning.has(key))return;
   const binding=pinBinding(row),matches=item=>item?.session===session&&pinBinding(item)===binding;
-  const activity=appliedActivity,listed=rosterRead,pane=$("sessionPane"),top=pane.scrollTop;
+  const activity=appliedActivity,listed=rosterRead,pane=$("sessionPane");
+  // List reconciliation can move scrollTop on its own (scroll anchoring).
+  // Cancel the reveal only on an actual navigation gesture.
+  const reveal=pinned&&sidebar?new AbortController():null;
+  if(reveal)for(const type of ["wheel","pointerdown","touchstart","focusin","keydown"])
+    pane.addEventListener(type,()=>reveal.abort(),{passive:true,signal:reveal.signal});
   pinning.add(key);
   try{
     const result=await rpc("pin",{session,pinned});
@@ -7214,14 +7219,16 @@ async function setPin(row,pinned){
     if(generation===cycle&&matches(current)&&current.pinned===pinned){
       // While the host was replying the reader may have moved on. Never
       // leave the keyboard focus on a task scrolled out of sight.
-      if(pinned&&sidebar&&!pane.contains(document.activeElement)&&pane.scrollTop===top)pane.scrollTop=0;
+      if(reveal&&!reveal.signal.aborted&&sidebar&&!pane.contains(document.activeElement)){
+        pane.scrollTop=0;rememberRail(pane);
+      }
       flash(pinned?"已置顶":"已取消置顶");
     }
   }catch(e){
     if(generation!==cycle||!matches(current))return;
     if(!missingReceipt(e))throw e;
     banner("暂时无法确认置顶状态，请重新打开或刷新任务列表核对。","pin:"+pinned);
-  }finally{pinning.delete(key);pickers.check();}
+  }finally{reveal?.abort();pinning.delete(key);pickers.check();}
 }
 // A rejected first send can leave the log selected with a new, idle binding.
 function disconnectTarget(row){
