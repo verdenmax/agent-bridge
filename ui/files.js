@@ -922,7 +922,17 @@ const messageFiles=(()=>{
     }else append(pre,0,text.length);
     if(focus){
       // Keep the requested line in view on rotation, until the reader takes over.
-      const center=()=>{if(focus.isConnected)focus.scrollIntoView({block:"center",inline:"nearest"});};
+      const center=()=>{
+        if(!focus.isConnected)return;
+        // Find can reveal another line and add a horizontal scrollbar.
+        // That resize belongs to the reader, not the original line link.
+        const selection=getSelection();
+        if(selection&&!selection.isCollapsed&&pre.contains(selection.focusNode)){
+          lineObserver?.disconnect();
+          return;
+        }
+        focus.scrollIntoView({block:"center",inline:"nearest"});
+      };
       if(window.ResizeObserver){
         const observer=lineObserver=new ResizeObserver(center);
         observer.observe(pre);

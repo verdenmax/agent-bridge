@@ -2245,8 +2245,15 @@ function preserveClosedDrafts(row,history,saved=closedDrafts,read=session=>
   const closed={label,items};
   // A different tab can close an idle binding before a rejection reaches us.
   // The in-flight message becomes recoverable only after definite failure.
-  if(record?.outgoing&&!record.accepted)record.outgoing.closed=closed;
-  for(const prior of unconfirmed)if(prior.session===session&&prior.outgoing)prior.outgoing.closed=closed;
+  function detach(r){
+    if(!r||r.session!==session||r.accepted)return;
+    if(r.outgoing)r.outgoing.closed=closed;
+    // A lost Stop or decision has no outgoing message. Retain just
+    // enough context to check the original ID, never the answer.
+    else if(r.request||r.op==="interrupt")r.closedAction=label;
+  }
+  detach(record);
+  for(const prior of unconfirmed)detach(prior);
   if(items.size)saved.set(session,closed);
 }
 function rememberManagedDrafts(saved,remaining,read){
@@ -2288,8 +2295,8 @@ const projectError="请检查电脑上的项目绝对路径，确认目录存在
 // whether the first message was delivered. Keep only the original status
 // action until the host confirms rejection. Never offer a resend here.
 function closedReceipt(r){
-  return r.check&&r.outgoing?.closed&&r.outgoing.dispatched&&
-    (!mobile||catalog?.workspace&&catalog.write&&!computers.sealed())&&
+  return r.check&&(r.closedAction||r.outgoing?.closed&&r.outgoing.dispatched)&&
+    (!mobile||catalog?.workspace&&catalog.write&&(!r.request||catalog.decide)&&!computers.sealed())&&
     !roster.some(row=>row.session===r.session);
 }
 function taskCheckList(){
@@ -2322,7 +2329,8 @@ function creationSummary({project,label,text}){
 function taskChecks(){
   const entries=[],{records,title}=taskCheckList();
   for(const r of records){
-    const summary=r.creation||{label:r.outgoing.closed.label,text:r.outgoing.text||"附件消息"};
+    const summary=r.creation||(r.closedAction?{label:r.closedAction,text:r.label}:
+      {label:r.outgoing.closed.label,text:r.outgoing.text||"附件消息"});
     const group=creationSummary(summary),report=el("div",null,"problem");
     group.append(report);entries.push(group);
     showReceipt(report,r);
@@ -2345,7 +2353,8 @@ function taskChecks(){
   }
   // Rechecking access before opening a confirmed task can also report
   // unrelated file or approval changes. Keep the original receipt visible.
-  if(entries.length)editorModal(scope=>scope.workspace&&scope.write,title,...entries);
+  if(entries.length)editorModal(scope=>scope.workspace&&scope.write&&
+    (!mobile||scope.decide||!records.some(r=>r.request)),title,...entries);
   else{
     dismiss();
     // Release the discarded text and confirmation handler with the last draft.
@@ -2421,7 +2430,7 @@ function showReceipt(out,r,onSettled,retry){
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
-    if(detached&&!r.check&&r.failed&&inDialog(query)){taskChecks();return;}
+    if(detached&&!r.closedAction&&!r.check&&r.failed&&inDialog(query)){taskChecks();return;}
     if(!r.check&&(r.control||r.fork))onSettled?.(r);
     if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled,retry);
   }
@@ -2466,6 +2475,7 @@ async function checkReceipt(r,onSettled){
     r.message=missingReceipt(e)?"查询状态失败 · "+failure(e).replace(/。$/,"")+"。"+verifyBeforeRetry:failure(e);
   }finally{r.checking=null;}
   if(r.request)finishDecision(r);
+  if(r.closedAction)updateTaskChecks();
   if(r.fork||r.op==="interrupt"&&current?.session===r.session)controls();
   if(currentFollowup(r)){
     if(r.accepted)draw(snapshot);
@@ -2549,6 +2559,7 @@ async function resolveDecision(session,{request,kind},decision,answers){
   }
   if(generation!==cycle)return;
   finishDecision(r);receipt();
+  if(r.closedAction)updateTaskChecks();
 }
 function finishDecision(r){
   if(r.answerKey&&!r.check&&["BAD_DECISION","BAD_INPUT"].includes(r.rejection)&&
@@ -2567,7 +2578,8 @@ function finishDecision(r){
   syncReply(r);
   // Do not depend on the next watch: the reader can leave immediately
   // after a decision. A newer snapshot may already have retired the card.
-  if(r.accepted&&(current?.session!==r.session||snapshot?.pending?.some(q=>q.request===r.request)))
+  if(r.accepted&&(!r.closedAction||roster.some(row=>row.session===r.session))&&
+     (current?.session!==r.session||snapshot?.pending?.some(q=>q.request===r.request)))
     refresh({afterMutation:true});
 }
 function rememberAction(row,label,r){
@@ -2674,6 +2686,9 @@ function keepDraftModel(row,text){
   const model=$("model").value,effort=$("effort").value;
   draftModels.delete(row.session);
   if(!text||!model||catalog?.write===false||mainDraftBusy(row.session))return;
+  rememberDraftModel(row,text,{model,effort,rejectedSelection});
+}
+function rememberDraftModel(row,text,{model,effort,rejectedSelection}){
   draftModels.set(row.session,{text,model,effort,rejectedSelection,ref:row.thread_ref||null,engine:row.engine,project:row.project});
   if(draftModels.size>16)draftModels.delete(draftModels.keys().next().value);
 }
@@ -3771,8 +3786,14 @@ function finishOutgoing(r,late=false){
     // Invalidate the refused menu even if a new draft owns the editor.
     // The earlier choice may only return with its own text and authority.
     const choice=draft.pendingChoice;
-    const refused=here&&choice&&rejectsChoice(r.rejection)&&choice.guard===version&&
-      choice.writeAtStart===writeRevision&&choice.grant===catalog?.grant_revision&&has("send_with_model");
+    const refusedChoice=choice&&rejectsChoice(r.rejection)&&choice.writeAtStart===writeRevision&&
+      choice.grant===catalog?.grant_revision&&catalog?.write!==false;
+    const origin=choice?.origin;
+    const returning=origin&&current?.session===r.session&&current.engine===origin.engine&&
+      current.project===origin.project&&sameDraftThread(origin.thread_ref,current);
+    // A task can temporarily lose send_with_model while opening. Keep
+    // the rejected choice visible and blocked even in that interval.
+    const refused=here&&refusedChoice&&(choice.guard===version||returning&&!editing);
     if(refused&&choice.offered===modelOptions){
       retireOfferedModels(choice.offered);
       if(editing&&$("model").value===choice.model&&
@@ -3815,6 +3836,8 @@ function finishOutgoing(r,late=false){
       keepUnsentForSession(r.session,draft.text,undefined,missing);
     }else if(!here&&attempts.get(r.session)===r&&!drafts.get(r.session)){
       saveDraft(r.session,draft.text,draft.warning);
+      if(refusedChoice&&origin&&draft.text)
+        rememberDraftModel(origin,draft.text,{...choice,rejectedSelection:true});
       // A definite refusal may arrive after leaving the original editor.
       if(draft.proof?.session===r.session&&historyDraftFree(r.session))
         drafts.get(r.session).history=draft.proof;
@@ -4142,11 +4165,16 @@ async function submit(op,reply){
     dispatching.delete(r);
     const sameDraft=guard===version&&writeAtStart===writeRevision&&r.generation===cycle;
     const rejectedModel=sameDraft&&rejectsChoice(r.rejection);
-    if(sameDraft&&args.model&&grant===catalog?.grant_revision){
+    if(args.model&&grant===catalog?.grant_revision&&writeAtStart===writeRevision){
       if(!linked&&rejectedModel&&retireOfferedModels(offered))rejectedSelection=true;
-      else if(r.check&&r.outgoing)
-        r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,writeAtStart,grant,
-          binding:linked,listed,resumeGrant};
+      else if(r.outgoing&&(r.check||!sameDraft&&rejectsChoice(r.rejection))){
+        // An explicit model must not silently become the default after a
+        // rejection. Never restore privileges or transfer across a resume.
+        const origin=!linked&&source.state!=="history"&&{session:r.session,engine:source.engine,
+          project:source.project,thread_ref:source.thread_ref||null};
+        if(sameDraft||origin)r.outgoing.pendingChoice={model:args.model,effort:args.effort,offered,guard,
+          writeAtStart,grant,origin,binding:linked,listed,resumeGrant};
+      }
     }
     finish();
     // A refused ACP request may still announce a new permission mode.
@@ -5191,6 +5219,7 @@ function applyScope(data,full=false,request=++scopeRead){
       closedDrafts.clear();updateTaskChecks();
     }
     else if(lostDecide){
+      updateTaskChecks();
       for(const [key,draft] of questionDrafts)if(draft.blocking)questionDrafts.delete(key);
     }
     refusedAnswers.clear();
