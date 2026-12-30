@@ -2426,6 +2426,27 @@ async def check_composer(page):
             throw Error("missing reading marker");
           };
           const distance=range=>range.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight/2;
+          // Read a rolling command, then let either channel finish it first.
+          for(const feedFirst of [true,false]){
+            snapshot=running;draw(snapshot);
+            const batch=part=>({parts:[{...output,id:"earlier"},{...output,...part},plan]});
+            await tick(stream,batch({text:plain}));
+            const line=mark($("flow"));
+            reader.scrollTop+=distance(line);selection.addRange(line);
+            const text=plain.slice(plain.indexOf("reading-12"))+"!";
+            await tick(stream,batch({text,clipped:true}));
+            if(Math.abs(distance(mark($("flow"))))>2||selection.toString()!==needle)
+              throw Error("clipping a long command displaced its selected line");
+            if(feedFirst)await tick(stream,{parts:[plan]});
+            await tick(watch,{snapshot:recorded});
+            if(!feedFirst)await tick(stream,{parts:[plan]});
+            if(selection.toString()!==needle||!$("flow").firstElementChild.contains(selection.anchorNode))
+              throw Error("completed command moved or lost selected output");
+            if(feedFirst){selection.removeAllRanges();document.dispatchEvent(new Event("selectionchange"));}
+            else await tick(stream,Error("DENIED"));
+            if($("flow").querySelector("[data-tool]"))throw Error("retained command after deselection or lost access");
+            renderFlow([]);
+          }
           // Identical wording, missing IDs and late frames cannot identify a
           // plan. A final item can also replace a differently worded draft.
           const otherPlan={...plan,id:"other"},note={...plan,kind:"text",position:3};
@@ -3400,7 +3421,7 @@ async def check_composer(page):
             const y=$("close").getBoundingClientRect().top;
             update(tool);
             if(Math.abs(y-$("close").getBoundingClientRect().top)>1)throw Error("live tool moved Close");
-          }else source.open=true;
+          }else if(!source.open)source.querySelector("summary").click();
           const view=mobile?$("dialogBody"):source,output=view.querySelector("pre");
           if(!mobile){
             await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
@@ -3551,7 +3572,7 @@ async def check_composer(page):
         const tools=[{...run,id:"one",position:1},{...run,id:"two",position:2}];
         snapshot={active_turn:"run",events:tools};draw(snapshot);
         const call=$("messages").querySelector(mobile?".activity":".record");
-        if(!mobile)call.open=true;
+        if(!mobile)call.querySelector("summary").click();
         const trigger=mobile?call:call.querySelector(".toolRecord");
         trigger.focus();response={text:"detail"};trigger.click();
         if(mobile)$("dialogBody").querySelector(".toolRecord").click();
@@ -7576,10 +7597,18 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           // Grouping moves the live stack, including each nested output scroller.
           const pair=events.slice(0,2).map((e,i)=>({...e,id:"scroll"+i,output:"line\\n".repeat(100)}));
           draw({events:pair,active_turn:"synthetic"});
-          const record=$("messages").querySelector(".record"),output=record.querySelector(".output");
-          record.open=true;record.querySelector("summary").focus();output.scrollTop=500;
-          draw({events:pair});
-          if(!output.closest(".steps[open]")||output.scrollTop!==500)throw Error("grouping reset tool output");
+          const record=$("messages").querySelector(".record");
+          if(record.querySelector(".callBox"))throw Error("rendered an unopened live preview");
+          record.querySelector("summary").click();
+          const output=record.querySelector(".output");
+          output.scrollTop=500;
+          // Reading a tool while drafting a follow-up must not depend on
+          // the summary keeping focus. A later explicit collapse still wins.
+          $("text").focus();draw({events:pair});
+          const group=output.closest(".steps[open]");
+          if(!group||output.scrollTop!==500)throw Error("grouping reset tool output");
+          group.open=false;draw({events:pair});
+          if(group.open)throw Error("an open call cancelled a manual collapse");
           events.splice(5,0,...[5,6].map(position=>({role:"system",position,text:"已压缩上下文"})));
           events.unshift({role:"system",position:0,text:"本轮已中断"});
           window.demoView={active_turn:"synthetic",events};draw(demoView);
@@ -7595,9 +7624,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return summary===document.activeElement&&!summary.parentElement.open;
         }""")
         # The external log can advance without an app-server turn handle.
+        first_call=pc.locator("#messages .record>summary").first
+        await first_call.click()
         assert await pc.evaluate("""()=>{
           const first=$("messages").querySelector(".record"),note=$("messages").querySelector(".note");
-          first.open=true;first.querySelector("summary").focus();
+          first.querySelector("summary").focus();
           const output=first.querySelector("pre.output");
           getSelection().setBaseAndExtent(output.firstChild,0,output.firstChild,6);
           demoView.events[1].output+=" continued";
@@ -7608,8 +7639,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           return kept&&note.isConnected&&first.contains(document.activeElement)&&first.open&&
             !$("messages").querySelector(".steps");
         }""")
+        await first_call.click()
         await pc.evaluate("""()=>{
-          document.activeElement.blur(); // No active reader. The group should now fold.
+          document.activeElement.blur();end(); // Back at the tail without an active reader.
           // The stream is already rendering a reply. Its next patch beats
           // the matching tool in the synthetic watch, independent of the host.
           liveAssistant=true;

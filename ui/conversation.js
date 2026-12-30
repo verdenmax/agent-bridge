@@ -1766,7 +1766,7 @@ function replyReading(live,source,following,{plan=false,shift=0}={}){
   const matching=!!shift||source?.startsWith(plan?live.textContent:live.replySource);
   // A drag can start in an older message and end in this reply. Removing
   // the live row otherwise expands the selection to the entire new message.
-  const span=(!mobile||plan)&&selection?.rangeCount&&!selection.isCollapsed&&selection.getRangeAt(0);
+  const span=(!mobile||plan||shift)&&selection?.rangeCount&&!selection.isCollapsed&&selection.getRangeAt(0);
   const start=span?.startContainer,inside=span&&live.contains(span.endContainer);
   // A watch can publish another record immediately before this reply.
   // Do not silently select that new row either.
@@ -1780,7 +1780,7 @@ function replyReading(live,source,following,{plan=false,shift=0}={}){
   if(following&&!picked&&!live.firstElementChild)return;
   const bounds=view.getBoundingClientRect(),rect=live.getBoundingClientRect();
   const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
-  const range=plan&&picked&&selection.getRangeAt(0);
+  const range=(plan||shift)&&picked&&selection.getRangeAt(0);
   const selected=range&&visibleWithin(range,view)&&range.getBoundingClientRect().height<bounds.height/2;
   const reading=!following&&(selected||rect.top<=y&&y<rect.bottom);
   // Formula indices change when the prefix disappears or comes back.
@@ -1791,7 +1791,7 @@ function replyReading(live,source,following,{plan=false,shift=0}={}){
   const point=reading&&matching&&!center?.firstElementChild&&(selected?range:readingPoint(live,x,y));
   function at(target,offset){
     if(target===live&&(plan||!live.firstElementChild))return (offset?live.textContent.length:0)+shift;
-    for(const {node,start,end,base} of replyRuns(live,shift?live.replySource:source))
+    for(const {node,start,end,base} of replyRuns(live,shift?live.replySource??live.textContent:source))
       if(node===target&&offset>=base&&offset-base<=end-start)return start+offset-base+shift;
   }
   const reverse=picked&&selection.focusNode===start&&selection.focusOffset===span.startOffset;
@@ -1829,7 +1829,12 @@ function replyReading(live,source,following,{plan=false,shift=0}={}){
     }
     if(!reading)return;
     const target=point&&locate(index),range=document.createRange();
-    if(target)range.setStart(...target);
+    if(target){
+      range.setStart(...target);
+      // A collapsed caret at the start of a line can land on the
+      // previous line in WebKit. Measure the selected glyph instead.
+      if(selected)range.setEnd(target[0],target[1]+1);
+    }
     const box=formula?.getBoundingClientRect()||target&&range.getBoundingClientRect();
     const next=body.getBoundingClientRect();
     // A final plan scrolls inside its disclosure. Center the same line there
@@ -1893,7 +1898,7 @@ function draw(view,settled){
   const changed=pages.previewTop!==undefined&&tail&&
     (tail.position!==prior?.position||tail.text!==prior?.text||events.length!==pages.tail?.length);
   const bottom=nearEnd(changed),container=$("messages"),restoreInteraction=readingInteraction(container);
-  const held=messageFiles.pressedAnchor(bottom&&end);
+  const held=messageFiles.pressedAnchor(bottom&&end),selected=selectedOutput();
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   // Grouping can temporarily detach the live stack and clamp scrollTop.
   // Measure the individual step before messageNodes moves it.
@@ -1965,7 +1970,7 @@ function draw(view,settled){
   restoreInteraction?.();
   // Do not move focus to a potentially different action in the new snapshot.
   if(localFocus&&document.activeElement===document.body)$("scroll").focus({preventScroll:true});
-  reconcileFlow(events);
+  reconcileFlow(events,selected);
   if(mobile)phone.syncToolSheet(events,current);
   if(view===snapshot&&!pages.resuming&&!view.readFailed&&current&&catalog?.write!==false&&questionDrafts.size){
     // A reply can disappear while the reader is on a different task.
@@ -2878,7 +2883,10 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   const key="steps-"+callKey(tools[0]);
   // The transient stream can clear before the final snapshot. Keep the user's choice.
   if(live&&!interrupted&&!settled?.has(key))return stack;
-  return foldTools(stack,tools,interrupted,expanded.has(key));
+  // A reader can open a live call, then focus the composer to ask
+  // about it. Only an explicit group collapse should hide that call.
+  const reading=!folded&&!settled?.has(key)&&rows.some(row=>row.open);
+  return foldTools(stack,tools,interrupted,reading||expanded.has(key));
 }
 function foldTools(stack,tools,interrupted,open){
   const folded=stack.closest(".steps"),list=folded||el("details",null,"steps");
@@ -3057,13 +3065,15 @@ function toolCard(event,open,thread=current,previous){
   if(!previous){box.dataset.id=callKey(event);box.open=open;box.append(bar);}
   const description=describeTool(event);
   syncToolStatus(box,event,description);
-  // History can contain a full page of folded calls. Materialize the
-  // authorized body on first expansion, then keep its selection and scroll.
-  if(thread.state==="history"&&!box.open&&box.childElementCount===1){
-    box.materializeTool=()=>toolCard(box.toolEvent,true,thread,box);
+  // A live window can also contain a full page of folded calls. Build
+  // the latest authorized preview on first use, then keep selection and scroll.
+  if(!open&&!box.open&&box.childElementCount===1){
+    // Toggle can arrive one paint after the disclosure opens. Hydrate
+    // on the native summary click, with toggle for programmatic opens.
+    bar.onclick=box.materializeTool=()=>toolCard(box.toolEvent,true,thread,box);
     return box;
   }
-  box.materializeTool=null;
+  bar.onclick=box.materializeTool=null;
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);

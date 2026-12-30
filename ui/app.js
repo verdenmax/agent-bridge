@@ -1492,10 +1492,32 @@ function syncFlowVisibility(){
   const pane=$("flow");
   pane.hidden=!pane.childElementCount||(!snapshot&&!watchError&&has("history"));
 }
-function reconcileFlow(events){
+// A finished command may move to a collapsed group while someone is
+// copying its live output. Keep only that selected row until deselection.
+let pickedOutput;
+function selectedOutput(){
+  const s=getSelection();
+  if(!s?.rangeCount||s.isCollapsed||!has("stream"))return;
+  const row=s.anchorNode?.parentElement?.closest(".delta");
+  if(row?.parentNode===$("flow")&&toolPart(row.flowPart)&&row.contains(s.focusNode)&&
+      visibleWithin(s.getRangeAt(0),$("scroll")))return row;
+}
+document.addEventListener("selectionchange",()=>{
+  if(!pickedOutput||pickedOutput===selectedOutput())return;
+  const row=pickedOutput;
+  pickedOutput=null;
+  if(!row.isConnected)return;
+  const bottom=nearEnd(),restore=!bottom&&transcriptAnchor($("messages"));
+  row.remove();
+  syncFlowVisibility();
+  if(bottom)end();else restore?.();
+});
+function reconcileFlow(events,selected){
   const pane=$("flow");
   for(const row of [...pane.children]){
-    if(retiredOutput(row.flowPart,events))row.remove();
+    if(!retiredOutput(row.flowPart,events))continue;
+    if(row===selected)pickedOutput=row;
+    else row.remove();
   }
   syncFlowVisibility();
 }
@@ -1514,20 +1536,35 @@ function renderFlow(parts,trackReplies=false){
   // already shown in history on every new chunk of the assistant's reply.
   const visible=parts.filter(p=>!retiredOutput(p,snapshot?.events));
   const bottom=nearEnd(visible.length>0),held=messageFiles.pressedAnchor(bottom&&end);
+  const selected=trackReplies&&visible.length<12&&selectedOutput();
   const preview=!was&&liveAssistant&&watchHandoff(visible,bottom,true);
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
+  const keyOf=item=>json([item.role,item.message_ref||item.id]);
+  // Resets (including lost access) and a full live window take precedence.
+  pickedOutput=null;
+  if(selected&&!visible.some(p=>keyOf(p)===selected.partKey)){
+    pickedOutput=selected;
+    // Earlier parts can retire in the same frame. Keep this row ahead
+    // of surviving later parts and anything newly appended.
+    const next=visible.findIndex(p=>{
+      const row=prior.get(keyOf(p));
+      return !row||(selected.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    visible.splice(next<0?visible.length:next,0,selected.flowPart);
+  }
   const shifted=[];
   const rows=visible.map(item=>{
-    const key=json([item.role,item.message_ref||item.id]),old=prior.get(key);
+    const key=keyOf(item),old=prior.get(key);
     const row=old&&old.flowPart.turn===item.turn?old:deltaRow(item.role);
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
-    }else if(!held&&item.role==="assistant"&&item.clipped&&!item.append&&item.turn&&
-        item.message_ref&&row.flowPart.message_ref===item.message_ref&&(!bottom||!getSelection()?.isCollapsed)){
+    }else if(!held&&item.clipped&&!item.append&&item.turn&&(!bottom||!getSelection()?.isCollapsed)&&
+        (item.role==="assistant"?item.message_ref&&item.message_ref===row.flowPart.message_ref:
+          item.id&&item.id===row.flowPart.id)){
       const live=row.lastElementChild;
-      const shift=clippedShift(live.replySource,item.text);
+      const shift=clippedShift(live.replySource??row.flowPart.text,item.text);
       const apply=shift&&replyReading(live,item.text,bottom,{shift});
       if(apply)shifted.push(()=>apply(live));
     }
