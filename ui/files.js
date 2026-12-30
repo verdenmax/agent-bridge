@@ -537,11 +537,21 @@ const messageFiles=(()=>{
     const live=()=>epoch===cacheVersion;
     const show=src=>{
       if(!live()||!box.isConnected)return;
-      const img=el("img");img.alt="";img.onload=()=>{if(live()&&box.isConnected)box.replaceChildren(img);};img.src=src;
+      const img=el("img");img.alt="";img.decoding="async";
+      // Keep large local images out of JS strings. Revoke even if the chip
+      // was removed or the file became unavailable during decoding.
+      const local=src instanceof Blob;
+      const url=local?URL.createObjectURL(src):src;
+      img.onload=img.onerror=event=>{
+        img.onload=img.onerror=null;
+        if(local)URL.revokeObjectURL(url);
+        if(event.type==="load"&&live()&&box.isConnected)box.replaceChildren(img);
+      };
+      img.src=url;
     };
     const start=async started=>{
       if(!live()||!box.isConnected)return;
-      if(f.local){const reader=new FileReader();reader.onload=()=>show(reader.result);reader.readAsDataURL(f.local);return;}
+      if(f.local)return show(f.local);
       const key=json([f.session,f.id]);
       if(thumbs.has(key))return show(thumbs.get(key));
       let job=pendingThumbs.get(key);
@@ -859,10 +869,34 @@ const messageFiles=(()=>{
       if(next<0)break;
       start=next+1;number++;
     }
-    if(line&&number===line){
-      const next=text.indexOf("\n",start),end=next<0?text.length:next;
-      const focus=el("mark",text.slice(start,end));
-      pre.append(text.slice(0,start),focus,text.slice(end));
+    const found=line&&number===line;
+    const next=found?text.indexOf("\n",start):-1,end=next<0?text.length:next;
+    const focus=found&&el("mark",text.slice(start,end));
+    function append(node,from,to){
+      if(focus&&from<=start&&(start<to||start===text.length&&to===start))
+        node.append(text.slice(from,start),focus,text.slice(end,to));
+      else node.textContent=text.slice(from,to);
+    }
+    // Keep complete, selectable source text, but only lay out nearby lines.
+    // Bound the node count even for a newline-heavy file. A single line is
+    // never split, so tabs, blank lines and the target mark stay intact.
+    if(text.length>65536&&CSS.supports("contain-intrinsic-block-size","auto 1lh")){
+      const group=Math.max(128,Math.ceil(text.length/4096));
+      for(let from=0,to=0;from<text.length;from=to){
+        let lines=0;
+        while(to<text.length&&lines<group){
+          const newline=text.indexOf("\n",to);
+          to=newline<0?text.length:newline+1;
+          lines++;
+        }
+        const block=el("span",null,"sourceLines");
+        block.style.containIntrinsicBlockSize="auto "+lines+"lh";
+        append(block,from,to);
+        pre.append(block);
+      }
+      if(focus&&!focus.parentNode)pre.append(focus);
+    }else append(pre,0,text.length);
+    if(focus){
       // Keep the requested line in view on rotation, until the reader takes over.
       const center=()=>{if(focus.isConnected)focus.scrollIntoView({block:"center",inline:"nearest"});};
       if(window.ResizeObserver){
@@ -873,8 +907,7 @@ const messageFiles=(()=>{
       }else requestAnimationFrame(center);
     }else{
       if(line)detail.push("无法定位，当前文件只有 "+number+" 行");
-      if(text)pre.textContent=text;
-      else pre.setAttribute("aria-label","空文件");
+      if(!text)pre.setAttribute("aria-label","空文件");
     }
     return pre;
   }
@@ -1257,6 +1290,9 @@ const messageFiles=(()=>{
       const stream=!parent&&archivePreview.streamName.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
+      const saved=f.saved||parent?.saved;
+      const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
+      const direct=!mobile&&canExport&&intent==="save";
       const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
       let blob,kind;
       if(parent){
@@ -1273,12 +1309,19 @@ const messageFiles=(()=>{
         kind={mime:"application/zip"};
       }else{
         blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
-        kind=blob?await inspect(blob):{mime:"application/zip"};
+        if(!direct)kind=blob?await inspect(blob):{mime:"application/zip"};
       }
       if(!folder&&!blob&&office&&f.local&&source.size<=filePreview.cardLimit)
         blob=f.local;
       if(!live())return;
       if(f.path&&!folder)displays.refresh(f,{blob,size:source.size,version:source.version});
+      // A direct Web download still uses the authorized versioned reader.
+      // Do not mount Markdown, images, or a large text layout just to save.
+      if(direct){
+        await save(blob||await source.read(0,undefined,live,progress),f.name,live);
+        if(live())close();
+        return;
+      }
       const {mime,text}=kind;
       let archive;
       if(!parent&&mime==="application/zip"){
@@ -1299,8 +1342,6 @@ const messageFiles=(()=>{
       // A source-line hint is meaningful only for a decoded text view.
       const line=text!==undefined&&!archive?f.line:null;
       const title=$("fileTitle"),path=f.path||f.saved?.row.path||f.name,detail=info({...f,line,size:source.size});
-      const saved=f.saved||parent?.saved;
-      const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
       if(saved)detail.unshift("本机副本",computers.title(false,saved.peer),new Date(saved.row.time).toLocaleString());
       if(!canExport)detail.push("仅预览");
       if(origin)detail.push(origin);
@@ -1407,8 +1448,7 @@ const messageFiles=(()=>{
 // The host cursor and the DOM window have different lifetimes. Keep measured
 // heights for wrapping names, but retain buttons only around the viewport and
 // for a live keyboard, menu or preview return target.
-function directoryWindow(scroll,list,item){
-  const estimate=66,overscan=8;
+function directoryWindow(scroll,list,item,estimate=66){
   let data=[],index=new Map(),buttons=new Map(),offsets=[0],heights=new WeakMap();
   let width=0,first=-1,last=-1,origin;
   list.addEventListener("focusin",e=>{origin=e.target.fileItem?.name;});
@@ -1432,6 +1472,8 @@ function directoryWindow(scroll,list,item){
       width=scroll.clientWidth;heights=new WeakMap();
       measure();top=offsets[anchor]+delta;force=true;
     }
+    // Small folders need no spacers and keep their full keyboard order.
+    const overscan=data.length<=64?data.length:8;
     const start=Math.max(0,position(Math.min(top,offsets.at(-1)-height))-overscan);
     const end=Math.min(data.length,position(top+height)+1+overscan);
     if(!force&&first===start&&last===end)return;
@@ -1489,9 +1531,11 @@ function directoryWindow(scroll,list,item){
     if(i===undefined)return;
     // The window may have shrunk while a child was open. Mount the
     // destination before correcting for padding and measured row heights.
-    inset=Math.max(0,Math.min(inset,scroll.clientHeight-estimate));
-    paint(offsets[i]-inset,true);
+    // An archive list grows from an empty min-height to its reader
+    // height only after the first rows (and their spacers) are present.
+    paint(offsets[i],true);
     const button=buttons.get(name);
+    inset=Math.max(0,Math.min(inset,scroll.clientHeight-estimate));
     scroll.scrollTop+=button.getBoundingClientRect().top-scroll.getBoundingClientRect().top-inset;
     if(focus)button.focus({preventScroll:true});
     button.scrollIntoView({block:"nearest"});
@@ -1505,7 +1549,15 @@ function directoryWindow(scroll,list,item){
     }
   });
   const insetOf=name=>buttons.get(name)?.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
-  return {paint,insetOf,get count(){return data.length;},set(entries,top=scroll.scrollTop,target,inset,focus=true){
+  // A raw scroll offset belongs to the measured heights of this window.
+  // Carry the visible row through a directory refresh or a nested preview.
+  function location(name){
+    const top=scroll.scrollTop;
+    if(name==null&&top>0)name=data[position(top+scroll.clientHeight/2)]?.name;
+    const inset=name==null?null:insetOf(name);
+    return {top,count:data.length,...(Number.isFinite(inset)?{name,inset}:{})};
+  }
+  return {paint,insetOf,location,set(entries,top=scroll.scrollTop,target,inset,focus=true){
     data=entries;index=new Map();
     data.forEach((entry,i)=>index.set(entry.name,i));
     measure();
@@ -1667,7 +1719,7 @@ function fileBrowser({session,project,back,choose}={}){
       if(trail.childNodes.length)trail.append(icon("chevron"));
       const name=p.folder?p.folder.split("/").at(-1):rootLabel||location?.name||folderName(project)||"当前任务";
       const crumb=button(name,"quiet",()=>{
-        if(p===state)state.visit={top:scroll.scrollTop,count:viewport.count};
+        if(p===state)state.visit={...viewport.location(),refresh:true};
         directory(p);
       });
       // Allow a swipe to reveal the distinguishing part of a long root label.
@@ -1731,7 +1783,11 @@ function fileBrowser({session,project,back,choose}={}){
       // Return to the same visual anchor even if earlier rows wrapped.
       // Wait for confirmation before moving keyboard focus to the row.
       viewport.set(prior,visit?.top,visit?.name,visit?.inset,false);
-      if(visit)visit.restoredTop=scroll.scrollTop;
+      if(visit){
+        visit.restoredTop=scroll.scrollTop;
+        // Rotation can clamp the requested inset before confirmation.
+        visit.restoredInset=viewport.insetOf(visit.name);
+      }
     }
     delete state.visit;
     function item(entry,prior){
@@ -1751,8 +1807,7 @@ function fileBrowser({session,project,back,choose}={}){
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
-        state.visit={top:scroll.scrollTop,name:entry.name,count:viewport.count,
-          inset:open.getBoundingClientRect().top-scroll.getBoundingClientRect().top};
+        state.visit=viewport.location(entry.name);
         directory({folder:path,location,parent:state,sort:sort.value});
       });
       open.fileItem=file;
@@ -1834,10 +1889,10 @@ function fileBrowser({session,project,back,choose}={}){
         // A cross-page change makes this a mixed listing. Keep it browsable,
         // but do not validate the old prefix with the newest page's revision.
         revision=after&&revision!==page.listing_revision?null:page.listing_revision;
-        const found=visit&&received.get(visit.name)?.directory;
-        if(next&&visit&&!found){
+        const found=visit&&(visit.refresh?received.has(visit.name):received.get(visit.name)?.directory);
+        if(next&&visit&&(visit.refresh||!found)){
           if(received.size<visit.count)return load(next);
-          if(visit.name&&!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
+          if(!visit.refresh&&visit.name&&!visit.extended&&entries.at(-1)?.directory&&document.activeElement===$("dialogTitle")){
             visit.extended=true;return load(next);
           }
         }
@@ -1847,12 +1902,12 @@ function fileBrowser({session,project,back,choose}={}){
         // Measuring wrapped names and removing the retry footer can move
         // scrollTop even though the reader stayed on exactly the same row.
         const resume=visit&&document.activeElement===$("dialogTitle")&&
-          (scroll.scrollTop===(visit.restoredTop||0)||Math.abs(viewport.insetOf(visit.name)-visit.inset)<2);
+          (scroll.scrollTop===(visit.restoredTop||0)||Math.abs(viewport.insetOf(visit.name)-(visit.restoredInset??visit.inset))<2);
         foot.replaceChildren();
         if(next)foot.append(button("加载更多","quiet wide",()=>load(next),{keepFocus:true}));
         else if(page.partial&&!page.next)foot.append(el("p","旧版电脑端仅显示前 500 项，升级电脑端后可加载更多。"));
         else if(!items.length)foot.append(el("p",search.value?"没有匹配的项目":choose?"没有可进入的子文件夹":"此目录没有可显示的文件"));
-        if(resume&&found)viewport.set(items,visit.top,visit.name,visit.inset);
+        if(resume&&found)viewport.set(items,visit.top,visit.name,visit.inset,!visit.refresh);
         else if(advance&&!visit){
           viewport.set(items,scroll.scrollTop,firstNew);
           if(!firstNew)(foot.querySelector("button")||list.querySelector(".fileEntry:last-of-type"))?.focus();

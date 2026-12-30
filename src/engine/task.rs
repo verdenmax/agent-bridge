@@ -871,43 +871,40 @@ impl Task {
                 json!({"models":list.iter().map(|m|&m["id"]).collect::<Vec<_>>(),"options":list,"current":s.settings["model"],"scope":"session"}),
             );
         }
-        if matches!(op, Op::History { .. } | Op::Transcript { before: None, .. }) {
-            let _ = self.catch_up(false, None).await;
+        if let Some(page) = TimelinePage::request(op) {
+            if page.before.is_none() {
+                let _ = self.catch_up(false, None).await;
+            }
+            let mut state = self.state.lock().await;
+            let s = &mut *state;
+            if let Some(at) = page.before.filter(|p| *p < MEMORY_BASE) {
+                let (origin, max) = s.events.origin.clone().context("BAD_CURSOR")?;
+                ensure!(at <= max, "BAD_CURSOR");
+                drop(state);
+                return origin.older(at).await;
+            }
+            let mut v = s
+                .events
+                .view(s.active.clone(), s.partial, &s.streaming, page)?;
+            v["name"] = json!(s.name);
+            v["engine_settings"] = self.live.observed().unwrap_or_else(|| s.observed.clone());
+            v["settings"] = s.settings.clone();
+            v["current_model"] = s.settings["model"].clone();
+            if let Some(revision) = &s.model_revision {
+                v["model_revision"] = json!(revision);
+                if s.negotiated_models
+                    .as_deref()
+                    .is_some_and(|rows| validate_settings(rows, &s.settings).is_err())
+                {
+                    v["model_choice_required"] = json!(true);
+                }
+            }
+            v["stop_reason"] = json!(s.stopped);
+            v["usage"] = s.usage.clone();
+            return Ok(v);
         }
         let mut s = self.state.lock().await;
         match op {
-            Op::History { .. } | Op::Transcript { .. } => {
-                let before = if let Op::Transcript { before, .. } = op {
-                    *before
-                } else {
-                    None
-                };
-                if let Some(at) = before.filter(|p| *p < MEMORY_BASE) {
-                    let (origin, max) = s.events.origin.clone().context("BAD_CURSOR")?;
-                    ensure!(at <= max, "BAD_CURSOR");
-                    drop(s);
-                    return origin.older(at).await;
-                }
-                let mut v = s
-                    .events
-                    .view(s.active.clone(), s.partial, &s.streaming, before)?;
-                v["name"] = json!(s.name);
-                v["engine_settings"] = self.live.observed().unwrap_or_else(|| s.observed.clone());
-                v["settings"] = s.settings.clone();
-                v["current_model"] = s.settings["model"].clone();
-                if let Some(revision) = &s.model_revision {
-                    v["model_revision"] = json!(revision);
-                    if s.negotiated_models
-                        .as_deref()
-                        .is_some_and(|rows| validate_settings(rows, &s.settings).is_err())
-                    {
-                        v["model_choice_required"] = json!(true);
-                    }
-                }
-                v["stop_reason"] = json!(s.stopped);
-                v["usage"] = s.usage.clone();
-                Ok(v)
-            }
             Op::Steer { .. } | Op::Control { .. } if s.active.is_some() => {
                 let (action, detail) = match op {
                     Op::Steer { turn, .. } => {

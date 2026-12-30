@@ -1252,6 +1252,7 @@ pub fn tool_page(view: &Value, call: &str, offset: usize, raw: bool) -> Result<V
 /// The caller has matched a tool ID. Output-only updates carry no new status.
 pub fn merge_tool(old: &mut Value, event: &Value) {
     if let Some(extra) = event["_native"].as_array() {
+        old.as_object_mut().unwrap().remove("record");
         if !old["_native"].is_array() {
             old["_native"] = json!([])
         }
