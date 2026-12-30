@@ -6331,7 +6331,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         retry=invalid||go;
         throw e;
       }
-      finally{fields.saving=false;form.disabled=go.hidden;updateAction();restore(retry);}
+      finally{
+        fields.saving=false;form.disabled=go.hidden;updateAction();
+        // On a lost receipt, the status action replaces Create below the explanation.
+        restore(go.hidden?report.querySelector("button"):retry);
+      }
     },{keepFocus:true});
     go.id="startTask";
     go.syncConnection=updateAction;

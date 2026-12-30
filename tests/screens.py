@@ -2100,7 +2100,10 @@ async def check_creation_recovery(page):
         go=page.locator("#startTask")
         async def reopen():
             await go.press("Enter")
-            await expect(page.locator(".taskReceipt button")).to_have_text("查询状态")
+            query=page.locator(".taskReceipt button")
+            await expect(query).to_have_text("查询状态")
+            await expect(query).to_be_focused()
+            await expect(query).to_be_in_viewport(ratio=.95)
             await page.locator("#close").click()
             await page.locator("#taskCheck").click()
             summary=page.locator("#dialogBody .creationSummary")
