@@ -5763,17 +5763,35 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#shell")).to_be_hidden()
         # History can beat the first list. A live pin may still displace
         # every history row. Search stays available while both settle.
-        first_list=asyncio.Event()
+        first_list,opening=asyncio.Event(),asyncio.Event()
+        initial=True
         async def late_roster(route):
-            if route.request.post_data_json["op"]=="list":await first_list.wait()
+            op=route.request.post_data_json["op"]
+            if op=="about" and initial:
+                await opening.wait()
+                return await route.fulfill(status=503,body="")
+            if op=="list":await first_list.wait()
             await route.continue_()
         await pc.route("**/rpc",late_roster)
+        size=pc.viewport_size
         try:
+            await pc.set_viewport_size(dict(width=490,height=282))
             await pc.goto(link)
+            await expect(pc.locator("#welcomeText")).to_contain_text("正在连接")
+            await expect(pc.locator("#welcomeText")).to_be_in_viewport()
+            await expect(pc.locator("#shell")).to_be_hidden()
+            assert not await pc.evaluate("!!location.hash")
+            opening.set()
+            retry=pc.get_by_role("button",name="重新连接")
+            await expect(retry).to_be_in_viewport(ratio=1)
+            await pc.set_viewport_size(size)
+            initial=False
+            await retry.click()
             await pc.wait_for_function("()=>namesByThread.size>=2")
             await expect(pc.locator("#filter")).to_be_editable()
             await expect(pc.locator("#sessionPane .entry")).to_have_count(0)
         finally:
+            opening.set()
             first_list.set()
         await expect(pc.locator("#pair")).to_be_enabled()
         await pc.unroute("**/rpc",late_roster)

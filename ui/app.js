@@ -5246,17 +5246,19 @@ async function openConsole(retryKey){
   $("welcomeTitle").textContent="打开电脑控制台";
   $("scan").hidden=$("paste").hidden=true;
   $("welcomeError").replaceChildren();
-  $("welcomeText").textContent=consoleHelp+"。链接仅供本人使用。";
-  if(!/^[a-f0-9]{32}$/.test(key||"")){$("welcome").hidden=false;return;}
+  const message=$("welcomeText"),help=consoleHelp+"。链接仅供本人使用。";
+  message.setAttribute("role","status");
+  $("welcome").hidden=false;
+  if(!/^[a-f0-9]{32}$/.test(key||"")){message.textContent=help;return;}
+  message.textContent="正在连接电脑服务…";
   auth=key;
   try{await refreshMode();}
   catch(e){
     if(key!==auth||about)return;
-    $("welcome").hidden=false;
-    if(e.message!==consoleHelp){
-      $("welcomeText").textContent=failure(e);
-      $("welcomeError").append(button("重新连接","border",()=>openConsole(key)));
-    }
+    if(e.message===consoleHelp){message.textContent=help;return;}
+    message.textContent=failure(e);
+    $("welcomeError").append(button("重新连接","border",()=>openConsole(key)));
+    revealPairingError();
     return;
   }
   if(key!==auth||!$("shell").hidden)return;

@@ -41,6 +41,9 @@ dialog{background:var(--surface);width:min(390px,92vw);color:inherit;max-height:
 #shell.compact #switcher{display:flex}
 /* In a short split view reserve space for the task list, even with large text. */
 @media(max-height:440px){
+  body:not(.mobile) #welcome .illustration{display:none}
+  body:not(.mobile) #welcome :is(.brand,footer){padding-block:10px}
+  body:not(.mobile) #welcomeText{margin-block:8px}
   aside .brand{display:none}
   aside .search{margin-top:8px}
   aside .navActions .primary{min-width:0;white-space:normal;padding-inline:4px}
