@@ -1578,7 +1578,7 @@ function readingAnchor(rows,viewport=$("scroll"),tasks=false,reference=readingRe
   return restore;
 }
 function transcriptAnchor(container,viewport){
-  const rows=container.querySelectorAll(":scope > :not(.steps,.activityLog), .steps > summary, .activityLog > *");
+  const rows=container.querySelectorAll(":scope > :not(.steps,.liveSteps,.activityLog), .steps > summary, .activityLog > *");
   return readingAnchor(container===$("messages")&&!$("flow").hidden?[...rows,...$("flow").children]:rows,viewport);
 }
 // Reparenting during folding or pagination can clear focus and native selection.
@@ -2838,7 +2838,7 @@ function activity(e){
 }
 const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
   (e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
-const activityStack=node=>node.classList.contains("steps")?node.lastElementChild:node;
+const activityStack=node=>node.matches(".steps,.liveSteps")?node.lastElementChild:node;
 // A rolling window can archive one call per refresh. Fold across known page
 // seams, retaining each original control and the cursor that owns its detail.
 function joinActivity(left,right,{append=false}={}){
@@ -2854,7 +2854,7 @@ function joinActivity(left,right,{append=false}={}){
   if(earlier.childElementCount+stack.childElementCount>128)return;
   const tools=activityCalls([...earlier.children,...stack.children]);
   const {joins}=fragment,turn=fragment.turn??head.turn;
-  const reading=node=>node.open??node.querySelector(".record[open],.savedTool[open]");
+  const reading=node=>node.matches(".steps")?node.open:node.querySelector(".record[open],.savedTool[open]");
   const keepOpen=reading(left)||reading(right);
   const restore=readingInteraction(left),restoreNext=right.matches(".steps")?null:readingInteraction(right);
   if(append){
@@ -2922,12 +2922,12 @@ function continueInterruption(node,next){
   }
 }
 const callKey=e=>json([e.turn,e.id,e.position]);
-const rollingStack=node=>node?.edge?.live&&!node.toolPrefix&&
-  node.classList.contains("activityLog")&&!node.closest(".steps");
+const rollingStack=node=>node&&(node.closest(".liveSteps")||node).edge?.live&&!node.toolPrefix&&
+  node.matches(".activityLog,.liveSteps")&&!node.closest(".steps");
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
   const folded=previous?.closest(".steps");
-  let stack=folded?.lastElementChild||previous;
+  let stack=previous&&activityStack(previous);
   // The prefix belongs to earlier pages. Only reconcile this window's suffix.
   const rows=stack?.toolPrefix?Array.from(stack.children).slice(0,stack.toolPrefix.count):[];
   const interrupted=turnInterrupted(group.at(-1));
@@ -2969,18 +2969,32 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
   if(stack.toolPrefix)syncCompactions(stack);
   // A one-row slice of a collapsed group still owns that choice, even if
   // its nested desktop record was open when the group was closed.
-  if(!tools.length||group.length===1&&!folded)return stack;
+  if(!tools.length||group.length===1&&!folded&&!live)return stack.closest(".liveSteps")||stack;
   const key="steps-"+callKey(tools[0]);
   // The transient stream can clear before the final snapshot. Keep the user's choice.
-  if(live&&!interrupted&&!settled?.has(key))return stack;
+  if(live&&!interrupted&&!settled?.has(key)){
+    // Install the disclosure before the first press. Moving a live stack
+    // into a new parent on completion cancels native clicks and Space.
+    const current=stack.closest(".liveSteps");
+    if(current||stack.isConnected)return current||stack;
+    const list=el("details",null,"liveSteps"),title=el("summary");
+    title.hidden=true;
+    list.open=true;
+    list.append(title,stack);
+    return list;
+  }
   // A reader can open a live call, then focus the composer to ask
   // about it. Only an explicit group collapse should hide that call.
   const reading=!folded&&!settled?.has(key)&&rows.some(row=>row.open);
   return foldTools(stack,tools,interrupted,reading||expanded.has(key));
 }
 function foldTools(stack,tools,interrupted,open){
-  const folded=stack.closest(".steps"),list=folded||el("details",null,"steps");
-  if(!folded){
+  const folded=stack.closest(".steps,.liveSteps"),list=folded||el("details",null,"steps");
+  if(list.classList.contains("liveSteps")){
+    list.className="steps";
+    list.firstElementChild.hidden=false;
+    list.open=stack.contains(document.activeElement)||!!stack.querySelector(":active");
+  }else if(!folded){
     stack.replaceWith(list);
     list.append(el("summary"),stack);
   }

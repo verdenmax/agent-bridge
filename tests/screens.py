@@ -738,7 +738,7 @@ async def check_tool_interrupt(page):
       const render=(...events)=>messageNodes(events,{active_turn:"next"},{thread});
       const pending={...tool,id:"waiting",status:"running"};
       const [group,next,...extra]=render(pending,{...tool,id:"second",status:"failed"},compact,stop,tool);
-      if(extra.length||!group.matches(".steps:not([open])")||!next?.matches(".activityLog"))
+      if(extra.length||!group.matches(".steps:not([open])")||!next?.matches(".activityLog,.liveSteps"))
         throw Error("interruption must end the previous group");
       const title=group.querySelector("summary").textContent;
       if(!["2 个工具步骤","1 步未成功","已中断"].every(text=>title.includes(text)))
@@ -7810,7 +7810,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           // from the actual ACP peer until its real snapshot is restored below.
           ++observationRevision;
           const events=Array.from({length:8},(_,i)=>({kind:"tool",id:"cmd"+i,name:"commandExecution",input:JSON.stringify({command:"git status "+i}),output:"result "+i,status:i===7?"running":i===5?"failed":"done"}));
-          // Grouping moves the live stack, including each nested output scroller.
+          // Preserve live controls when the disclosure becomes visible.
           const pair=events.slice(0,2).map((e,i)=>({...e,id:"scroll"+i,output:"line\\n".repeat(100)}));
           draw({events:pair,active_turn:"synthetic"});
           const record=$("messages").querySelector(".record");
@@ -7820,8 +7820,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           output.scrollTop=500;
           // Reading a tool while drafting a follow-up must not depend on
           // the summary keeping focus. A later explicit collapse still wins.
+          const parent=record.closest(".activityLog").parentElement;
           $("text").focus();draw({events:pair});
           const group=output.closest(".steps[open]");
+          if(group!==parent)throw Error("grouping would cancel a native press");
           if(!group||output.scrollTop!==500)throw Error("grouping reset tool output");
           group.open=false;draw({events:pair});
           if(group.open)throw Error("an open call cancelled a manual collapse");
@@ -7829,7 +7831,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           events.unshift({role:"system",position:0,text:"本轮已中断"});
           window.demoView={active_turn:"synthetic",events};draw(demoView);
         }""")
-        await expect(pc.locator("#messages>.activityLog .record")).to_have_count(8)
+        await expect(pc.locator("#messages>.liveSteps .record")).to_have_count(8)
         await expect(pc.locator("#messages .compaction")).to_have_text("已压缩上下文 × 2")
         await pc.locator("#messages .note>summary").click()
         await capture(pc,"tools-running")
