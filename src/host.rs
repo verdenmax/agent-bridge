@@ -422,7 +422,7 @@ impl Host {
         Ok(report)
     }
 
-    async fn catalog(&self, a: &Access) -> Result<Value> {
+    async fn catalog(&self, a: &Access, defer_models: bool) -> Result<Value> {
         if !a.workspace {
             return Ok(
                 json!({"workspace":false,"write":a.write,"decide":a.decide,"sandbox":a.sandbox}),
@@ -450,7 +450,12 @@ impl Host {
             result["installations"] = self.installations(&base, false).await?;
         }
         for h in task::ENGINES {
-            result["harnesses"][h] = json!(task::models(&base, h, &acp).await?);
+            if defer_models && h == "codex" && result["defaults"]["harness"] != "codex" {
+                result["deferred_models"] = json!([h]);
+                result["harnesses"][h] = json!([]);
+            } else {
+                result["harnesses"][h] = json!(task::models(&base, h, &acp).await?);
+            }
         }
         Ok(result)
     }
@@ -906,11 +911,14 @@ impl Host {
             Op::Catalog {
                 scope_only: false,
                 project: None,
-            } => self.catalog(&a).await?,
+                defer_models,
+            } => self.catalog(&a, *defer_models).await?,
             Op::Catalog {
                 scope_only,
                 project,
+                defer_models,
             } => {
+                ensure!(!*defer_models, "BAD_INPUT");
                 let mut scope = json!({"workspace":a.workspace,"machine":a.machine(),"write":a.write,"decide":a.decide,"sandbox":a.sandbox,"files":a.files,"project":a.workspace.then(||self.base_config(&a).project)});
                 if let Some(path) = project {
                     // A project probe may launch a CLI in the requested directory.

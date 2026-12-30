@@ -197,6 +197,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(default)]
         scope_only: bool,
+        /// Ask for Codex models later if this workspace defaults to another engine.
+        #[arg(long, conflicts_with_all = ["scope_only", "project"])]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        defer_models: bool,
         /// Read Codex options for a new task without changing the defaults scope.
         #[arg(long, conflicts_with = "scope_only")]
         #[serde(skip_serializing_if = "Option::is_none")]

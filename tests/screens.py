@@ -2919,6 +2919,8 @@ async def check_acp_history(b, link, browser):
     await b.call("configure","antigravity","--model","b")
     await b.call("close",old)
     key=(await b.call("library"))["items"][0]["session"]
+    probes=root/"model-probes"
+    probes.touch()
     (root/"held").touch()
     page=await browser.new_page()
     try:
@@ -2926,6 +2928,17 @@ async def check_acp_history(b, link, browser):
         await page.locator("#new").click()
         await expect(page.locator("#taskModel")).to_have_value("b")
         await expect(page.locator("#startTask")).to_be_enabled()
+        # The saved ACP preference needs no Codex CLI. Its first explicit
+        # selection uses the base project and the form retains both choices.
+        assert not probes.read_text()
+        assert await page.evaluate("catalog.deferred_models?.includes('codex')&&catalog.harnesses.codex.length===0")
+        await page.locator(".taskOptions summary").click()
+        for _ in range(2):
+            await page.locator("#harness").select_option("codex")
+            await expect(page.locator('#taskModel option[value="gpt-5.5"]')).to_have_count(1)
+            await page.locator("#harness").select_option("antigravity")
+            await expect(page.locator("#taskModel")).to_have_value("b")
+        assert probes.read_text().splitlines()==["model/list"]
         await page.locator("#close").click()
         await page.locator(f'[data-session="{key}"]:visible').first.click()
         await expect(page.locator("#writerMessage")).to_contain_text("Antigravity")

@@ -4969,6 +4969,7 @@ async function taskCatalog(verified=false){
   if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   if(catalog.acp_revision!==catalogAcp)return loadCatalog(false);
   const saved=catalog.defaults;
+  if(catalog.deferred_models?.includes(saved.harness))return loadCatalog(false);
   if(saved.model&&!matchesDefaults(saved,catalogDefaults)){
     const row=catalog.harnesses[saved.harness]?.find(m=>m.id===saved.model);
     if(!row||saved.effort&&!row.efforts?.includes(saved.effort))return loadCatalog(false);
@@ -4979,9 +4980,9 @@ function reusableCatalog(){
   return catalogRequest?.generation===cycle&&!catalogRequest.expired&&catalogRequest.revision===defaultsRevision&&
     catalogRequest.observation===observationRevision;
 }
-function loadCatalog(share=true){
-  if(share&&reusableCatalog())return catalogRequest.promise;
-  const request={generation:cycle,revision:defaultsRevision,observation:observationRevision};
+function loadCatalog(share=true,eager=false){
+  if(share&&reusableCatalog()&&(!eager||catalogRequest.eager))return catalogRequest.promise;
+  const request={generation:cycle,revision:defaultsRevision,observation:observationRevision,eager};
   request.promise=readCatalog(request).finally(()=>{
     if(catalogRequest===request)catalogRequest=null;
   });
@@ -5157,15 +5158,26 @@ function applyScope(data,full=false,request=++scopeRead){
   return data;
 }
 async function readCatalog(pending){
-  const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
+  // The console already knows the host capability. Old hosts and phone
+  // clients keep the original full request, as does an explicit recheck.
+  const deferred=catalog?.deferred_models?.includes("codex");
+  const options=!mobile&&about?.defer_models&&!pending.eager?{defer_models:true}:undefined;
+  const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog",options);
   if(id!==cycle)throw Error("DENIED");
   if(pending.replacement)return pending.replacement;
-  if(pending.expired)return loadCatalog();
+  if(pending.expired)return loadCatalog(true,pending.eager);
   // Scope reads can update defaults without updating model discovery.
   const discovered=data.defaults,acp=data.acp_revision;
   if(revision!==defaultsRevision&&data.workspace){
-    if(!catalog?.defaults)return loadCatalog();
+    if(!catalog?.defaults)return loadCatalog(true,pending.eager);
     data.defaults=catalog.defaults;
+  }
+  // A warm refresh can finish after this form has already fetched the
+  // base project's models. Carry forward just that newly completed list.
+  if(deferred&&data.deferred_models?.includes("codex")&&catalog?.deferred_models?.includes("codex")===false&&
+      grantKey(data)===grantKey(catalog)&&json(data.installations?.codex)===json(catalog.installations?.codex)){
+    data.harnesses.codex=catalog.harnesses.codex;
+    data.deferred_models=data.deferred_models.filter(h=>h!=="codex");
   }
   const latest=applyScope(data,true,request);
   if(latest===data){catalogAt=performance.now();catalogDefaults=discovered;catalogAcp=acp;subagents();}
@@ -5367,10 +5379,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Blurring the manual path starts discovery just before a tap lands.
       // The engine default can be submitted while its catalog is loading.
       const checking=probe==="loading"||probe==="editing"||probe==="offline";
+      const wait=checking&&(preferred().model||!differentProject());
       go.disabled=fields.disabled||!online||conflict||!missing.hidden||settings&&!fields.changed()||!!rejectedChoice()||
-        (checking||probeError===projectError)&&!!preferred().model||
+        wait||probeError===projectError&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
-      const label=online&&checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
+      const label=online&&checking?(wait?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
       if(!form.disabled)syncPlainText(go,label+(online?"":"（等待连接）"));
       const detect=installHint.querySelector("button");
       if(detect)detect.disabled=!online;
@@ -5457,7 +5470,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             loading.textContent="正在重新检测引擎和模型…";
             installHint.hidden=true;fields.append(loading);
             invalidateTaskCatalog();
-            const latest=await loadCatalog();
+            const latest=await loadCatalog(false,true);
             if(!open()||!latest.workspace||!latest.write)return;
             data=latest;installed=data.installations;scoped=null;installationErrors.clear();
             modelErrors.delete(h.value);
@@ -5528,9 +5541,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const request=++read,saved=preferred();
       resumeRead=null;
       options=data.harnesses;probe=probeError="";
-      if(lookup&&project?.value()!==lookup.path)cancelLookup();
-      if(!differentProject())return setModels(saved);
-      const path=project.value();
+      const path=project?.value()??data.project;
+      if(lookup&&path!==lookup.path)cancelLookup();
+      const base=!differentProject()&&h.value==="codex"&&data.deferred_models?.includes("codex");
+      if(!base&&!differentProject())return setModels(saved);
       options={...options,codex:[]};
       if(force||scoped?.model_project!==path||grantKey(scoped)!==grantKey(catalog)){
         // Keep installation failures visible even before a model list is needed.
@@ -5562,7 +5576,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           const result=await probeProject(path,force);
           if(!active())return;
           if(started!==connection)return retry();
-          scoped=result;
+          if(base){
+            // The project probe is not an authorization or defaults refresh.
+            // Only fill this discovery's missing list for its own project.
+            const filled={deferred_models:data.deferred_models.filter(h=>h!=="codex"),
+              harnesses:{...data.harnesses,codex:result.harnesses.codex}};
+            if(catalogAt!==null&&catalog.harnesses===data.harnesses)catalog={...catalog,...filled};
+            data={...data,...filled};
+          }else scoped=result;
           if(invalid===projectInput()&&$("dialogError").textContent===projectError){
             markInvalid(null);$("dialogError").textContent="";
           }
@@ -5594,7 +5615,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         }
         probe="";
       }
-      options.codex=scoped.harnesses.codex;
+      options.codex=(base?data:scoped).harnesses.codex;
       setModels(saved);
     }
     h.onchange=()=>syncModels();
@@ -5787,7 +5808,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     return latest=>{
       if(!open()||form.disabled||fields.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
       checkConflict(latest);
-      if(latest===data||json([data.harnesses,installed])===json([latest.harnesses,latest.installations]))return;
+      if(latest===data)return;
+      if(json([data.harnesses,installed])===json([latest.harnesses,latest.installations])){
+        data=latest;return;
+      }
       // Keep the base catalog fresh without touching another project's
       // current choices or cancelling its own in-flight discovery.
       data=latest;installed=data.installations;

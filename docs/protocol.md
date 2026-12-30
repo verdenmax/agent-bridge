@@ -34,7 +34,7 @@
 | `actions` | 无 | 本机发现与网页共用的动作及参数 |
 | `action` | 标准输入中的一个 JSON 对象 | 仅本机，走相同动作处理器，禁止 --to |
 | `quota` | harness | 只读账户额度，限本机或整机授权。参数为 codex、claude 或 antigravity。返回套餐、剩余窗口、重置时间和可用余额。Codex 的 source 分 shared、standalone、history。checked 是查询时间，observed 是历史样本时间，均为 Unix 秒。status 为 limited 时引擎明确限制套餐用量，不能从余额或重置时间推测恢复。no_plan 表示没有可查的套餐。可选 live_error 仅提供归类后的失败原因 |
-| `catalog` | 可选 --scope-only | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
+| `catalog` | 可选 --scope-only、--project 或 --defer-models，三选一 | 查询授权范围。工作区默认还返回项目、默认设置和引擎选项。传 scope_only=true 跳过项目扫描与模型查询，有工作区写权限时同时返回当前默认设置 |
 | `pin` | session、pinned 布尔值 | 工作区写权限，设定或取消当前电脑的会话置顶。CLI 传 --pinned true 或 false，不会执行引擎命令。|
 | `configure` | harness，可选 model、effort、if_revision | 保存当前授权范围的默认选项，需工作区写权限。编辑已有值时传入 `catalog.defaults.revision`，如已变化则返回 `STALE_DEFAULTS` 并保留新值。旧主机未返回修订号时省略该字段 |
 | `create` | id，project、harness、model、effort、fork 可选，或仅 id 和 resume | 需工作区写权限。fork 创建同项目分支，resume 接入或恢复原会话 |
@@ -118,6 +118,8 @@ transcript 最新窗口及受管任务 history 的 engine_settings 可包含 mod
 只有原申请公钥可用 `pair_withdraw` 取消待确认的配对。取消先于确认时，返回 `withdrawn=true`，控制台 `pair_check` 也得到此标记并关闭票据，旧确认无效。确认已开始则返回 CLAIMED，已有同一设备的成功回执则返回 `approved=true`。两者均不改变授权。
 
 工作区的完整 `catalog` 用 `model_project` 标明 Codex 模型目录所对应的项目。新建任务切换目录时，可单独传 `project` 查询。该请求需要工作区写权限，与 `scope_only=true` 互斥。主机按创建任务的规则检查目标目录，不扫描项目列表，只在 `harnesses.codex` 返回该项目的模型选项。响应中的 `model_project` 为目标目录，`project` 和 `defaults` 仍按当前授权返回。
+
+电脑端 `about.defer_models=true` 表示支持 `catalog` 的 `defer_models=true` 选项。此选项与 `scope_only=true`、`project` 互斥。默认引擎为 Claude 或 Antigravity 时，响应以 `deferred_models=["codex"]` 和空的 `harnesses.codex` 表示尚未查询 Codex 模型。安装状态、项目、授权、默认设置和 ACP 选项仍按原规则提供。默认引擎为 Codex 或省略该选项时返回原有完整目录。
 
 Antigravity 冷启动时，如果只有已保存的默认模型，catalog 在对应条目中返回 `saved: true`。它只用于回显偏好。客户端不能当作实时能力证明，主机在新会话内再次验证。
 
