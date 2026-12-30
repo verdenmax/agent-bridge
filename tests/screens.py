@@ -9053,7 +9053,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # The next visit must not join the superseded lookup either.
             await app.locator("#close").click()
             await app.locator("#switcher").click()
-            await expect(app.locator("#projectFilterButton")).to_be_visible()
+            project_filter=app.get_by_role("button",name="按项目筛选")
+            await project_filter.tap(trial=True)
+            assert await project_filter.evaluate("""node=>{
+              const field=document.querySelector(".drawerTools input").getBoundingClientRect();
+              const r=node.getBoundingClientRect();
+              return Math.abs(field.top-r.top)<1 && field.right<=r.left+1;
+            }""")
         finally:
             store.pop("grant_gate",None)
             release.set()
@@ -9068,7 +9074,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("refresh({writerCheck:true})")
         await expect(app.locator("#dialogBody .caption > span")).to_have_text("1")
         await expect(app.locator("#dialogBody .log")).to_contain_text("Start 1")
+        label=app.locator(".drawerTools .projectLabel")
+        await expect(label).to_have_text(other_label)
         await choose_field(app,"#projectFilter","")
+        await expect(label).to_be_empty()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         async def check_quota_layout(page):
@@ -9347,7 +9356,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await app.locator("#dialogBody .log").filter(has_text="Start 0").click()
             await asyncio.wait_for(started.wait(),6)
             await app.locator("#switcher").click()
-            await app.locator(".drawerTools button").click()
+            await app.locator(".drawerTools .primary").click()
             await app.locator("#prompt").fill("独立的新任务")
             await app.locator(".taskOptions summary").click()
             await choose_field(app,"#harness","claude")
@@ -9693,7 +9702,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # though the drawer has already been replaced by the task editor.
         await app.evaluate("delete catalog.harnesses")
         store["fail_discovery"]=True
-        await app.locator(".drawerTools button").click()
+        await app.locator(".drawerTools .primary").click()
         await app.locator("#prompt").fill("保留项目和内容")
         await app.locator("#prompt").evaluate("e=>e.setSelectionRange(2,4)")
         retry_options=app.get_by_role("button",name="重新读取任务选项")
