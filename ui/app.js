@@ -5935,7 +5935,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       pickers.models(trigger,rows,m,e,null,chosen,()=>h.value===key&&rows===options[key]&&open()&&section.open&&!form.disabled);
     };
     const installHint=el("div",null,"installHint");
-    const showAvailability=()=>{
+    const showAvailability=(checkError="")=>{
       const info=installed?.[h.value],issue=installationErrors.get(h.value);
       // Follow the rejected choice across engine switches without replacing
       // unrelated feedback about the project, prompt or connection.
@@ -5964,9 +5964,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         const available=Object.keys(options).filter(key=>key!==h.value&&installed?.[key]?.selected&&!installationErrors.has(key));
         if(available.length)text+=" 也可切换到 "+available.map(key=>names[key]).join("、")+"。";
       }
+      if(checkError)text="重新检测失败。"+checkError;
       if(text){
         const hint=el("span",text);
-        if(issue)hint.setAttribute("role","alert");
+        if(issue||checkError)hint.setAttribute("role","alert");
         installHint.append(hint);
       }
       installHint.hidden=!text&&!retry;
@@ -5979,6 +5980,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(invalid===projectInput())markInvalid(null);
           if(!invalid)$("dialogError").textContent="";
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
+          let failed;
           try{
             if(byProject)return await syncModels({force:true});
             fields.disabled=true;updateAction();
@@ -5993,11 +5995,15 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             if(h.value!=="antigravity")rejectedChoices.delete(modelScope());
             syncModels();
             checkConflict(latest);
-          }catch(e){if(open())throw e;}
-          finally{
+          }catch(e){
+            // Redrawing replaces the retry button. Its generic handler
+            // ignores failures from detached controls.
+            if(byProject)throw e;
+            failed=failure(e);
+          }finally{
             if(!byProject){
               fields.disabled=false;loading.remove();
-              if(open())showAvailability();
+              if(open())showAvailability(failed);
             }
             restore(installHint.querySelector("button")||(section.open&&!trigger.disabled?trigger:title));
           }

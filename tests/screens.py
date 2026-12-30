@@ -6779,6 +6779,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#effortRange").press("End")
         await pc.keyboard.press("Escape")
         missing=True
+        check_failed=False
         rejection="BAD_EFFORT"
         delayed_creates=[]
         async def refreshed(route):
@@ -6790,6 +6791,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return await route.fulfill(json={"ok":True,"data":{"state":"rejected","detail":rejection}})
             if request["op"]!="catalog" or request.get("scope_only"):
                 return await route.continue_()
+            if check_failed:
+                return await route.fulfill(status=503,body="")
             result=await route.fetch()
             body=await result.json()
             # Installation is confirmed before the probe can list any models.
@@ -6880,7 +6883,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#harness").select_option("codex")
         await expect(pc.locator("#startTask")).to_be_disabled()
+        # A failed recheck must not present the old installation error as a new result.
+        check_failed=True
+        await retry_models.press("Enter")
+        await expect(pc.locator(".installHint [role=alert]")).to_contain_text("完整响应")
+        await expect(pc.locator(".installHint")).not_to_contain_text("没有找到")
+        await expect(pc.locator("#startTask")).to_be_disabled()
+        await expect(retry_models).to_be_focused()
+        check_failed=False
         await retry_models.click()
+        await expect(pc.locator(".installHint")).not_to_contain_text("完整响应")
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(pc.locator("#prompt")).to_have_value(long_draft)
         await expect(pc.locator("#taskEffort")).to_have_value("xhigh")
