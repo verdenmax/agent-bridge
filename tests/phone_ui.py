@@ -874,7 +874,7 @@ class Device:
         await expect(page.locator(".connectionInfo")).to_contain_text("仅查看")
         await expect(page.locator(".connectionInfo")).not_to_contain_text("审批和回答问题")
         await page.locator("#dialogBack").click()
-        await expect(page.locator(".noticeHelp")).to_contain_text("允许发送消息和处理审批")
+        await expect(page.locator(".noticeHelp")).to_contain_text("允许发送消息和处理审批",use_inner_text=True)
         await expect(page.locator(".noticeHelp")).not_to_contain_text("需重新开启")
         await page.locator(".computers").click()
         await page.locator(".deviceEdit").last.click()

@@ -1247,6 +1247,7 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 .mobile #modal .dialogTop{gap:6px}
 .mobile #dialogBack{margin-left:-12px}
 .mobile #modal .settingsItem{font-size:16px;min-height:56px;gap:16px;padding:12px 16px;text-align:left;white-space:normal}
+.mobile #modal .connectionOptions .settingsItem{padding-block:6px}
 .mobile #modal .settingsItem svg{color:var(--secondary);width:21px;height:21px}
 .mobile #modal .settingsItem:active{background:var(--hot)}
 .mobile #modal .connectionInfo{padding:12px 16px;overflow-wrap:anywhere}

@@ -975,8 +975,8 @@ const phone=(()=>{
           replaceSetting(access,defaults);
         }
       }else{
-        access.lastChild.textContent=value?"当前授权不包含新任务设置。":
-          isConnecting()?"正在核对电脑权限…":"暂时无法核对电脑权限。";
+        access.lastChild.textContent=value?"未获新任务设置权限。":
+          isConnecting()?"正在核对电脑权限…":"无法核对电脑权限。";
         if(!access.isConnected)replaceSetting(options.firstElementChild,access);
       }
       allowAlerts?.(value?!!(value.write&&value.decide):null);
@@ -1024,7 +1024,7 @@ const phone=(()=>{
       help.hidden=false;
       if(enabled||allowed)explain(note,codex);
       else if(allowed===undefined)help.style.visibility="hidden";
-      else explain(allowed===false?"请在电脑上核对手机授权。":"连接电脑后可核对权限。",grant);
+      else explain(allowed===false?"请用电脑核对手机授权。":"连接电脑后可核对权限。",grant);
       if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
       if(!enabled&&!allowed)return present("后台审批提醒已关闭。");
       toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
@@ -1051,7 +1051,7 @@ const phone=(()=>{
         help.hidden=e.message==="APP_UNSUPPORTED";
         toggle.removeAttribute("role");toggle.removeAttribute("aria-checked");
         toggle.replaceChildren(icon("bell"),"重试读取后台提醒");
-        explain("暂时无法读取后台提醒状态。",retry);
+        explain("无法读取本机提醒状态。",retry);
         present(help.hidden?"请更新应用以使用后台提醒。":null);
       }finally{if(id===revision)toggle.removeAttribute("aria-disabled");}
     }
