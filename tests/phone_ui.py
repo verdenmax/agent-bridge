@@ -676,8 +676,9 @@ class Device:
         await self.device_menu()
         await page.locator(".deviceSelect").first.click()
         await expect(answer).to_have_value("本次回答")
-        await self.device_menu()
-        await page.locator(".deviceSelect").last.click()
+        await page.locator("#switcher").click()
+        await page.locator("#drawerComputer").tap()
+        await page.locator("#choicePanel").get_by_text("工作电脑二 · 默认",exact=True).tap()
         await page.get_by_text("返回继续回答",exact=True).click()
         await expect(answer).to_have_value("本次回答")
         await self.device_menu()
@@ -917,10 +918,27 @@ class Device:
         await expect(page.locator(".deviceRow").last).to_contain_text("工作电脑二")
         await expect(page.locator(".deviceRow").last).to_contain_text("默认电脑")
         await capture(page,"phone-computers")
+        # The drawer uses the same switch as Settings. Reselecting the
+        # current PC dismisses only the dropdown, never the task list.
+        await page.locator("#close").click()
+        await page.locator("#switcher").tap()
+        switch=page.locator("#drawerComputer")
+        await expect(switch).to_have_text("工作电脑二")
+        await switch.tap()
+        choices=page.get_by_role("dialog",name="切换电脑",exact=True)
+        here=choices.locator('[aria-current="true"]')
+        await expect(here).to_contain_text("工作电脑二 · 默认")
+        await capture(page,"phone-quick-switch")
+        await touch_targets(page,"#drawerComputer,#choicePanel button")
+        await here.tap()
+        await expect(choices).to_be_hidden()
+        await expect(switch).to_be_focused()
+        assert store["target"]["active"]==second
+        await switch.tap()
         self.save_gate=asyncio.Event()
         self.disconnect_gate=asyncio.Event()
         try:
-            await page.locator(".deviceSelect").first.click()
+            await choices.get_by_text("电脑 · "+first[:6],exact=True).tap()
             await page.locator("#close").click()
             await expect(page.locator("#shell")).to_have_js_property("inert",True)
             self.save_gate.set()
@@ -1000,6 +1018,12 @@ class Device:
         assert store["target"]["active"]==store["target"]["preferred"]==second
         await page.locator("#switcher").click()
         await expect(page.locator("#dialogTitle")).to_have_text(re.compile("^"+re.escape(second[:6])+".*工作电脑"))
+        await page.locator("#drawerComputer").tap()
+        menu=page.locator("#choicePanel")
+        for peer in [first,second]:
+            await expect(menu.get_by_text(re.compile("^"+re.escape(peer[:6])+" · 工作电脑"))).to_be_visible()
+        await page.keyboard.press("Escape")
+        await expect(page.locator("#drawerComputer")).to_be_focused()
         await page.locator("#close").click()
         await self.retry_pairing(other)
 

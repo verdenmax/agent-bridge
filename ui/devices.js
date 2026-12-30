@@ -157,7 +157,10 @@ const computers=(()=>{
       // write. Update only its label, preserving navigation and scroll.
       if(keepAlerts&&book.active&&!online)historyCache.refresh();
       if(keepAlerts&&book.active&&$("modal").open){
-        if($("modal").classList.contains("navDrawer"))$("dialogTitle").textContent=title(true);
+        if($("modal").classList.contains("navDrawer")){
+          $("drawerComputer")?.syncName();
+          pickers.check();
+        }
         const caption=$("dialogBody").querySelector(".computerName");
         if(caption)caption.textContent=title();
       }
@@ -414,6 +417,51 @@ const computers=(()=>{
     editorModal(()=>true,"管理电脑",el("p",detail===name(entry)?"电脑名称仅在本机显示":detail),field,save,...options);
     parentPage(done);
   }
+  function draftReminder(){
+    const note=el("p","切换或添加电脑后，返回时请重选草稿附件。");
+    note.id="deviceDraftHint";note.hidden=$("attachments").hidden;
+    return note;
+  }
+  function switchTo(trigger,entry){
+    if(idOf(entry)===target?.to.id&&!$("shell").hidden)return choose(entry);
+    return confirmExit(trigger,"放弃回答并切换电脑",()=>choose(entry));
+  }
+  function addComputer(trigger){
+    return confirmExit(trigger,"放弃回答并添加电脑",()=>{
+      if(saving)throw Error("BUSY");
+      checkSwitch();
+      leave();adding=true;return leaveForPairing();
+    });
+  }
+  // The phone already owns the list. Opening this menu must not wait for
+  // the current computer, dial other hosts or change the startup preference.
+  function drawerTitle(){
+    const caption=el("span");
+    const trigger=button("","quiet",()=>{
+      if(saving)throw Error("BUSY");
+      const source=book;
+      const choices=[];
+      for(const entry of book.entries){
+        const id=idOf(entry),text=label(entry,true)+(id===book.preferred?" · 默认":"");
+        // Enter on the first row should simply dismiss the menu.
+        if(id===book.active)choices.unshift(["check",text,()=>{}]);
+        else choices.push(["devices",text,()=>switchTo(trigger,entry)]);
+      }
+      pickers.actions(trigger,[[draftReminder(),...choices],[["plus","添加电脑",()=>addComputer(trigger)]]],
+        ()=>source===book&&inDialog(trigger),"切换电脑");
+    });
+    trigger.id="drawerComputer";
+    trigger.setAttribute("aria-haspopup","dialog");
+    trigger.setAttribute("aria-expanded","false");
+    trigger.setAttribute("aria-controls","choicePanel");
+    trigger.append(caption,icon("chevron"));
+    trigger.syncName=()=>{
+      caption.textContent=title(true);
+      trigger.setAttribute("aria-label","切换电脑 · "+caption.textContent);
+    };
+    trigger.syncName();
+    return trigger;
+  }
   async function manage(visit){
     adding=false;
     // Returning from a native save must not expose editors for the old book.
@@ -438,8 +486,7 @@ const computers=(()=>{
     for(const entry of book.entries){
       const id=idOf(entry),here=!$("shell").hidden&&id===book.active;
       const row=el("div",null,"deviceRow"),copy=el("span");
-      const action=button("","quiet deviceSelect",()=>here?choose(entry):
-        confirmExit(action,"放弃回答并切换电脑",()=>choose(entry)));
+      const action=button("","quiet deviceSelect",()=>switchTo(action,entry));
       const detail=[here?"当前电脑":"",id===book.preferred?"默认电脑":""].filter(Boolean);
       const display=label(entry);
       copy.append(el("b",display),el("small",chooseDefault?"设为默认并连接":detail.join(" · ")||"切换到此电脑"));
@@ -450,15 +497,9 @@ const computers=(()=>{
       more.setAttribute("aria-label","管理 "+display);more.append(icon("more"));
       row.append(action);if(!chooseDefault)row.append(more);list.append(row);
     }
-    const add=button("添加电脑","quiet addComputer",()=>confirmExit(add,"放弃回答并添加电脑",()=>{
-      if(saving)throw Error("BUSY");
-      checkSwitch();
-      leave();adding=true;return leaveForPairing();
-    }));
+    const add=button("添加电脑","quiet addComputer",()=>addComputer(add));
     add.prepend(icon("plus"));
-    const reminder=el("p","切换或添加电脑后，返回时请重选草稿附件。");
-    reminder.id="deviceDraftHint";reminder.hidden=$("attachments").hidden;
-    settingsModal(chooseDefault?"选择默认电脑":"我的电脑",reminder,list,add,el("p",chooseDefault?
+    settingsModal(chooseDefault?"选择默认电脑":"我的电脑",draftReminder(),list,add,el("p",chooseDefault?
       "选择或添加的电脑将在启动时自动连接。":"启动时自动连接默认电脑。点右侧菜单可更改默认电脑或名称。"));
     if(!$("shell").hidden)parentPage(phone.settings);
     if(restore)restoreSetting(restore,visit.top);
@@ -470,7 +511,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,known:id=>!!book&&!!find(id),backFromScan,syncSwitch,updateRoute,offlineReading,setOfflineReading,title,caption,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,known:id=>!!book&&!!find(id),backFromScan,syncSwitch,updateRoute,offlineReading,setOfflineReading,title,caption,drawerTitle,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

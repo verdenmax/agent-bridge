@@ -375,11 +375,13 @@ const pickers=(()=>{
       if(key==="›"){node.setAttribute("aria-haspopup","dialog");node.append(icon("chevron"));}
       else if(key){node.dataset.key=key;node.append(el("kbd",key));}
       if(symbol==="stop")node.classList.add("danger");
+      if(symbol==="check")node.setAttribute("aria-current","true");
       return node;
     }
     for(const group of groups.filter(group=>group.length)){
       if(items.length)items.push(el("hr"));
       for(const entry of group){
+        if(entry instanceof Node){items.push(entry);continue;}
         if(typeof entry!=="function"){items.push(action(entry));continue;}
         const index=items.push(action(entry()))-1;
         dynamic.push(()=>{
