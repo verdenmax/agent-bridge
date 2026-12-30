@@ -9158,6 +9158,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#choicePanel")).to_contain_text("按需请求")
         await expect(app.locator("#choicePanel [role=radio]")).to_have_count(0)
         await expect(app.locator("#choicePanel")).to_contain_text("没有审批和回答问题的权限")
+        # A read-only explanation can still overflow above the keyboard.
+        await app.locator("#choicePanel").evaluate("panel=>panel.style.maxHeight='64px'")
+        await app.keyboard.press("End")
+        await app.wait_for_function("()=>{const p=$('choicePanel');return p.scrollTop>0&&p.scrollTop+p.clientHeight>=p.scrollHeight-1}")
+        await app.keyboard.press("Home")
+        await expect(app.locator("#choicePanel")).to_have_js_property("scrollTop",0)
         await app.keyboard.press("Escape")
         await change_scope(True)
         # Another edit can invalidate the recheck itself. The paired client

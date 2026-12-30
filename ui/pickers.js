@@ -75,8 +75,17 @@ const pickers=(()=>{
         if(e.key==="ArrowLeft"&&back){e.preventDefault();cancel();return;}
         if(e.key==="ArrowRight"&&e.target.hasAttribute("aria-haspopup")){e.preventDefault();e.target.click();return;}
       }
-      if(!["ArrowUp","ArrowDown","Home","End"].includes(e.key)||e.target.tagName==="INPUT")return;
+      const page=e.key==="PageDown"||e.key==="PageUp";
+      if(e.target.tagName==="INPUT"||!page&&!["ArrowUp","ArrowDown","Home","End"].includes(e.key))return;
       const choices=Array.from(box.querySelectorAll("button:enabled"));
+      if(!choices.length){
+        // WebKit may focus the dialog without scrolling it on navigation keys.
+        if(e.altKey||e.metaKey||e.ctrlKey||e.shiftKey)return;
+        const step=page?box.clientHeight:40;
+        box.scrollTop=e.key==="Home"?0:e.key==="End"?box.scrollHeight:box.scrollTop+(e.key.endsWith("Up")?-step:step);
+        e.preventDefault();return;
+      }
+      if(page)return;
       const i=choices.indexOf(document.activeElement);
       const next=e.key==="Home"?0:e.key==="End"?choices.length-1:(i+(e.key==="ArrowDown"?1:-1)+choices.length)%choices.length;
       choices[next]?.focus();e.preventDefault();
