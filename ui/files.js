@@ -173,7 +173,7 @@ const messageFiles=(()=>{
     for(const control of document.querySelectorAll(".fileLink,.fileOpen")){
       if(control.fileReference)syncReference(control);
     }
-    displays.syncDisplay(true);
+    displays.syncDisplay({onlyPaths:true});
   }
   function onlineLink(f,label){
     const b=button(label||f.name,"fileLink",()=>{if(!$("choicePanel").open)open(f);});
@@ -700,6 +700,23 @@ const messageFiles=(()=>{
     return box;
   }
   function cards(e,thread,refs,bubble,prior){
+    // Keep inline actions independent of the optional cards beneath a reply.
+    // Reuse the parsed references on mode changes, without reparsing Markdown.
+    if(bubble&&refs&&!thread?.offline){
+      bubble.toggleAttribute("data-file-refs",refs.size>0);
+      bubble.syncCitations=null;
+      if(refs.size){
+        const {attachments,cwd,pageEnd}=e;
+        bubble.syncCitations=()=>{
+          const previous=bubble.parentNode.querySelector(":scope > .replyFiles");
+          const list=renderCards({attachments,cwd,pageEnd},thread,refs,bubble,previous);
+          if(list&&!list.parentNode)bubble.after(list);
+        };
+      }
+    }
+    return renderCards(e,thread,refs,bubble,prior);
+  }
+  function renderCards(e,thread,refs,bubble,prior){
     if(thread?.offline){
       if(!e.attachments?.length)return null;
       const list=el("div",null,"fileCards");
@@ -710,7 +727,6 @@ const messageFiles=(()=>{
       return list;
     }
     const preview=!!refs;
-    const list=prior||el("div",null,preview?"fileCards replyFiles":"fileCards");
     const files=[],seen=new Set();
     for(const part of e.attachments||[]){
       // Older hosts can send an empty image path next to a usable attachment.
@@ -730,7 +746,9 @@ const messageFiles=(()=>{
       }
       files.push(f||path||"附件不可用");
     }
-    for(const [path,f] of refs||[])if(!seen.has(path))files.push(f);
+    if(refs&&!fileDisplay.inline())for(const [path,f] of refs)if(!seen.has(path))files.push(f);
+    if(!files.length){prior?.remove();return null;}
+    const list=prior||el("div",null,preview?"fileCards replyFiles":"fileCards");
     // Keep the distinguishing segment visible when basenames collide.
     // Full paths remain on the open and save targets.
     const folderFor=preview&&files.length>1?folderHints(files.filter(f=>f.path).map(f=>f.path)):null;
@@ -760,7 +778,6 @@ const messageFiles=(()=>{
       node.cardKey=key;node.similar=similar;node.folderHint=folder;
     }
     while(list.childElementCount>i)list.lastChild.remove();
-    if(!i){list.remove();return null;}
     return list;
   }
   function tool(e,thread,parent){

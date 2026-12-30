@@ -18,7 +18,8 @@ final class ConsoleTests: XCTestCase {
         XCTAssertTrue(load()["data"] is NSNull)
         XCTAssertEqual(ComputerBook.perform("takeTour",[:],store:store)["data"] as? Bool,true)
         XCTAssertFalse(store.bool(forKey:ComputerBook.compactFilesKey))
-        XCTAssertEqual(ComputerBook.perform("fileDisplay",["compact":true],store:store)["ok"] as? Bool,true)
+        store.set(true,forKey:ComputerBook.compactFilesKey)
+        XCTAssertEqual(ComputerBook.fileMode(store),"compact")
         XCTAssertEqual(save(first)["ok"] as? Bool,true)
         XCTAssertEqual(save(book,routeOnly:true)["ok"] as? Bool,true)
         let stored=try XCTUnwrap(store.data(forKey:"target"))
@@ -41,9 +42,11 @@ final class ConsoleTests: XCTestCase {
         XCTAssertEqual(ComputerBook.perform("quotaDisplay",["value":String(repeating:"x",count:513)],store:store)["error"] as? String,"BAD_INPUT")
         XCTAssertEqual(store.string(forKey:ComputerBook.quotaDisplayKey),display)
         XCTAssertEqual(ComputerBook.perform("fileDisplay",[:],store:store)["error"] as? String,"BAD_INPUT")
-        XCTAssertTrue(store.bool(forKey:ComputerBook.compactFilesKey))
-        XCTAssertEqual(ComputerBook.perform("fileDisplay",["compact":false],store:store)["ok"] as? Bool,true)
-        XCTAssertFalse(store.bool(forKey:ComputerBook.compactFilesKey))
+        XCTAssertEqual(ComputerBook.fileMode(store),"compact")
+        for mode in ["inline","large","compact"] {
+            XCTAssertEqual(ComputerBook.perform("fileDisplay",["mode":mode],store:store)["ok"] as? Bool,true)
+            XCTAssertEqual(ComputerBook.fileMode(store),mode)
+        }
         XCTAssertTrue(load()["data"] is NSNull)
         XCTAssertEqual(save(first,routeOnly:true)["error"] as? String,"STALE_BINDING")
     }

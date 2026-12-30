@@ -127,6 +127,11 @@ enum HistoryCache {
 // active peer check. Route edits must never switch the selected computer.
 enum ComputerBook {
     static let compactFilesKey="compactFiles"
+    static let fileDisplayKey="fileDisplay"
+    static func fileMode(_ store:UserDefaults) -> String {
+        if let mode=store.string(forKey:fileDisplayKey) {return mode}
+        return store.bool(forKey:compactFilesKey) ? "compact" : "large"
+    }
     static let quotaDisplayKey="quotaDisplay"
     private static func peer(_ target:[String:Any]) -> String? {
         guard let to=target["to"] as? [String:Any],let id=to["id"] as? String,!id.isEmpty else {return nil}
@@ -159,8 +164,9 @@ enum ComputerBook {
             guard let value=request["value"] as? String,value.utf8.count<=512 else {return ["ok":false,"error":"BAD_INPUT"]}
             store.set(value,forKey:quotaDisplayKey)
         case "fileDisplay":
-            guard let compact=request["compact"] as? Bool else {return ["ok":false,"error":"BAD_INPUT"]}
-            store.set(compact,forKey:compactFilesKey)
+            guard let mode=request["mode"] as? String,["large","compact","inline"].contains(mode)
+                else {return ["ok":false,"error":"BAD_INPUT"]}
+            store.set(mode,forKey:fileDisplayKey)
         case "takeTour":
             let first = !store.bool(forKey:"offeredTour")
             if first {store.set(true,forKey:"offeredTour")}
@@ -319,8 +325,9 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             config.userContentController.addUserScript(WKUserScript(source:"window.bridgeQuotaDisplay=atob('\(encoded)')",
                 injectionTime:.atDocumentStart,forMainFrameOnly:true))
         }
-        if UserDefaults.standard.bool(forKey:ComputerBook.compactFilesKey) {
-            config.userContentController.addUserScript(WKUserScript(source:"window.bridgeCompactFiles=true",
+        let mode=ComputerBook.fileMode(.standard)
+        if mode=="compact" || mode=="inline" {
+            config.userContentController.addUserScript(WKUserScript(source:"window.bridgeFileMode='\(mode)'",
                 injectionTime:.atDocumentStart,forMainFrameOnly:true))
         }
         config.userContentController.add(self, name:"bridge")

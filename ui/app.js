@@ -4519,7 +4519,7 @@ function engineSettings(){
 }
 const desktopLayout=mobile?null:layout();
 // Presentation belongs to this viewer, even when switching computers.
-// WKWebView uses a nonpersistent store. Its host seeds this bit before first paint.
+// WKWebView uses a nonpersistent store. Its host seeds the mode before first paint.
 const fileDisplay=(()=>{
   const body=$("dialogBody");
   function revealRetry(panel){
@@ -4543,41 +4543,46 @@ const fileDisplay=(()=>{
     if(temporary&&panel.retry&&(!focused||panel.contains(control)))revealRetry(panel);
   }).observe(body);
   const key=mobile?"phone.fileDisplay":"console.fileDisplay";
-  let compact=ios?window.bridgeCompactFiles===true:!!stored(),temporary=false,revision=0;
+  const modes={large:"大图预览",compact:"紧凑列表",inline:"仅正文"};
+  let mode=stored()||"large",temporary=false,revision=0;
   function stored(){
-    try{return localStorage.getItem(key)==="compact";}catch{return null;}
+    try{
+      const value=ios?window.bridgeFileMode:localStorage.getItem(key);
+      return Object.hasOwn(modes,value)?value:"large";
+    }catch{return null;}
   }
   function reflect(panel=$("dialogBody").querySelector(".fileDisplayOptions")){
     if(!panel)return;
     for(const b of panel.querySelectorAll("button"))
-      b.setAttribute("aria-pressed",String(compact===(b.dataset.fileMode==="compact")));
-    const detail=compact?"显示文件类型和名称，点击可预览。":"图片、表格和代码片段直接显示在消息里。";
+      b.setAttribute("aria-pressed",String(mode===b.dataset.fileMode));
+    const detail=mode==="inline"?"正文链接可点击，不额外生成引用卡片。你上传的附件仍会显示。":
+      mode==="compact"?"显示文件类型和名称，点击可预览。":"图片、表格和代码片段直接显示在消息里。";
     const hint=temporary?"无法保存偏好，仅本页生效。再点当前选项可重试。":"默认使用大图预览，仅在本机生效。";
     const help=panel.querySelector("small");
     syncPlainText(help,detail+"\n"+hint);
     if(temporary&&panel.isConnected)revealRetry(panel);
   }
   function apply(value){
-    const changed=value!==compact;
-    compact=value;temporary=false;reflect();
-    if(changed)messageFiles.syncDisplay();
+    const previous=mode;
+    mode=value;temporary=false;reflect();
+    if(previous!==mode)messageFiles.syncDisplay({rebuildCitations:previous==="inline"||mode==="inline"});
   }
   function select(value){
-    if(value===compact&&!temporary)return;
+    if(value===mode&&!temporary)return;
     const id=++revision;
     apply(value);
     function failed(){
       if(revision===id){temporary=true;reflect();}
     }
-    if(ios)native({action:"fileDisplay",compact}).catch(failed);
-    else try{localStorage.setItem(key,compact?"compact":"large");}catch{failed();}
+    if(ios)native({action:"fileDisplay",mode}).catch(failed);
+    else try{localStorage.setItem(key,mode);}catch{failed();}
   }
   if(!ios)window.addEventListener("storage",e=>{
     if(e.key!==key&&e.key!==null)return;
     const next=stored();
     if(next!==null)apply(next);
   });
-  function sample(list){
+  function sample(value){
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
     svg.setAttribute("viewBox","0 0 108 60");svg.setAttribute("aria-hidden","true");
     function stroke(d,color,width){
@@ -4586,9 +4591,14 @@ const fileDisplay=(()=>{
       path.setAttribute("stroke-width",width);path.setAttribute("stroke-linecap","round");
       svg.append(path);
     }
-    if(!list)stroke("M7 20 25 11 46 15 68 6 87 10 101 4","var(--file-choice)",2.5);
+    if(value==="large")stroke("M7 20 25 11 46 15 68 6 87 10 101 4","var(--file-choice)",2.5);
     const colors=["var(--file-choice)","#e45a56","#189876"];
-    for(const [i,y] of (list?[10,30,50]:[33,51]).entries()){
+    if(value==="inline"){
+      stroke("M11 27h26m38 0h20M11 40h56","var(--secondary)",3);
+      stroke("M45 27h22m-22 5h22","var(--file-choice)",2);
+      return svg;
+    }
+    for(const [i,y] of (value==="compact"?[10,30,50]:[33,51]).entries()){
       stroke("M11 "+y+"h1",colors[i],10);
       stroke("M23 "+(y-2)+"h45","var(--secondary)",3);
       stroke("M23 "+(y+3)+"h27","var(--stroke)",2);
@@ -4601,15 +4611,14 @@ const fileDisplay=(()=>{
     const choices=el("div"),help=el("small");
     choices.setAttribute("role","group");choices.setAttribute("aria-label",heading.textContent);
     help.setAttribute("role","status");
-    for(const list of [false,true]){
-      const b=button("","",()=>select(list));
-      const label=el("span",list?"紧凑列表":"大图预览");
-      b.dataset.fileMode=list?"compact":"large";
-      label.append(icon("check"));b.append(sample(list),label);choices.append(b);
+    for(const [value,title] of Object.entries(modes)){
+      const b=button("","",()=>select(value)),label=el("span",title);
+      b.dataset.fileMode=value;
+      label.append(icon("check"));b.append(sample(value),label);choices.append(b);
     }
     panel.append(heading,choices,help);reflect(panel);return panel;
   }
-  return {compact:()=>compact,options};
+  return {compact:()=>mode!=="large",inline:()=>mode==="inline",options};
 })();
 // The browser owns keyboard preferences. Commands still go through the same
 // composer button, including its pending, read-only and permission checks.

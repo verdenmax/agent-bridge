@@ -343,12 +343,14 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     // Revoking access can remove every card without a scroll event.
     if(pages.previewTop!==undefined&&atTail($("scroll")))trackTranscript();
   }
-  function syncDisplay(onlyPaths=false){
+  function syncDisplay({onlyPaths=false,rebuildCitations=false}={}){
     if(onlyPaths&&oversized.size){oversized.clear();syncLimits();}
     batch(()=>{
       for(const card of document.querySelectorAll(".replyFile")){
         if(!onlyPaths||card.querySelector(".projectSave"))card.syncFile();
       }
+      if(rebuildCitations)for(const bubble of document.querySelectorAll(".bubble[data-file-refs]"))
+        bubble.syncCitations?.();
     });
   }
   function reset(){

@@ -1893,7 +1893,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 /* Device-local choice shown inline in both settings panels. */
 .fileDisplayOptions{--file-choice:#584ade;margin:12px 0 16px}
 .fileDisplayOptions h3{margin:0 0 7px 12px;font-size:13px;line-height:1.5;font-weight:500;color:var(--muted)}
-.fileDisplayOptions>div{display:flex;gap:10px}
+.fileDisplayOptions>div{display:flex;gap:8px}
 .fileDisplayOptions button{
   scroll-margin-block:4px;
   flex:1;min-width:0;min-height:48px;flex-direction:column;gap:7px;white-space:normal;overflow-wrap:anywhere;
@@ -2057,9 +2057,13 @@ body:not(.mobile) .settingsPage a.settingsItem>svg:last-child{margin-left:auto}
 .settingSelect select{padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);font-size:13px}
 .settingSelect small:not(:empty){display:block;color:var(--warning)}
 body:not(.mobile) .fileDisplayOptions{margin-bottom:0}
-body:not(.mobile) .fileDisplayOptions button{flex-direction:row;gap:10px;padding:9px 12px}
-body:not(.mobile) .fileDisplayOptions button>svg{width:60px;height:36px}
-body:not(.mobile) .fileDisplayOptions button>span{flex:1;min-width:0}
+body:not(.mobile) .fileDisplayOptions button>svg{height:44px}
+@media(max-width:389px){
+  .fileDisplayOptions>div{gap:5px}
+  #modal .fileDisplayOptions button{padding:7px 5px}
+  #modal .fileDisplayOptions button>span{font-size:13px;gap:2px}
+  .fileDisplayOptions span svg{width:14px;height:14px;flex:none}
+}
 body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 @media(hover:hover){
   body:not(.mobile) .settingsPage :is(a.settingsItem,button.settingsItem:enabled):hover{background:var(--chip-hover)}
@@ -2086,7 +2090,6 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
   .desktopVersion{padding:12px;gap:9px;flex-wrap:wrap}
   .desktopVersion>span{min-width:116px}
   .desktopVersion button{padding:6px 9px}
-  body:not(.mobile) .fileDisplayOptions button{flex-direction:column;padding:9px;gap:6px}
   body:not(.mobile) .settingsPage .settingSelect{flex-wrap:wrap;gap:6px 12px}
   body:not(.mobile) .settingsPage .settingSelect>span{min-width:90px}
   .settingSelect select{margin-left:auto}

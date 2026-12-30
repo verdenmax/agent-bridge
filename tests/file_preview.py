@@ -42,7 +42,7 @@ async def reply_cards(page,client,capture):
             })""")
         assert await colors("light")==await colors("dark")
     await capture(page,client+"-large-files")
-    for before,after in [("large","compact"),("compact","large")]:
+    for before,after in [("large","compact"),("compact","inline"),("inline","large")]:
         if client=="phone":
             await page.locator("#switcher").click()
             await page.locator("#disconnect").click()
@@ -86,6 +86,17 @@ async def reply_cards(page,client,capture):
                 }finally{card.remove();}
               }
             }""")
+        elif after=="inline":
+            await choice.click()
+            await expect(choice).to_have_attribute("aria-pressed","true")
+            await page.locator("#close").click()
+            await expect(cards).to_have_count(0)
+            links=page.locator("#messages .fileLink")
+            await expect(links).to_have_text(["查看计划","示例"])
+            await expect(links.first).to_be_enabled()
+            uploads=page.locator("#messages .me .fileCard")
+            await expect(uploads.locator(".fileOpen")).to_have_count(2)
+            await expect(uploads.locator(".fileSave")).to_have_count(2)
         else:
             # Measure actual work, not a timing threshold. Rebuilding the
             # same cards still checks both files but does not parse again.
