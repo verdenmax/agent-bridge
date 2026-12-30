@@ -9770,8 +9770,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.keyboard.insert_text("reports")
         await expect(manual_path).to_have_value("/tmp/reports")
         await app.evaluate("bridgeBack()")
-        await app.get_by_role("button",name="放弃修改并退出").click()
-        await expect(app.locator("#projectFilter")).to_have_value(other_project)
+        # Returning to a filtered drawer must not hide the active filter
+        # while the first index page is still pending.
+        started,release=store["drawer_gate"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.get_by_role("button",name="放弃修改并退出").click()
+            await asyncio.wait_for(started.wait(),5)
+            await expect(app.locator("#projectFilter")).to_have_value(other_project)
+            await expect(app.locator(".drawerTools .projectLabel")).to_have_text(other_label)
+            await app.locator("#projectFilterButton").tap()
+            await expect(app.get_by_role("radio",checked=True)).to_contain_text(other_project)
+            assert await app.evaluate("bridgeBack()")
+        finally:
+            del store["drawer_gate"]
+            release.set()
         # With the keyboard open, sticky controls must leave the focused
         # search result visible to both keyboard and touch users.
         search=app.get_by_role("searchbox")

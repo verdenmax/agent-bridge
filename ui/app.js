@@ -6602,7 +6602,11 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   for(const [value,name] of [["recent","最近更新"],["oldest","最早更新"],["title","标题"],["project","项目"]])sort.add(new Option(name,value));
   if(initial){
     q.value=initial.query;
-    if(initial.project)project.add(new Option(projectOptionLabel(initial.project),initial.project,true,true));
+    if(initial.project){
+      const selected=new Option(initial.projectName||projectOptionLabel(initial.project),initial.project,true,true);
+      selected.title=initial.project;
+      project.add(selected);
+    }
     sort.value=initial.sort;
   }
   // Project applies to the entire list. Only history follows the chosen sort.
@@ -6753,6 +6757,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     projectLabel.setAttribute("aria-hidden","true");
     projectPicker.trigger.querySelector("svg").replaceWith(icon("filter"));
     tools.append(filters,projectLabel);
+    // The drawer already verified the scope. Let the reader clear a
+    // restored project even if the first index page is still in flight.
+    filters.hidden=!project.value;
     syncProjectLabel();
   }
   function syncProjectLabel(){
@@ -7073,7 +7080,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     e.preventDefault();q.value="";reset(false);
   };
   sort.onchange=()=>reset(false,true);
-  project.onchange=()=>reset(false);
+  project.onchange=()=>{syncProjectLabel();reset(false);};
   function activityChanged(items,poll){
     const prior=new Map(items.map(row=>[row.session,row]));
     return items.some(r=>!poll.active.has(r.session))||poll.tasks.some(row=>{
@@ -7126,7 +7133,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(withRoster&&!opening)return paint(true);
     drawRows();
   }
-  const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
+  const filter=()=>({query:q.value,project:project.value,projectName:projectLabel?.textContent,
+    sort:sort.value,depth:pendingKeys?0:pageDepth()});
   const panel={root,filters,inlineProject,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,preview,
     marker:session=>markers.get(session),project:()=>project.value,projects:()=>local?[]:projects};
   return panel;
