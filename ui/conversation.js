@@ -2549,7 +2549,8 @@ function syncApprovalTools(panel,items){
     const tool=snapshot?.events?.find(e=>e.kind==="tool"&&e.id===q.item);
     const prior=approvalTools.get(card),key=json(tool);
     if(prior?.key===key)continue;
-    restore??=answerAnchor();
+    const focus=document.activeElement;
+    restore??=keyboardDecision(focus)?readingAnchor([focus],panel):answerAnchor();
     if(!tool){prior?.node.remove();approvalTools.delete(card);continue;}
     // The request owns this tool row. Replacing it resets the output's own
     // scroll position and breaks focus restoration when a phone sheet closes.

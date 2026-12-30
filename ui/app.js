@@ -1298,13 +1298,16 @@ const watchDraft=(()=>{
   document.addEventListener("scroll",trackScroll,true);
   return watch;
 })();
+function keyboardDecision(field){
+  return dialogKeys&&field?.matches("#decisions .row button");
+}
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
 // can also shrink the panel after focus was already placed.
 function revealDecisionField(){
   const field=document.activeElement;
   const group=field?.closest("#decisions .answerField");
-  if(!group)return;
-  const error=group.querySelector(".answerError");
+  if(!group&&!keyboardDecision(field))return;
+  const error=group?.querySelector(".answerError");
   field.scrollIntoView({block:"nearest"});
   // Options and a group's error can be a whole viewport apart.
   if(error&&!field.matches(".choice"))error.scrollIntoView({block:"nearest"});

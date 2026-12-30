@@ -3302,6 +3302,14 @@ async def check_composer(page):
           const pending=[{kind:"approval",title:"Edit",item:"late",request:"before"},
             {kind:"question",title:"Answer",request:"after",questions:Array(6).fill({question:"Notes"})}];
           snapshot={events:[],pending,active_turn:"turn"};draw(snapshot);
+          const approve=box.querySelector(".primary");
+          approve.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true}));
+          approve.focus();approve.scrollIntoView({block:"center"});
+          const y=()=>approve.getBoundingClientRect().top-box.getBoundingClientRect().top,priorY=y();
+          snapshot.events=[{kind:"tool",id:"late",status:"running",name:"fileChange",output:"data ".repeat(200)}];
+          draw(snapshot);
+          if(Math.abs(y()-priorY)>1||document.activeElement!==approve)throw Error("late tool moved approval");
+          snapshot.events=[];draw(snapshot);
           const field=box.querySelector("textarea");
           field.value="blue";field.focus();field.setSelectionRange(1,3);
           field.scrollIntoView({block:"center"});
@@ -9671,6 +9679,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         approval=app.get_by_text("允许本次",exact=True)
         # Keep one full approval target alongside the focused draft under the keyboard.
         before_keyboard=app.viewport_size
+        # Rotating after Tab must not leave Enter aimed at an invisible approval.
+        await app.get_by_text("拒绝",exact=True).press("Tab")
+        await expect(approval).to_be_focused()
+        await app.set_viewport_size({"width":735,"height":340})
+        await expect(approval).to_be_in_viewport(ratio=.95)
+        await expect(approval).to_be_focused()
         await app.locator("#text").focus()
         await app.set_viewport_size({"width":640,"height":150})
         await approval.scroll_into_view_if_needed()
