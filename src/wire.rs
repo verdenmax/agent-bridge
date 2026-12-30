@@ -10,6 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
+pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_REQUEST: u64 = 64 * 1024;
 pub const MAX_REPLY: usize = 4 * 1024 * 1024;
 pub const LOCAL: &str = "owner-local";
@@ -752,7 +753,7 @@ impl Op {
         if let Some((_, text)) = self.message() {
             ensure!(
                 (!text.trim().is_empty() || !self.attachments().is_empty())
-                    && self.attachments().len() <= 4
+                    && self.attachments().len() <= MAX_ATTACHMENTS
                     && self.attachments().iter().all(|id| identifier(id))
                     && text.len() <= 32 * 1024,
                 "BAD_INPUT"

@@ -8344,11 +8344,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.locator("#attach").click()
         async with app.expect_file_chooser() as choice:
             await app.get_by_text("添加图片或文件",exact=True).click()
-        await (await choice.value).set_files({"name":"fake.png","mimeType":"image/png","buffer":b"x"*(256*1024+1)})
-        await expect(app.locator("#dialogBody")).to_contain_text("256 KiB")
+        await (await choice.value).set_files({"name":"fake.png","mimeType":"image/png","buffer":b"x"*(4*1024*1024+1)})
+        await expect(app.locator("#dialogBody")).to_contain_text("4 MiB")
         await app.locator("#close").click()
         await expect(app.locator("#attachments .chip")).to_have_count(2)
         assert await app.evaluate("""()=>{
+            const valid=new File(["y".repeat(4*1024*1024)],"large.txt");
+            const more=Array(6).fill(valid);
+            if(checkedSelection(more).length!==8)return false;
+            try{addFiles([...more,valid]);return false;}
+            catch(e){if(!e.message.includes("8 个"))return false;}
             try{addFiles([new File(['x'],'文'.repeat(84)+'.txt')]);}
             catch(e){return e.message.includes("255")&&selected.length===2;}
         }""")

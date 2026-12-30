@@ -132,8 +132,9 @@ impl Pipe {
             false
         });
     }
-    async fn read(&mut self) -> Result<Option<Value>> {
-        let v = read_frame(&mut self.out, &mut self.frame, 8 << 20)
+    async fn read(&mut self, media: bool) -> Result<Option<Value>> {
+        let limit = if media { files::MEDIA_FRAME } else { 8 << 20 };
+        let v = read_frame(&mut self.out, &mut self.frame, limit)
             .await
             .map_err(|err| {
                 if err.to_string() == "ENGINE_INVALID_JSON" {
@@ -220,8 +221,9 @@ impl Pipe {
         mut update: impl FnMut(&Value),
     ) -> Result<Value> {
         let id = self.request(method, params).await?;
+        let replay = matches!(method, "session/load" | "session/resume" | "session/fork");
         loop {
-            let Some(v) = self.read().await? else {
+            let Some(v) = self.read(replay).await? else {
                 continue;
             };
             if v.get("method").is_some() {
@@ -781,6 +783,7 @@ async fn drive(
     mut replies: mpsc::Receiver<decision::Reply>,
 ) -> Result<()> {
     let mut prompt = None;
+    let mut media = false;
     loop {
         if !p.notices.is_empty() {
             p.publish(&mut *view.lock().await);
@@ -842,6 +845,7 @@ async fn drive(
                         }else{(files::prompt(&op,false),files::outgoing(&op))};
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":blocks})).await?;
                         prompt=Some(n);
+                        media = !op.parts().is_empty();
                         let mut v=view.lock().await;v.active=Some(marker);v.stop=None;
                         v.events.turn_started_at=now_millis();
                         v.events.append(received(event));
@@ -860,6 +864,7 @@ async fn drive(
                         }
                         drop(state);
                         let n=p.request("session/prompt",json!({"sessionId":id,"prompt":files::prompt(&op,false)})).await?;
+                        media |= !op.parts().is_empty();
                         let event=received(files::outgoing(&op));
                         let mut state=view.lock().await;
                         let position=state.events.next_position();
@@ -894,7 +899,7 @@ async fn drive(
                     _=>{let _=reply.send(Err(anyhow::anyhow!("NOT_ACTIVE")));}
                 }
             }
-            v=p.read()=>{
+            v=p.read(prompt.is_some() && media)=>{
                 let Some(v)=v? else {continue};
                 if v.get("method").is_some(){
                     if v["method"]=="session/update" && v["params"]["sessionId"]==id {

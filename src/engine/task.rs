@@ -1145,7 +1145,7 @@ impl Task {
                                     "引擎在完成前断开了输出，请先核对原会话。"
                                 }
                                 "ENGINE_OVERSIZE" => {
-                                    "引擎单条响应超过 16 MiB，请在原会话查看结果。"
+                                    "引擎返回的内容超过单次接收上限，请在原会话查看结果。"
                                 }
                                 "ENGINE_INVALID_JSON" => {
                                     "引擎返回的数据不是有效的 JSON，请先核对原会话。"
@@ -1249,6 +1249,11 @@ impl Task {
         let mut awaiting_start = cx;
         let mut early = std::collections::VecDeque::new();
         let mut early_bytes = 0;
+        let mut frame_limit = if op.parts().is_empty() {
+            16 << 20
+        } else {
+            files::MEDIA_FRAME
+        };
         let mut seq = 3;
         let mut submitted = std::collections::HashMap::new();
         let mut stopping = false;
@@ -1284,6 +1289,10 @@ impl Task {
                 Some(intent)=incoming.recv()=>{
                     if intent.ack.is_closed(){continue}
                     seq+=1;
+                    if let TurnAction::Steer { event, .. } = &intent.action
+                        && event["attachments"].is_array() {
+                        frame_limit=files::MEDIA_FRAME;
+                    }
                     put(w,intent.action.request(seq,&thread,&native_turn)).await?;
                     submitted.insert(seq,intent);
                     continue
@@ -1293,7 +1302,7 @@ impl Task {
                     if !awaiting_start&&let Some(frame)=early.pop_front(){
                         return Ok(frame)
                     }
-                    read_frame(r,&mut buf,16 << 20).await
+                    read_frame(r,&mut buf,frame_limit).await
                 }=>match frame {
                     Ok(frame)=>frame,
                     Err(_) if stopping=>return Ok("unknown"),
@@ -1490,7 +1499,7 @@ impl Task {
             if awaiting_start && v["method"] != "serverRequest/resolved" {
                 early_bytes += v.to_string().len();
                 ensure!(
-                    early.len() < 128 && early_bytes <= 16 << 20,
+                    early.len() < 128 && early_bytes <= frame_limit,
                     "ENGINE_OVERSIZE"
                 );
                 early.push_back(v);

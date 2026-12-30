@@ -5,7 +5,7 @@ mod access;
 mod archive;
 mod derived;
 mod office;
-use crate::store::Access;
+use crate::{store::Access, wire::MAX_ATTACHMENTS};
 pub use access::{FilePolicy, location, roots};
 use base64::{Engine, engine::general_purpose::STANDARD};
 #[cfg(unix)]
@@ -15,7 +15,12 @@ use std::{collections::HashMap, io::Read, path::Path, time::Instant};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-const MAX: usize = 8 * 1024 * 1024;
+const UPLOAD_FILE: usize = 4 * 1024 * 1024;
+const UPLOAD_BATCH: usize = MAX_ATTACHMENTS * UPLOAD_FILE;
+// A native echo may include a full batch as base64 plus framing and metadata.
+pub(super) const MEDIA_FRAME: usize = 48 * 1024 * 1024;
+// Older history and generated images can be larger than a new upload.
+const HISTORY_IMAGE: usize = 8 * 1024 * 1024;
 const PREVIEW: usize = 1024 * 1024;
 const UPLOAD_COUNT: usize = 128;
 const UPLOAD_BYTES: usize = 48 * 1024 * 1024;
@@ -66,7 +71,7 @@ impl Upload {
             return true;
         }
         let tail = &self.data[self.valid_utf8..];
-        if self.data.len() > 256 * 1024 || tail.contains(&0) {
+        if tail.contains(&0) {
             return false;
         }
         // A chunk may end in the middle of a code point. Recheck only that suffix.
@@ -146,13 +151,15 @@ impl Uploads {
         if let Some(id) = token {
             let u = entries.get(id).context("BAD_ATTACHMENT")?;
             ensure!(
-                u.permits(a, session)
-                    && !u.finished
-                    && u.name == *name
-                    && u.data.len() == *offset
-                    && u.data.len() + chunk.len() <= MAX,
+                u.permits(a, session) && !u.finished && u.name == *name && u.data.len() == *offset,
                 "BAD_ATTACHMENT"
             );
+            // A correctly addressed oversize upload can never finish. Free
+            // it without evicting unrelated tokens or growing the buffer.
+            if u.data.len() + chunk.len() > UPLOAD_FILE {
+                entries.remove(id);
+                bail!("BAD_ATTACHMENT");
+            }
         } else {
             ensure!(*offset == 0, "BAD_ATTACHMENT");
         }
@@ -197,6 +204,7 @@ impl Uploads {
         Ok(json!({"token":id,"offset":u.data.len(),"finished":finish}))
     }
     pub async fn prepare(&self, a: &Access, op: &Op) -> Result<(Op, Labels)> {
+        ensure!(op.attachments().len() <= MAX_ATTACHMENTS, "BAD_ATTACHMENT");
         let mut files = Vec::new();
         let mut size = 0;
         let entries = self.0.lock().await;
@@ -204,7 +212,7 @@ impl Uploads {
             let u = entries.get(id).context("BAD_ATTACHMENT")?;
             size += u.data.len();
             ensure!(
-                u.finished && u.permits(a, op.target().unwrap_or("")) && size <= MAX,
+                u.finished && u.permits(a, op.target().unwrap_or("")) && size <= UPLOAD_BATCH,
                 "BAD_ATTACHMENT"
             );
             files.push((u.name.clone(), u.data.clone()));
@@ -625,13 +633,13 @@ fn project_chunk(mut file: std::fs::File, path: &str, op: &Op) -> Result<Value> 
     Ok(chunk(&bytes, offset, size, &key))
 }
 
-const CACHE_BYTES: usize = 64 * 1024 * 1024;
 const CACHE_ITEMS: usize = 1024;
 // One open preview alongside the four thumbnail workers. Holds never grant access.
 const ACTIVE_READS: usize = 5;
 // A stable page boundary leaves space even when all transfers are at the
 // per-file limit. Starting a download must not resize an existing page.
-pub(super) const PAGE_MEDIA_BYTES: usize = CACHE_BYTES - ACTIVE_READS * MAX;
+pub(super) const PAGE_MEDIA_BYTES: usize = UPLOAD_BATCH;
+const CACHE_BYTES: usize = PAGE_MEDIA_BYTES + ACTIVE_READS * HISTORY_IMAGE;
 const READ_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Default)]
@@ -733,8 +741,8 @@ fn polling_full_pages_cannot_interrupt_a_partial_read() {
     assert!(pool.get("older").is_none());
 
     // A stalled transfer can neither grow the cache nor reserve a slot forever.
-    let block = Arc::new(vec![0; MAX]);
-    for i in 0..=CACHE_BYTES / MAX {
+    let block = Arc::new(vec![0; HISTORY_IMAGE]);
+    for i in 0..=CACHE_BYTES / HISTORY_IMAGE {
         pool.insert(i.to_string(), block.clone());
         pool.read(("phone".into(), i.to_string()), 0, CHUNK)
             .unwrap();
@@ -824,12 +832,12 @@ pub(super) fn photo(encoded: &str) -> Option<Value> {
     } else {
         encoded
     };
-    if encoded.len() > MAX.div_ceil(3) * 4 {
+    if encoded.len() > HISTORY_IMAGE.div_ceil(3) * 4 {
         return None;
     }
     let bytes = STANDARD.decode(encoded).ok()?;
     // Adjacent lengths can occupy the same padded base64 block.
-    if bytes.len() > MAX {
+    if bytes.len() > HISTORY_IMAGE {
         return None;
     }
     let mime = image(&bytes)?;
@@ -1034,7 +1042,7 @@ fn image_data(b: &Value) -> Option<&str> {
 
 fn text_file(s: &str) -> Option<(&str, &str)> {
     let (name, body) = s.strip_prefix("附件 ")?.split_once('\n')?;
-    (attachment_name(name) && !body.is_empty() && body.len() <= 256 * 1024).then_some((name, body))
+    (attachment_name(name) && !body.is_empty() && body.len() <= UPLOAD_FILE).then_some((name, body))
 }
 
 // Encoded images and text bodies give an upper bound without decoding
@@ -1058,7 +1066,7 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
     for (index, b) in blocks.iter().enumerate() {
         match b["type"].as_str() {
             Some("image" | "input_image" | "localImage") => {
-                if attachments.len() >= 8 {
+                if attachments.len() >= MAX_ATTACHMENTS {
                     text.push("[图片附件]");
                     continue;
                 }
@@ -1078,7 +1086,7 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                         // Codex may add its own context. A literal user caption
                         // has exactly the shape emitted by Op::input and needs
                         // a complete upload match before it can be shown.
-                        if !(1..=4).contains(&index)
+                        if !(1..=MAX_ATTACHMENTS).contains(&index)
                             || index + 1 != blocks.len()
                             || attachments.len() != index
                             || !attachments.iter().all(|f| f["id"].is_string())
@@ -1090,7 +1098,7 @@ pub(super) fn user_message(blocks: &[Value]) -> Value {
                         }
                         requires_label = true;
                     }
-                    if attachments.len() < 4
+                    if attachments.len() < MAX_ATTACHMENTS
                         && let Some((name, body)) = text_file(s)
                     {
                         if index + 1 == blocks.len()

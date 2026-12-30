@@ -177,6 +177,10 @@ async fn read_frame(
         if !line.iter().all(u8::is_ascii_whitespace) {
             let value = serde_json::from_slice(line).context("ENGINE_INVALID_JSON")?;
             buf.clear();
+            // Long-lived drivers should not retain a full attachment echo.
+            if buf.capacity() > 8 << 20 {
+                *buf = Vec::new();
+            }
             return Ok(value);
         }
         buf.clear();

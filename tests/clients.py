@@ -587,7 +587,7 @@ async def codex_receipts(b, _link):
                 await ws.send_json(dict(id=req["id"],result=result))
             except ConnectionError:
                 # A reader rejecting the oversized frame may close before the body drains.
-                if "padding" not in result:
+                if "padding" not in result and stop!="large-attachment":
                     raise
                 break
         await ws.close()
@@ -795,6 +795,17 @@ async def codex_receipts(b, _link):
         rest=await b.call("transcript",key,"--before",str(dense["before"]))
         assert dense["events"][1]["notice"]=="turn_aborted" and len(rest["events"])==2
         head,headers,entries="old",[],previous
+        # Reducing a batch to one cannot split a single native user message.
+        # Recover its full set of cards without repeating the send.
+        stop="large-attachment"
+        entries=[dict(turnId=head,item=dict(type="userMessage",id="0",content=[
+            dict(type="text",text=f"附件 {j}.txt\n"+str(j)*(4<<20)) for j in range(5)
+        ]+[dict(type="text",text="caption")]))]
+        count=len(writes)
+        echoed,=(await b.call("history",key))["events"]
+        assert echoed["text"]=="caption" and len(writes)==count
+        assert [part["size"] for part in echoed["attachments"]]==[4<<20]*5
+        entries=previous
         # A failed page may only fall back to the validated, project-scoped log.
         stop="bad-page"
         logs=b.project/".codex"/"sessions"

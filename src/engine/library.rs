@@ -489,13 +489,14 @@ fn indexed(
     let mut agent_name = None;
     while scanned < 512 * 1024 {
         line.clear();
-        let read = input
-            .by_ref()
-            .take(RECORD_LIMIT)
-            .read_until(b'\n', &mut line)?;
-        if read == 0
-            || (!line.ends_with(b"\n") && (engine == "claude" || read as u64 == RECORD_LIMIT))
-        {
+        // Claude may put cwd and the first user message on the same line.
+        let limit = if engine == "claude" {
+            files::MEDIA_FRAME as u64
+        } else {
+            RECORD_LIMIT
+        };
+        let read = input.by_ref().take(limit).read_until(b'\n', &mut line)?;
+        if read == 0 || (!line.ends_with(b"\n") && (engine == "claude" || read as u64 == limit)) {
             break;
         }
         scanned += read;
@@ -2189,7 +2190,7 @@ fn read_since(
         .max(after);
     // Images can occupy more than one normal page. Only widen the window
     // when even the final record would otherwise be lost. Leave room for
-    // base64 expansion of an 8 MiB upload and the preceding line delimiter.
+    // base64 expansion of a full upload and the preceding line delimiter.
     let mut start = end.saturating_sub(BLOCK).max(floor);
     let mut data = Vec::new();
     loop {
@@ -2205,12 +2206,17 @@ fn read_since(
         }
         ensure!(data.len() as u64 == end - start, "STALE_BINDING");
         if start == floor
-            || end - start >= RECORD_LIMIT
+            || end - start >= files::MEDIA_FRAME as u64
             || data.strip_suffix(b"\n").unwrap_or(&data).contains(&b'\n')
         {
             break;
         }
-        start = end.saturating_sub(RECORD_LIMIT).max(floor);
+        let window = if end - start < RECORD_LIMIT {
+            RECORD_LIMIT
+        } else {
+            files::MEDIA_FRAME as u64
+        };
+        start = end.saturating_sub(window).max(floor);
     }
     // For an ordinary file use only bytes already in the latest page, never
     // a frozen ancestor or a partial tail. No extra full-file read on open.

@@ -892,14 +892,47 @@ async fn upload_validation_survives_chunk_boundaries() {
             .await
             .unwrap();
     }
+    // Exercise the public limits independently of the implementation constants.
+    let mut tokens = vec![];
     let mut prev = Value::Null;
-    for _ in 0..8 {
-        prev = files
-            .append(&owner, &chunk(&prev, &[b'x'; 32 * 1024], false))
-            .await
-            .unwrap();
+    for i in 0..9 {
+        prev = Value::Null;
+        let mut block = vec![b'a' + i; 32 * 1024];
+        for n in 0..128 {
+            if n == 0 && (i == 0 || i == 8) {
+                block[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+            }
+            let finish = n == 127 && i != 8;
+            prev = files
+                .append(&owner, &chunk(&prev, &block, finish))
+                .await
+                .unwrap();
+            block[..8].fill(b'a' + i);
+        }
+        tokens.push(prev["token"].clone());
     }
-    // Invalid data is terminal even before finish.
+    let mut request = json!({"op":"send","session":"task-a","id":"max-batch","text":"check","attachments":tokens});
+    assert!(
+        decode(request.clone())
+            .and_then(|op| op.validate())
+            .is_err()
+    );
+    request["attachments"].as_array_mut().unwrap().pop();
+    let op = decode(request).unwrap();
+    op.validate().unwrap();
+    let (prepared, _) = files.prepare(&owner, &op).await.unwrap();
+    let mut rows = Vec::new();
+    let mut data = json!({"type":"response_item","payload":{"type":"message","role":"user"}});
+    data["payload"]["content"] = Value::Array(prepared.input());
+    crate::engine::codex::record(&data, &mut rows);
+    assert_eq!(rows[0]["text"], "check");
+    let attachments = rows[0]["attachments"].as_array().unwrap();
+    assert_eq!(attachments.len(), 8);
+    for (file, part) in attachments.iter().zip(prepared.parts()) {
+        assert_eq!(file["size"], 4 * 1024 * 1024);
+        assert_eq!(file["id"], part.file["id"]);
+    }
+    // Reject an extra byte even before the final chunk.
     for bad in [
         chunk(&prev, b"y", false),
         chunk(&Value::Null, b"abcdefghijkl\0", false),

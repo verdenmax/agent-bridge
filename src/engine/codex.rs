@@ -4,7 +4,10 @@ use super::*;
 use crate::platform;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::{BTreeSet, HashSet};
-use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
+use tokio_tungstenite::{
+    WebSocketStream, client_async_with_config,
+    tungstenite::{Message, protocol::WebSocketConfig},
+};
 
 /// An idle turn may still have an exclusive rollout writer in a different app-server.
 /// The file can outlive the writer. Never create it, wait for it or remove it.
@@ -78,6 +81,12 @@ pub(super) fn turn_id<'a>(result: &'a Value, expected: Option<&str>) -> Result<&
         .context("UNKNOWN_RESULT")
 }
 
+enum Channel {
+    Normal,
+    Media,
+    Observer,
+}
+
 struct Client {
     ws: WebSocketStream<platform::Control>,
     seq: u64,
@@ -87,12 +96,16 @@ struct Client {
 }
 impl Client {
     async fn open(cfg: &Config) -> Result<Self> {
-        Self::connect(cfg, false).await
+        Self::connect(cfg, Channel::Normal).await
     }
-    async fn connect(cfg: &Config, observe_settings: bool) -> Result<Self> {
+    async fn connect(cfg: &Config, channel: Channel) -> Result<Self> {
         let (sock, instance) =
             platform::codex(&cfg.codex.join("app-server-control/app-server-control.sock")).await?;
-        let (ws, _) = client_async("ws://localhost/", sock).await?;
+        // Keep normal paging small. Only a single item, a send with attachments
+        // or a live observer can need a full native attachment echo.
+        let config = (!matches!(channel, Channel::Normal))
+            .then(|| WebSocketConfig::default().max_frame_size(Some(files::MEDIA_FRAME)));
+        let (ws, _) = client_async_with_config("ws://localhost/", sock, config).await?;
         let mut c = Self {
             ws,
             seq: 0,
@@ -103,7 +116,7 @@ impl Client {
 
         let mut params =
             json!({"clientInfo":{"name":"agent_bridge","version":env!("CARGO_PKG_VERSION")}});
-        if observe_settings {
+        if matches!(channel, Channel::Observer) {
             // Only the observer needs thread/settings/updated from other clients.
             params["capabilities"] = json!({"experimentalApi":true});
         }
@@ -182,9 +195,9 @@ impl Client {
     }
     // A capacity error closes the socket. Revalidate the complete binding before
     // reusing an opaque history cursor. This path never resumes or writes a turn.
-    async fn reopen_reader(&mut self, cfg: &Config, t: &Value) -> Result<()> {
+    async fn reopen_reader(&mut self, cfg: &Config, t: &Value, channel: Channel) -> Result<()> {
         let id = t["id"].as_str().context("STALE_BINDING")?;
-        let mut fresh = Self::open(cfg).await?;
+        let mut fresh = Self::connect(cfg, channel).await?;
         ensure!(
             fresh.instance == self.instance && fresh.loaded().await?.iter().any(|s| s == id),
             "STALE_BINDING"
@@ -963,7 +976,16 @@ async fn recent(
             {
                 ensure!(limit > 1 && batch < 64, "CODEX_HISTORY_OVERSIZE");
                 limit /= 4;
-                c.reopen_reader(cfg, t).await?;
+                c.reopen_reader(
+                    cfg,
+                    t,
+                    if limit == 1 {
+                        Channel::Media
+                    } else {
+                        Channel::Normal
+                    },
+                )
+                .await?;
                 continue;
             }
             other => other?,
@@ -1071,7 +1093,12 @@ pub async fn run(
     machine: bool,
 ) -> Result<Value> {
     // Failure to establish the shared control channel precedes all user writes.
-    let mut c = Client::open(cfg)
+    let channel = if op.parts().is_empty() {
+        Channel::Normal
+    } else {
+        Channel::Media
+    };
+    let mut c = Client::connect(cfg, channel)
         .await
         .map_err(|e| match e.to_string().as_str() {
             "INVALID_RESPONSE" => anyhow::anyhow!("CODEX_INVALID_RESPONSE"),
@@ -1131,7 +1158,7 @@ pub async fn run(
             && c.methods.allows(&c.instance, "thread/turns/list")
         {
             // Capacity errors close the socket. Only the original server can attest a live turn.
-            c.reopen_reader(cfg, t).await?;
+            c.reopen_reader(cfg, t, Channel::Normal).await?;
             let last = c.history_turn(&id).await?;
             if last["status"] == "inProgress" {
                 last["id"].as_str().map(str::to_owned)
@@ -1611,7 +1638,7 @@ impl Observers {
             }
             ensure!(all.len() < 32, "BUSY");
         }
-        let mut c = Client::connect(cfg, true).await?;
+        let mut c = Client::connect(cfg, Channel::Observer).await?;
         c.methods = self.methods.clone();
         let id = c
             .loaded()

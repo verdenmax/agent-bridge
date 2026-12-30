@@ -82,7 +82,7 @@ flowchart TD
 
 读取指定配置目录的 sessions 登记，核对前台交互或后台类型、工作目录、启动时刻、UUID 和收件箱进程。Windows 上已登记终端仅允许读取历史。Linux、WSL2 和 macOS 都要求可核实的进程身份和 peer v1 收件箱才开放设备写入。后台另有仅限机主本地的原生 join 路径，共享输入框，不进入设备协议。历史恢复或 /bg 迁移不能沿用原授权。用随机消息 ID 与会话内 origin.msg_id 关联。peer 消息可能有 isMeta 标记，因此先识别 peer，再过滤其他内部记录。明确拒收不会切换到备用路径。普通投递 next 和忙时改方向 now 由不同的操作选择，详见[协作、证据与官方控制](components/claude.md)。
 
-历史按 UUID 在 projects 下寻找唯一记录。常规页读取 4 MiB，只有末条记录跨越整页时才扩到最多 12 MiB。只解析完整行，使用 before 向前翻页。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。早期消息可能超出最近一页的对账窗口。
+历史按 UUID 在 projects 下寻找唯一记录。常规页读取 4 MiB，末条记录跨越整页时先扩到 12 MiB，仍无完整记录时最多读 48 MiB。只解析完整行，使用 before 向前翻页。半行和解析缺口用 partial 提示。每次按需重读，不持续追踪旧文件描述符。早期消息可能超出最近一页的对账窗口。
 
 ### [Antigravity](components/antigravity.md)
 

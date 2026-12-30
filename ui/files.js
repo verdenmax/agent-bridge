@@ -10,8 +10,9 @@ function distinctFileRoot(path,paths){
 }
 // An interrupted read can finish after the roster has already reconnected.
 let fileConnection=0;
+const uploadLimits=Object.freeze({count:8,file:4*1024*1024,total:32*1024*1024});
 const messageFiles=(()=>{
-  const MiB=1024*1024, fileLimit=filePreview.fileLimit, textLimit=256*1024, imageType=/^image\/(png|jpeg|webp|gif)$/;
+  const MiB=1024*1024, fileLimit=filePreview.fileLimit, imageType=/^image\/(png|jpeg|webp|gif)$/;
   const overLimit=n=>Number.isInteger(n)&&n>fileLimit;
   const size=n=>n>=MiB?(n/MiB).toFixed(1)+" MiB":n>=1024?Math.ceil(n/1024)+" KiB":n+" B";
   function listedSize(n){
@@ -830,7 +831,7 @@ const messageFiles=(()=>{
   async function inspect(blob,upload=false){
     const kind=signature(new Uint8Array(await blob.slice(0,12).arrayBuffer()));
     if(kind)return kind;
-    if(blob.size<=(upload?textLimit:filePreview.textLimit)){
+    if(blob.size<=(upload?uploadLimits.file:filePreview.textLimit)){
       const bytes=await blob.arrayBuffer();
       try{
         const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
@@ -854,17 +855,18 @@ const messageFiles=(()=>{
       return bytes;
     }catch{throw Error("无法读取附件「"+name+"」，请重新选择");}
   }
-  async function localCopy(file,name=file.name,max=8*MiB){
-    if(copies.has(file))return file;
+  async function localCopy(file,name=file.name,max=uploadLimits.file){
     if(file.size>max)throw Error("文件大小不能超过 "+max/MiB+" MiB");
+    if(copies.has(file))return file;
     return memoryFile(await localBytes(file,name),name,file.type);
   }
   async function checkUpload(file){
+    if(!file.size||file.size>uploadLimits.file)throw Error("附件不能为空，单个不能超过 4 MiB");
     const kind=await inspect(file,true);
     // Small uncompressed PDFs can also be valid UTF-8. Never enqueue their object stream as text.
     if(kind.mime==="application/pdf")throw Error("PDF 仅支持预览，请单独选择 PDF 文件");
     if(!imageType.test(kind.mime)&&kind.text===undefined)
-      throw Error("请检查附件「"+file.name+"」。支持 PNG、JPEG、WebP、GIF 和不含 NUL 的 UTF-8 文本（最多 256 KiB）");
+      throw Error("请检查附件「"+file.name+"」。支持 PNG、JPEG、WebP、GIF 和不含 NUL 的 UTF-8 文本");
   }
   async function prepareUpload(file){
     const copy=await localCopy(file);
@@ -1505,7 +1507,7 @@ const messageFiles=(()=>{
       let share;
       if(f.path){
         const image=view.querySelector(".fileCanvas img");
-        const attachable=!archive&&blob?.size&&blob.size<=8*MiB&&(image||text!==undefined&&blob.size<=textLimit);
+        const attachable=!archive&&blob?.size&&blob.size<=uploadLimits.file&&(image||text!==undefined);
         pathActions(attachable?blob:null,mime,image);
       }
       if(f.path||mobile&&saved){

@@ -2232,7 +2232,7 @@ function setAttempt(session,r){
   // confirmed bubbles belong only to this reader, never to a write queue.
   if(current?.session===session&&prior?.accepted&&prior.outgoing&&prior.session===session){
     const submitted=pages.submitted??=[];
-    // Keep local previews for at most one previous batch (4 files / 8 MiB).
+    // Keep local previews for at most one previous batch.
     // Older messages retain their captions and echo keys, never upload bytes.
     if(prior.outgoing.local?.length){
       for(const item of submitted)if(item.local?.length)delete item.local;
@@ -3585,8 +3585,10 @@ function renderFiles(){
 function checkedSelection(files){
   const next=[...selected,...files];
   if(!has("upload")||busy.has(current.session))throw Error("BUSY");
-  if(next.length>4||next.some(f=>!f.size)||next.reduce((s,f)=>s+f.size,0)>8*1024*1024)
-    throw Error("最多 4 个非空附件，合计不超过 8 MiB");
+  if(next.length>uploadLimits.count)throw Error("每条消息最多添加 8 个附件");
+  if(next.some(f=>!f.size))throw Error("不能添加空文件");
+  if(next.some(f=>f.size>uploadLimits.file))throw Error("单个附件不能超过 4 MiB");
+  if(next.reduce((s,f)=>s+f.size,0)>uploadLimits.total)throw Error("附件合计不能超过 32 MiB");
   for(const {name} of next){
     if(!name.trim()||/[\/\\\x00-\x1f\x7f-\x9f]/.test(name))throw Error("附件名称无效，请先重命名");
     if(!fitsBytes(name,255))throw Error("附件名称过长，请缩短至 255 个 UTF-8 字节以内");
@@ -3611,14 +3613,14 @@ async function addLocalFiles(files){
   }
   // Preview-only documents must never silently enter a message or split a batch.
   const documentFile=batch.find(f=>filePreview.officeName.test(f.name)||/\.(pdf|zip|tar|gz|tgz)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
-    f.size>256*1024&&(/^text\//i.test(f.type)||/\.(html?|md|markdown|mdown|mkd|txt|csv|tsv|json|xml|svg|ya?ml|toml|ini|log|css|[cm]?js|jsx|tsx?|py|rs|go|java|kt|swift|cpp|c|h|sh|sql)$/i.test(f.name)));
+    f.size>uploadLimits.file&&(/^text\//i.test(f.type)||/\.(html?|md|markdown|mdown|mkd|txt|csv|tsv|json|xml|svg|ya?ml|toml|ini|log|css|[cm]?js|jsx|tsx?|py|rs|go|java|kt|swift|cpp|c|h|sh|sql)$/i.test(f.name)));
   if(documentFile){
     const kind=/\.pdf$/i.test(documentFile.name)||documentFile.type==="application/pdf"?"PDF":"此文件";
     if(batch.length>1)return report(Error(kind+" 仅支持预览，请单独选择。此次未添加任何附件。"));
     messageFiles.open({name:documentFile.name,local:documentFile,size:documentFile.size,previewOnly:true});
     return;
   }
-  // Consecutive pastes share the same four-file budget and retain their order.
+  // Consecutive pastes share the same attachment budget and retain their order.
   try{checkedSelection([...queue.flat(),...batch]);}catch(e){report(e);return;}
   if(queue.push(batch)>1)return;
   fileCheck=queue;controls();
@@ -3682,7 +3684,7 @@ function attachmentOptions(){
   const items=[button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF、Word、PPT、XLSX、ZIP、TAR 或 GZ 仅在本机预览，不会添加到消息。")];
+  }),el("p","支持常用图片和 UTF-8 文本。每条消息最多 8 个附件，单个不超过 4 MiB，合计不超过 32 MiB。发送后内容会交给当前模型。单选 PDF、Word、PPT、XLSX、ZIP、TAR 或 GZ 仅在本机预览，不会添加到消息。")];
   const projectChoice=button("浏览项目文件","border wide",()=>browse({fromAttach:true},id));
   projectChoice.id="browseAttachment";projectChoice.hidden=!projectFiles();
   composerModal("添加到对话",...items,projectChoice);
@@ -4555,7 +4557,7 @@ const fileDisplay=(()=>{
     if(!panel)return;
     for(const b of panel.querySelectorAll("button"))
       b.setAttribute("aria-pressed",String(mode===b.dataset.fileMode));
-    const detail=mode==="inline"?"正文链接可点击，不额外生成引用卡片。你上传的附件仍会显示。":
+    const detail=mode==="inline"?"保留正文链接和你上传的附件，不生成引用卡片。":
       mode==="compact"?"显示文件类型和名称，点击可预览。":"图片、表格和代码片段直接显示在消息里。";
     const hint=temporary?"无法保存偏好，仅本页生效。再点当前选项可重试。":"默认使用大图预览，仅在本机生效。";
     const help=panel.querySelector("small");
