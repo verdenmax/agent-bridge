@@ -2004,7 +2004,21 @@ function draw(view,settled){
   pages.top=$("scroll").scrollTop;
   conversationNav.sync();
 }
+function interruptionLine(text){
+  const line=el("div",null,"turnEnd");
+  line.append(icon("stop"),el("span",text));
+  return line;
+}
 function transcriptNote(e,previous){
+  // A bare interruption is already the whole notice. Keep longer notes
+  // expandable, including updates to the same position in a live window.
+  if(interruptionNotice(e)&&e.text==="本轮已中断"){
+    if(previous?.matches(".turnEnd"))return previous;
+    const line=interruptionLine(e.text);
+    line.classList.add("note");
+    return line;
+  }
+  if(previous?.matches(".turnEnd"))previous=null;
   const note=previous||el("details",null,"note");
   if(!previous){
     note.open=e.role!=="summary";
@@ -2742,8 +2756,8 @@ function showOutgoing(draft,status){
 function activity(e){
   return e?.kind==="tool"||e?.role==="system"&&e.text==="已压缩上下文";
 }
-const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
-  (e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
+const interruptionNotice=e=>e?.role==="system"&&(e.notice?e.notice==="turn_aborted":e.text==="本轮已中断");
+const turnInterrupted=e=>interruptionNotice(e)&&!e.turn_boundary;
 const activityStack=node=>node.classList.contains("steps")?node.lastElementChild:node;
 // A rolling window can archive one call per refresh. Fold across known page
 // seams, retaining each original control and the cursor that owns its detail.
@@ -2846,10 +2860,10 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
       const text=e.text+(i>start?" × "+(i-start+1):"");
       rows.push(step(e,start,text,old=>{
         if(old)return old;
-        const stopped=turnInterrupted(e);
-        const line=el("div",null,stopped?"turnEnd":"compaction");
-        if(!stopped)line.compactions=i-start+1;
-        line.append(icon(stopped?"stop":"compact"),el("span",text));
+        if(turnInterrupted(e))return interruptionLine(text);
+        const line=el("div",null,"compaction");
+        line.compactions=i-start+1;
+        line.append(icon("compact"),el("span",text));
         return line;
       }));
     }
