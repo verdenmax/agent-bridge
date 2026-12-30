@@ -3233,7 +3233,9 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       conversationNav.sync();
       quota.reconnect();
       messageFiles.reconnect();
-      document.querySelector("#modal[open] :is(.filePane .readRetry,.taskSetup,.taskDefaults)")?.dispatchEvent(new Event("reconnect"));
+      // A project picker and its draft can each have an interrupted read.
+      for(const reader of document.querySelectorAll("#modal[open] :is(.filePane .readRetry,.taskSetup,.taskDefaults)"))
+        reader.dispatchEvent(new Event("reconnect"));
       if(!mobile&&$("modal").open){
         const error=$("dialogError");
         if(error.textContent===$("refresh")?.dataset.interrupted)error.textContent="";

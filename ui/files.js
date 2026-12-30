@@ -1819,7 +1819,8 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
       crumb.title=p.folder||location?.path||project||name;
       trail.append(crumb);
     }
-    search.type="search";search.placeholder="搜索当前目录";search.setAttribute("aria-label",search.placeholder);
+    search.type="search";search.placeholder=mobile&&choose?"搜索":"搜索当前目录";
+    search.setAttribute("aria-label","搜索当前目录");
     search.value=state.query||"";search.maxLength=256;
     sort.setAttribute("aria-label","文件排序");
     sort.add(new Option("名称","name"));

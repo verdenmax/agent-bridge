@@ -1112,7 +1112,7 @@ async def check_live_pages(pc,append):
     }""")
 
 
-async def check_project_browser(page,home,change_scope):
+async def check_project_browser(page,home,change_scope,store):
     """Browse without replacing the editor, then narrow the grant mid-visit."""
     browse=page.get_by_role("button",name="浏览电脑文件夹")
     project=page.locator("#taskProject")
@@ -1132,9 +1132,15 @@ async def check_project_browser(page,home,change_scope):
     await expect(project).to_have_value(original)
     await expect(browse).to_be_focused()
     await browse.click()
+    store["offline_directory"]=True
     await page.locator('.fileEntry[title="文档"]').click()
+    await expect(page.locator(".filePane .readRetry")).to_be_visible()
+    await page.evaluate("refresh({verifyScope:true,writerCheck:true})")
     await page.locator('.fileEntry[title="新  项目"]').click()
-    await page.get_by_role("button",name="选择此文件夹").click()
+    confirm=page.get_by_role("button",name="选择此文件夹")
+    await expect(confirm).to_be_enabled()
+    await expect(page.locator(".fileEntry")).to_have_count(0)
+    await confirm.click()
     await expect(project).to_have_value(str(folder))
     await expect(page.locator("#selectedProject")).to_have_text(str(folder))
     await browse.click()
@@ -9771,7 +9777,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#taskProject option:checked")).to_have_text(other_label)
         await expect(app.locator("#selectedProject")).to_have_text(other_project)
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
-        await check_project_browser(app,b.project,change_scope)
+        await check_project_browser(app,b.project,change_scope,store)
         await choose_field(app,"#taskProject","")
         await expect(app.locator("#selectedProject")).to_be_hidden()
         await touch_targets(app,"#projectPath")

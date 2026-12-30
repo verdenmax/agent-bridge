@@ -1784,6 +1784,18 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
   #modal:has(#dialogBack:not([hidden])) .fileToolbar{margin-inline-start:44px}
 }
 
+/* The phone directory picker has one more action than the file browser.
+   Leave space for search and a complete folder row above the keyboard. */
+@container phoneFiles (max-height:360px){
+  .fileToolbar:has(.wide){display:flex;align-items:center;flex-wrap:nowrap;gap:8px}
+  .fileToolbar .wide{width:auto;flex:none;margin:0;padding-inline:8px;min-height:48px}
+  .fileToolbar:has(.wide) .fileTrail{margin:0}
+}
+@container phoneFiles (max-height:360px) and (width < 440px){
+  .mobile #modal.fileBrowser:has(.fileToolbar .wide) #dialogTitle{height:1px;clip-path:inset(50%)}
+  .fileToolbar:has(.wide) .fileTrail{position:absolute;top:6px;inset-inline:calc(var(--gutter) + 52px)}
+}
+
 /* Local first-connection guide. The cutout never owns the action underneath. */
 .mobile #tour{
   position:fixed;inset:0;width:100%;height:100%;border:0;margin:0;padding:0;overflow:visible;
