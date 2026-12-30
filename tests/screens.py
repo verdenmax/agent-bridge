@@ -918,9 +918,30 @@ async def check_live_pages(pc,append):
     draft=await pc.locator("#text").input_value()
     await pc.locator("#outlineButton").hover()
     menu=pc.locator("#outlinePanel")
-    await menu.get_by_role("searchbox").fill("line 38")
-    await menu.locator(".outlineEntry").filter(has_text="line 38").click()
-    await expect(pc.locator("#jumpWindow .jumpTarget")).to_contain_text(history_line(38))
+    search=menu.get_by_role("searchbox")
+    # Editing the query cancels a slow jump. Choosing a different row in
+    # the same results must also work before the old location comes back.
+    release=asyncio.Event()
+    held=0
+    async def delay_jump(route):
+        nonlocal held
+        if route.request.post_data_json["op"]=="around" and held<2:
+            held+=1
+            await release.wait()
+        await route.continue_()
+    await pc.route("**/rpc",delay_jump)
+    try:
+        status=menu.get_by_role("status")
+        for query in ("line 136","History line"):
+            await search.fill(query)
+            await expect(status).to_contain_text("匹配")
+            await menu.locator(".outlineEntry").filter(has_text="line 136").click()
+            await expect(status).to_contain_text("正在定位")
+        await menu.locator(".outlineEntry").filter(has_text="line 38").click()
+        await expect(pc.locator("#jumpWindow .jumpTarget")).to_contain_text(history_line(38))
+    finally:
+        release.set()
+        await pc.unroute("**/rpc",delay_jump)
     await expect(pc.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
     await pc.locator("#jumpNext").click()
     await expect(pc.locator("#jumpWindow .jumpTarget")).to_contain_text(history_line(136))
@@ -941,7 +962,6 @@ async def check_live_pages(pc,append):
     # the first lazy load has moved a message into the older region.
     first=await pc.locator("#messages .bubble").first.text_content()
     await pc.locator("#outlineButton").click()
-    search=menu.get_by_role("searchbox")
     await search.fill("History line")
     chosen=menu.locator(".outlineEntry").filter(has_text="line 136")
     await expect(chosen).to_be_visible()

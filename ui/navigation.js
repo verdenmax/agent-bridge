@@ -220,13 +220,18 @@ const conversationNav=(()=>{
       if(loading===token){loading=null;updateMarks();render();updateBar();}
     }
   }
+  function cancelOpening(){
+    if(!opening)return;
+    opening=null;
+    updateBar();
+  }
   function close(){
     clearTimeout(hover);clearTimeout(closing);
-    opening=null;
+    cancelOpening();
     if(!panel)return;
     const p=panel;
     clearTimeout(p.timer);
-    panel=loading=opening=null;
+    panel=loading=null;
     trigger.setAttribute("aria-expanded","false");
     if(mobile){if(p.box.isConnected&&$("modal").open)dismiss();}
     else p.box.remove();
@@ -263,6 +268,7 @@ const conversationNav=(()=>{
     trigger.setAttribute("aria-expanded","true");
     input.oninput=()=>{
       if(panel!==p)return;
+      cancelOpening();
       loading=null;clearTimeout(p.timer);
       for(const item of items)delete item.hit;
       p.query=input.value.trim().toLowerCase();p.error="";
@@ -385,8 +391,9 @@ const conversationNav=(()=>{
     return target;
   }
   async function jump(item){
-    if(opening||!item)return;
-    const token=opening={},p=panel;
+    // Ignore a double click, but let a different row supersede a slow read.
+    if(!item||opening?.key===item.key)return;
+    const token=opening={key:item.key},p=panel;
     const valid=()=>opening===token&&(!p||active()&&panel===p);
     const delay=setTimeout(()=>{if(valid()){render();updateBar();}},180);
     try{
@@ -402,7 +409,6 @@ const conversationNav=(()=>{
         else{clearWindow();node=item.node;}
       }catch(e){visit=prior;throw e;}
       close();
-      updateBar();
       mark(node,view());
       updateMarks();
     }catch(e){
