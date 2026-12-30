@@ -133,6 +133,21 @@ const computers=(()=>{
       throw e;
     }finally{saving=null;removing=null;}
   }
+  // A grant can end while a switch or local cleanup is still pending.
+  // Detach immediately, but keep pairing disabled until both operations
+  // settle. A successful switch shares the same native disconnect.
+  let disconnecting;
+  const disconnect=()=>native({action:"disconnect"}).catch(()=>{});
+  async function disconnectForPairing(){
+    const pending=saving;
+    if(!pending)return disconnect();
+    disconnecting=disconnect();
+    try{
+      await disconnecting;
+      if(pending===saving&&!$("welcome").hidden)$("welcomeTitle").textContent="正在保存电脑列表…";
+      await pending.catch(()=>{});
+    }finally{disconnecting=null;}
+  }
   async function writeBook(next,paired,progress){
     const keepAlerts=next.active===book.active&&!paired;
     // The OS save is asynchronous. Closing its dialog must not re-enable
@@ -167,7 +182,7 @@ const computers=(()=>{
         leave();
         // Stop presenting the old host before cancelling its pending dials and watches.
         landing();$("welcome").hidden=true;
-        await native({action:"disconnect"}).catch(()=>{});
+        await (disconnecting||disconnect());
       }
       book=next;syncHeading();
       $("savedDevices").hidden=!next.entries.length;
@@ -184,11 +199,12 @@ const computers=(()=>{
         if(caption)caption.textContent=title();
       }
     }catch(e){
-      if(welcome){
+      if(!paired&&!$("welcome").hidden){
         const note=$("welcomeError"),message=failure(e);
         if(!note.textContent.includes(message)){
           saveProblem=el("div",message);
           note.append(saveProblem);
+          if(!$("modal").open)revealPairingError();
         }
       }
       throw e;
@@ -530,7 +546,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,known:id=>!!book&&!!find(id),backFromScan,syncSwitch,updateRoute,offlineReading,setOfflineReading,title,caption,drawerTitle,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,known:id=>!!book&&!!find(id),backFromScan,syncSwitch,disconnectForPairing,updateRoute,offlineReading,setOfflineReading,title,caption,drawerTitle,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.

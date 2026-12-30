@@ -1127,6 +1127,29 @@ class Device:
             self.unsupported.remove("fileCache")
         await page.get_by_role("button",name="管理 "+name,exact=True).click()
         await page.get_by_text("忘记这台电脑",exact=True).click()
+        # A failed grant check can send the phone back to pairing before
+        # the OS acknowledges the switch. Do not accept a new ticket yet.
+        self.save_gate,self.save_error=asyncio.Event(),"DEVICE_STORAGE"
+        self.scope_offline=True
+        try:
+            await confirm.click()
+            await expect(page.locator("#deviceSaving")).to_be_visible()
+            await page.evaluate("void recheckGrant()")
+            await expect(page.locator("#welcomeTitle")).to_have_text("正在保存电脑列表…")
+            for selector in ("#scan","#paste","#savedDevices"):
+                await expect(page.locator(selector)).to_be_disabled()
+        finally:
+            self.save_gate.set()
+            self.scope_offline=False
+        await expect(page.locator("#welcomeError")).to_contain_text("应用存储")
+        await expect(page.locator("#welcomeError")).to_contain_text("无法确认当前权限")
+        await expect(page.locator("#scan")).to_be_enabled()
+        await expect(page.locator("#paste")).to_be_enabled()
+        self.save_gate=self.save_error=None
+        assert store["target"]["active"]==selected and len(store["target"]["entries"])==2
+        await page.locator("#savedDevices").click()
+        await page.get_by_role("button",name="管理 "+name,exact=True).click()
+        await page.get_by_text("忘记这台电脑",exact=True).click()
         await confirm.click()
         await expect(page.locator("#modal")).to_be_hidden()
         assert len(store["target"]["entries"])==1

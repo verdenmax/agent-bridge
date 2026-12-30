@@ -4982,7 +4982,7 @@ async function leaveForPairing(error){
   if(!connected)return;
   const seq=pairGeneration;
   pairingControls(true);
-  await native({action:"disconnect"}).catch(()=>{});
+  await computers.disconnectForPairing();
   if(seq===pairGeneration)pairingControls(false);
 }
 let noticeSession,noticeIntent;
