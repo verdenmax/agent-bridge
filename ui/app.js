@@ -577,6 +577,8 @@ function parentPage(action){
 $("dialogBack").onclick=back;
 function back(){leaveDialog(modalBack||dismiss,modalBack?$("dialogBack"):$("close"));}
 function leaveDialog(leave,trigger){
+  const picker=$("dialogBody").querySelector(".filePane")?.cancelPicker;
+  if(picker)return leave===dismiss?picker():leave();
   // A pending creation owns both the text and the project, even for an
   // empty task. Forced closes on a scope change never pass through here.
   const prompt=$("prompt"),fields=$("dialogBody").querySelector(".taskDefaults,.taskSetup,.fileGrantOptions");
@@ -5392,6 +5394,8 @@ function applyScope(data,full=false,request=++scopeRead){
   // an otherwise readable conversation. select() resets them on replacement.
   const closedPreview=(lostFiles||staleRoots)&&messageFiles.closeProject();
   const closingBrowser=lostFiles&&$("modal").matches("[open].fileBrowser");
+  if((lostFiles||staleRoots)&&!replaced&&!lostWrite)
+    $("dialogBody").querySelector(".filePane")?.cancelPicker?.();
   if(replaced||lostWrite||lostFiles||staleRoots||lostDecide||lostSandbox){
     // Navigation stays useful when a capability disappears. Its actions
     // follow the grant; an actual change of workspace still clears the view.
@@ -5536,21 +5540,57 @@ function knownProjects(data,preferred,visible=[]){
 function projectOptionLabel(label){
   return label.replace(/^ +| {2,}| $/g,spaces=>"\u00a0".repeat(spaces.length));
 }
+// Keep the live editor mounted while navigating folders. In particular, a
+// folder Back must not retire model discovery or discard the task draft.
+function pickTaskFolder(trigger,select){
+  const modal=$("modal"),body=$("dialogBody"),heading=$("dialogTitle");
+  const parent=modalBack,title=heading.textContent,top=body.scrollTop;
+  const editor=Array.from(body.children).filter(node=>!node.hidden);
+  let picker;
+  function restore(){
+    if(!inDialog(picker))return;
+    ++sheetPage;
+    pickers.close();
+    picker.remove();
+    modal.classList.replace("fileBrowser","taskEditor");
+    parentPage(parent);heading.textContent=title;
+    for(const node of editor)node.hidden=false;
+    body.scrollTop=top;
+    (trigger.hidden||trigger.disabled?heading:trigger).focus({preventScroll:true});
+  }
+  fileBrowser({
+    back:restore,
+    choose:path=>{restore();select(path);},
+    mount:pane=>{
+      picker=pane;
+      pane.cancelPicker=restore;
+      for(const node of editor)node.hidden=true;
+      modal.classList.remove("taskEditor");
+      heading.textContent="选择项目文件夹";
+      body.append(pane);
+    }
+  });
+}
 function projectField(data,preferred,manual=false,visible=[]){
   if(!data.machine)return {nodes:[el("p",data.project,"fixedProject")],value:()=>data.project};
-  const paths=knownProjects(data,!manual&&preferred||data.project,visible),labels=projectLabels(paths);
+  const paths=knownProjects(data,!manual&&preferred||data.project,visible);
   const control=el("select");control.id="taskProject";
   // Native selects clip long common prefixes. Use the rail's distinguishing
   // names and leave the exact destination visible outside the select.
   const path=el("p",null,"fixedProject");path.id="selectedProject";
   control.setAttribute("aria-describedby",path.id);
-  for(const value of paths){
-    const option=new Option(projectOptionLabel(labels.get(value)),value);
-    option.title=value;
-    control.add(option);
+  function projects(values){
+    const labels=projectLabels(values);
+    control.replaceChildren();
+    for(const value of values){
+      const option=new Option(projectOptionLabel(labels.get(value)),value);
+      option.title=value;
+      control.add(option);
+    }
+    control.add(new Option("其他目录…",""));
   }
+  projects(paths);
   const other=el("input");other.placeholder="输入电脑上的绝对路径";other.id="projectPath";other.setAttribute("aria-label","电脑上的项目绝对路径");other.hidden=true;
-  control.add(new Option("其他目录…",""));
   // Keep a rejected manual path editable instead of promoting it to a project.
   if(manual){control.value="";other.value=preferred;}
   control.onchange=()=>{
@@ -5560,7 +5600,31 @@ function projectField(data,preferred,manual=false,visible=[]){
     if(!other.hidden)other.focus();
   };
   control.onchange();
-  return {nodes:[field("项目",pickers.field(control,"项目").node),path,other],value:()=>control.value||other.value,manual:()=>!control.value,
+  const picker=pickers.field(control,"项目"),row=field("项目",picker.node);
+  let destination=row,browse;
+  if(mobile){
+    destination=el("div",null,"taskDestination");
+    browse=button("","quiet",()=>pickTaskFolder(browse,value=>{
+      if(control.value===value)return;
+      // A browsed directory belongs to this draft only. Keep the regular
+      // project change path, including validation and model discovery.
+      if(!paths.includes(value))projects([value,...paths]);
+      control.value=value;
+      picker.sync();
+      control.dispatchEvent(new Event("input",{bubbles:true}));
+      control.dispatchEvent(new Event("change",{bubbles:true}));
+    }));
+    browse.type="button";browse.id="browseProject";
+    browse.setAttribute("aria-label","浏览电脑文件夹");
+    browse.append(icon("folder"));
+    destination.append(row,browse);
+  }
+  return {nodes:[destination,path,other],value:()=>control.value||other.value,manual:()=>!control.value,
+    syncAccess(){
+      if(!browse)return;
+      browse.hidden=!(catalog?.machine&&catalog.workspace&&catalog.write&&computerFiles());
+      browse.disabled=!online;
+    },
     // A listed destination or the original failed draft can be reopened.
     changed:saved=>!control.value&&other.value.trim()&&other.value!==saved&&!paths.includes(other.value),
     watch(update){
@@ -5707,6 +5771,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     const relativePath=path=>project?.manual?.()&&path.trim()&&!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(path);
     let unavailable,lastModelError,scoped,probe="",probeError="",read=0,conflict=false;
     const updateAction=()=>{
+      project?.syncAccess?.();
       const info=installed?.[h.value];
       missing.hidden=!unavailable;
       // Blurring the manual path starts discovery just before a tap lands.

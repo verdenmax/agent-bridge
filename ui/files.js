@@ -1696,7 +1696,7 @@ function directoryCache(){
 
 // A single read-only navigator for a task, an approved computer location and
 // the local owner's folder picker. Retain listing metadata, never file bytes.
-function fileBrowser({session,project,back,choose,explainScope=false}={}){
+function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
   // The desktop owner's directory chooser is independent of any phone's
   // grant and can open before the first engine catalog returns.
   const choosing=!!choose&&!mobile,policy=catalog?.file_policy;
@@ -1708,7 +1708,9 @@ function fileBrowser({session,project,back,choose,explainScope=false}={}){
   if(global)pane.dataset.locations="";
   const valid=()=>owner===cycle&&inDialog(pane)&&(global?choosing||scope===catalog?.file_policy?.revision:task===version);
   const title=choose?"选择授权文件夹":global?"电脑文件":"任务文件";
-  if(global)modal(title,pane);else composerModal(title,pane);
+  if(mount)mount(pane);
+  else if(global)modal(title,pane);
+  else composerModal(title,pane);
   $("modal").classList.add("fileBrowser");
   function row(name,detail,folder,action){
     const b=button("","entry fileEntry",action),label=el("div");
@@ -1739,7 +1741,7 @@ function fileBrowser({session,project,back,choose,explainScope=false}={}){
     ++sheetPage;
     $("dialogBody").scrollTop=0;
     pane.replaceChildren();
-    $("dialogError").textContent="";
+    if(!mount)$("dialogError").textContent="";
     $("dialogTitle").focus({preventScroll:true});
   }
   function restore(scroll,visit,entry){
@@ -1836,7 +1838,11 @@ function fileBrowser({session,project,back,choose,explainScope=false}={}){
     if(choose){
       const sep=location.path.includes("\\")?"\\":"/";
       const absolute=folder?location.path.replace(/[\\/]+$/,"")+sep+folder.split("/").join(sep):location.path;
-      pick=button("选择此文件夹","primary wide",()=>choose(absolute));
+      pick=button("选择此文件夹","primary wide",()=>{
+        if(!live())return;
+        if(mobile&&!online){flash("请在重新连接电脑后选择文件夹");return;}
+        choose(absolute);
+      });
       pick.disabled=true;pick.title=absolute;
       top.append(pick);
     }

@@ -1112,6 +1112,41 @@ async def check_live_pages(pc,append):
     }""")
 
 
+async def check_project_browser(page,home,change_scope):
+    """Browse without replacing the editor, then narrow the grant mid-visit."""
+    browse=page.get_by_role("button",name="浏览电脑文件夹")
+    project=page.locator("#taskProject")
+    original=await project.input_value()
+    draft=await page.locator("#prompt").input_value()
+    folder=home/"Documents"/"新  项目"
+    folder.mkdir(parents=True)
+    (folder/"说明.txt").write_text("not a directory")
+    await expect(browse).to_be_hidden()
+    await change_scope(True,file_mode="machine")
+    await page.evaluate("readScope()")
+    await expect(browse).to_be_visible()
+    await touch_targets(page,"#browseProject,#taskProjectButton")
+    await browse.click()
+    await page.locator('.fileEntry[title="文档"]').click()
+    await page.locator("#close").click()
+    await expect(project).to_have_value(original)
+    await expect(browse).to_be_focused()
+    await browse.click()
+    await page.locator('.fileEntry[title="文档"]').click()
+    await page.locator('.fileEntry[title="新  项目"]').click()
+    await page.get_by_role("button",name="选择此文件夹").click()
+    await expect(project).to_have_value(str(folder))
+    await expect(page.locator("#selectedProject")).to_have_text(str(folder))
+    await browse.click()
+    await page.locator('.fileEntry[title="文档"]').click()
+    await change_scope(True)
+    await page.evaluate("readScope()")
+    await expect(page.locator(".filePane")).to_have_count(0)
+    await expect(browse).to_be_hidden()
+    await expect(page.locator("#prompt")).to_have_value(draft)
+    await expect(project).to_have_value(str(folder))
+
+
 async def check_editor_reconnect(page):
     # Drop the roster after discovery. The editable form must not allocate an
     # uncertain receipt for a request known to be offline, or submit on recovery.
@@ -9736,6 +9771,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#taskProject option:checked")).to_have_text(other_label)
         await expect(app.locator("#selectedProject")).to_have_text(other_project)
         await expect(app.locator("#prompt")).to_have_value("保留项目和内容")
+        await check_project_browser(app,b.project,change_scope)
         await choose_field(app,"#taskProject","")
         await expect(app.locator("#selectedProject")).to_be_hidden()
         await touch_targets(app,"#projectPath")
