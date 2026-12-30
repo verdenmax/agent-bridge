@@ -7208,10 +7208,20 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       return Number(!!b.pinned)-Number(!!a.pinned)||order||recent||compare(a.session,b.session);
     });
   }
+  // Match the live directory's unfiltered first page using only rows
+  // present in this index. A session can outlive its saved copy.
+  function savedWindow(items,depth){
+    const end=Math.max(60,depth),id=current?.session||pages.local?.row.session;
+    const extra=id&&items.length>end&&!q.value.trim()&&!project.value&&sort.value==="recent"?
+      items.find((r,i)=>i>=end&&r.session===id):null;
+    return {page:items.slice(0,end),extra,total:items.length};
+  }
   // The previous directory is presentation only. Never seed the live
   // roster, pagination cursor or available operations from a cached row.
   function previewNodes(promoted){
-    const items=localRows(historyCache.tasks(true)).filter(r=>!promoted?.has(threadKey(r))).slice(0,Math.max(60,initialDepth));
+    const source=localRows(historyCache.tasks(true)).filter(r=>!promoted?.has(threadKey(r)));
+    const {page:items,extra}=savedWindow(source,initialDepth);
+    if(extra)items.unshift(extra);
     const places=projectLabels([...new Set(items.map(r=>r.project).filter(Boolean))]);
     const entry=taskEntries(list,taskMarkers(items));
     return items.map(r=>{
@@ -7222,20 +7232,17 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   }
   function preview(show=true){
     previewAllowed=show;
-    replaceTaskRows(list,show?previewNodes():[]);
+    const nodes=show?previewNodes():[];
+    // The local sort already works. Keep its place above the first row
+    // while the host checks the grant and reports the actual total.
+    caption.hidden=!nodes.length;
+    replaceTaskRows(list,nodes);
   }
   function localPage(keepTop,depth=60){
     const items=historyCache.tasks();
     projects=[...new Set(items.map(r=>r.project).filter(Boolean))];
     groupBy=sort.value;
-    rows=localRows(items);
-    total=rows.length;
-    const end=Math.max(60,depth),id=current?.session||pages.local?.row.session;
-    // Use only the offline index for the selected row. An online session
-    // can outlive its saved copy or be outside the retained titles.
-    localSelection=id&&total>end&&!q.value.trim()&&!project.value&&groupBy==="recent"?
-      rows.find((r,i)=>i>=end&&r.session===id):null;
-    rows=rows.slice(0,end);
+    ({page:rows,extra:localSelection,total}=savedWindow(localRows(items),depth));
     next=rows.length<total?rows.length:null;
     loading=false;paint(keepTop);
   }

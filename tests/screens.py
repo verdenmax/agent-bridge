@@ -5456,6 +5456,21 @@ async def offline_history(b,link):
             await app.keyboard.press("Escape")
             await app.wait_for_function("id=>current?.session===id",arg=live)
             await app.locator("#switcher").click()
+            # An old result outside page one is still the selected task
+            # while the reopened drawer waits for its grant.
+            await expect(app.locator("#dialogBody .results .log")).to_have_count(60)
+            await search.fill("外部改名")
+            await saved_task.click()
+            await app.wait_for_function("id=>current?.session===id&&!!snapshot&&!pages.local&&!refreshing&&!scopeRequest",arg=session)
+            scope_gate=asyncio.Event()
+            try:
+                await app.locator("#switcher").tap()
+                await expect(saved_task).to_be_in_viewport(ratio=.98)
+            finally:
+                scope_gate.set()
+                scope_gate=None
+            await app.wait_for_function("()=>drawer?.panel")
+            await expect(saved_task).to_have_count(1)
             await search.fill("Batch record")
             batch=app.locator("#dialogBody .entry").filter(has_text="Batch record")
             # Rechecking a denied third page must also recover the cleared prefix.
