@@ -298,22 +298,24 @@ fn history_bounds_and_escapes() {
     assert_eq!(rows.len(), 128);
     assert!(!rows[0]["text"].as_str().unwrap().contains('\x1b'));
     assert_eq!(text_event("user", &"文".repeat(5000))["truncated"], true);
+    use crate::engine::TimelinePage;
+    let page_at = TimelinePage::summary;
     let mut timeline = crate::engine::Timeline::default();
     for i in 0..260 {
         timeline.append(text_event("user", &i.to_string()));
     }
-    let latest = timeline.view(None, false, "", None).unwrap();
+    let latest = timeline.view(None, false, "", page_at(None)).unwrap();
     let cursor = latest["before"].as_u64();
     assert_eq!(latest["events"][0]["text"], "132");
     timeline.append(text_event("user", "new"));
-    let prior = timeline.view(None, false, "", cursor).unwrap();
+    let prior = timeline.view(None, false, "", page_at(cursor)).unwrap();
     assert_eq!(prior["events"][127]["text"], "131");
     let oldest = timeline
-        .view(None, false, "", prior["before"].as_u64())
+        .view(None, false, "", page_at(prior["before"].as_u64()))
         .unwrap();
     assert_eq!(oldest["events"].as_array().unwrap().len(), 4);
     assert!(oldest["before"].is_null());
-    assert!(timeline.view(None, false, "", Some(1)).is_err());
+    assert!(timeline.view(None, false, "", page_at(Some(1))).is_err());
 
     // An interruption landing at the start of a full page belongs with
     // its call. Appending another message must not move that saved cursor.
@@ -322,15 +324,59 @@ fn history_bounds_and_escapes() {
     for _ in 0..127 {
         timeline.append(text_event("user", "next"));
     }
-    let page = timeline.view(None, false, "", None).unwrap();
+    let page = timeline.view(None, false, "", page_at(None)).unwrap();
     assert_eq!(page["events"].as_array().unwrap().len(), 127);
     timeline.append(text_event("assistant", "done"));
     let older = timeline
-        .view(None, false, "", page["before"].as_u64())
+        .view(None, false, "", page_at(page["before"].as_u64()))
         .unwrap();
     assert_eq!(older["events"][126]["id"], "last");
     assert_eq!(older["events"][127]["notice"], "turn_aborted");
 }
+#[test]
+fn timeline_tool_updates_change_only_authorized_records() {
+    use crate::engine::{Timeline, TimelinePage};
+    let mut timeline = Timeline::default();
+    let update = |value| {
+        native(
+            tool(&json!("one"), &json!("read"), "done"),
+            &json!({"part":value}),
+        )
+    };
+    timeline.append(update(1));
+    let read = |timeline: &mut Timeline| {
+        timeline
+            .view(None, false, "", TimelinePage::summary(None))
+            .unwrap()
+    };
+    let first = read(&mut timeline);
+    assert!(first["events"][0].get("_native").is_none());
+    assert_eq!(first, read(&mut timeline));
+    timeline.append(update(2));
+    let last = read(&mut timeline);
+    for details in [false, true] {
+        let old = project_view(first.clone(), details, false);
+        let new = project_view(last.clone(), details, false);
+        assert_eq!(new["events"][0]["record"].is_string(), details);
+        assert_eq!(old["revision"] != new["revision"], details);
+    }
+    let detail = Op::ToolDetail {
+        session: "task-a".into(),
+        call: "one".into(),
+        offset: None,
+        before: None,
+        raw: true,
+    };
+    let raw = timeline
+        .view(None, false, "", TimelinePage::request(&detail).unwrap())
+        .unwrap();
+    assert_eq!(raw["events"][0]["_native"], json!([{"part":1},{"part":2}]));
+    assert_eq!(
+        project_view(last, true, true),
+        project_view(raw, true, true)
+    );
+}
+
 #[test]
 fn snapshot_visible_changes_invalidate_revision() {
     let a = snapshot(vec![], None, false);

@@ -259,6 +259,10 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 #attachments{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--chip-width,156px)),1fr));gap:7px;max-height:24dvh;overflow:auto;margin-bottom:10px}
 #attachments:has(.fileFolder,.similarName){--chip-width:230px}
 .filePreview{max-width:100%;max-height:48dvh;display:block;margin:0 auto}
+.filePreview>.sourceLines{display:block;width:max-content;min-width:100%;content-visibility:auto;contain-intrinsic-inline-size:auto 0}
+/* A nested viewer would otherwise blur the entire desktop twice. */
+body:not(.mobile) :is(#modal.fileBrowser,#fileViewer)::backdrop{backdrop-filter:none}
+body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .copyAnswer{padding:6px 3px;color:#747474;font-size:12px}
 .copyAnswer svg{width:16px;height:16px}
 .steps{margin:8px 0 16px 42px}

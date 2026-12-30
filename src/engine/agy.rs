@@ -380,10 +380,11 @@ impl View {
         self.events.append(event);
     }
 
-    fn page(&self, before: Option<u64>) -> Result<Value> {
+    fn page(&mut self, page: TimelinePage) -> Result<Value> {
+        let before = page.before;
         let mut out = self
             .events
-            .view(self.active.clone(), self.partial, "", before)?;
+            .view(self.active.clone(), self.partial, "", page)?;
         if before.is_none()
             && let Some(key) = &self.streaming
             && let Some(row) = out["events"]
@@ -758,16 +759,10 @@ impl Managed {
         }
     }
     pub async fn run(&self, op: &Op, marker: &str) -> Result<Value> {
+        if let Some(page) = TimelinePage::request(op) {
+            return self.view.lock().await.page(page);
+        }
         match op {
-            Op::History { .. } | Op::Transcript { .. } => {
-                let before = if let Op::Transcript { before, .. } = op {
-                    *before
-                } else {
-                    None
-                };
-                let v = self.view.lock().await;
-                v.page(before)
-            }
             Op::Models { .. } => {
                 let v = self.view.lock().await;
                 ensure!(!v.meta.options.models.is_empty(), "UNSUPPORTED");

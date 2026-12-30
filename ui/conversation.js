@@ -1588,11 +1588,22 @@ function formulaReading(live,center){
     return anchor;
   };
 }
+// A long reply can move from a rolling tail to a different tail and
+// eventually back to the full message. Translate only unique overlaps
+// within a verified message. Use DOM text offsets, never UTF-8 byte counts.
+function clippedShift(old,text,final=false){
+  if(!old||!text||Math.min(old.length,text.length)<256)return;
+  const part=final?old:text.slice(0,256),body=final?text:old;
+  const at=body.indexOf(part);
+  if(at<=0||body.indexOf(part,at+1)>=0)return;
+  if(final)return at;
+  if(text.indexOf(part,1)<0&&text.startsWith(old.slice(at)))return -at;
+}
 // The first complete formula can turn a single plain text node into Markdown
 // mid-stream. Preserve the same source offsets as the final watch handoff.
-function replyReading(live,source,following,plan=false){
+function replyReading(live,source,following,{plan=false,shift=0}={}){
   const view=$("scroll"),selection=getSelection();
-  const matching=source?.startsWith(plan?live.textContent:live.replySource);
+  const matching=!!shift||source?.startsWith(plan?live.textContent:live.replySource);
   const picked=matching&&(!mobile||plan)&&selection&&!selection.isCollapsed&&
     live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
   if(following&&!picked&&!live.firstElementChild)return;
@@ -1601,14 +1612,16 @@ function replyReading(live,source,following,plan=false){
   const range=plan&&picked&&selection.getRangeAt(0);
   const selected=range&&visibleWithin(range,view)&&range.getBoundingClientRect().height<bounds.height/2;
   const reading=!following&&(selected||rect.top<=y&&y<rect.bottom);
-  const center=reading&&matching&&live.firstElementChild&&document.elementFromPoint(x,y)?.closest("bridge-formula");
-  const formulas=matching&&live.firstElementChild?formulaReading(live,center):null;
+  // Formula indices change when the prefix disappears or comes back.
+  const math=matching&&!shift&&live.firstElementChild;
+  const center=reading&&math&&document.elementFromPoint(x,y)?.closest("bridge-formula");
+  const formulas=math?formulaReading(live,center):null;
   if(!reading&&!picked&&!formulas)return;
   const point=reading&&matching&&!center?.firstElementChild&&(selected?range:readingPoint(live,x,y));
   function at(target,offset){
     if(plan&&target===live)return offset?live.textContent.length:0;
-    for(const {node,start,end,base} of replyRuns(live,source))
-      if(node===target&&offset>=base&&offset-base<=end-start)return start+offset-base;
+    for(const {node,start,end,base} of replyRuns(live,shift?live.replySource:source))
+      if(node===target&&offset>=base&&offset-base<=end-start)return start+offset-base+shift;
   }
   const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
   const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
@@ -1655,7 +1668,11 @@ function replyHandoff(settled,following){
     // the old offsets, then restore only endpoints found in the visible body.
     const plan=record.role==="plan",text=plan?live.textContent:live.replySource;
     const source=record.truncated&&text?.startsWith(record.text)?text:record.text;
-    const apply=replyReading(live,source,following,plan);
+    const part=row.flowPart;
+    const clipped=!plan&&part?.clipped&&part.turn&&(!record.turn||part.turn===record.turn)&&
+      part.message_ref&&part.message_ref===record.message_ref;
+    const shift=clipped?clippedShift(text,source,true):undefined;
+    const apply=replyReading(live,source,following,{plan,shift});
     if(apply)restore.push(()=>apply(echoRows.get(record)?.querySelector(plan?"pre":".bubble")));
   }
   for(const row of [...pane.children])if(settled.has(row.partKey))row.remove();
@@ -1928,7 +1945,12 @@ function deltaRow(role){
 // with no project context: transient text can never offer a file action.
 function syncAssistantStream(parent,text,afterRows){
   if(parent.replySource===text)return;
-  if(/\\[)\]]|\$[^$\n]*\$/.test(text)){
+  // Once a plain-text prefix (e.g. a pair of prices) failed the math
+  // parse, only a new delimiter can justify parsing that prefix again.
+  const prior=parent.replySource;
+  const plainAppend=prior&&!parent.firstElementChild&&text.startsWith(prior);
+  const changed=!plainAppend||/\\[)\]]|\$/.test(text.slice(prior.length-1));
+  if(changed&&/\\[)\]]|\$[^$\n]*\$/.test(text)){
     const next=document.createDocumentFragment();
     renderResponse(next,text);
     if(next.querySelector("bridge-formula")){
