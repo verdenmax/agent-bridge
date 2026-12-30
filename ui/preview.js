@@ -606,7 +606,10 @@ const filePreview=(()=>{
       if(codeNames.test(name))
         return linesExcerpt(text,null,partial);
       return paragraph("text","",text);
-    }catch{return null;}
+    }catch(e){
+      if(!(blob instanceof Blob)&&(connectionInterrupted(e)||["DENIED","FILE_CHANGED","FILE_TOO_LARGE"].includes(e.message)))throw e;
+      return null;
+    }
   }
 
   async function archiveView(options,blob,name,tools){
