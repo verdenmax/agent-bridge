@@ -1334,7 +1334,7 @@ const messageFiles=(()=>{
         const probe=!f.id&&intent==="preview"&&((head,size)=>{
           const known=signature(head);
           if(known?.mime==="application/zip")kind=known;
-          else if(!known&&(size>filePreview.textLimit||head.includes(0)))
+          else if(!known&&!legacy&&(size>filePreview.textLimit||head.includes(0)))
             kind={mime:"application/octet-stream"};
           return !!kind;
         });
