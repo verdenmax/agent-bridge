@@ -2188,6 +2188,21 @@ async def check_composer(page):
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
           if(!approval)resetPages();
         }
+        // A local math font can change a reply's height after the first layout.
+        {
+          const view=$("scroll"),paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+          draw({events:[{role:"assistant",text:"line\\n".repeat(80)+"$$x$$"}]});end();
+          const math=$("messages").querySelector(".katex-display");
+          await paint();
+          math.style.height="240px";await paint();
+          if(view.scrollHeight-view.scrollTop>view.clientHeight+1)throw Error("math pushed the latest reply off screen");
+          view.scrollTop-=300;
+          const top=view.scrollTop;
+          await paint();
+          math.style.height="420px";await paint();
+          if(Math.abs(view.scrollTop-top)>1)throw Error("math pulled the reader back to the end");
+          end();
+        }
         // The tool can fold and move offscreen behind its record.
         const run={kind:"tool",status:"running",turn:"run",name:"Read",record:true};
         // The live window can shed a batch, then single calls while the user

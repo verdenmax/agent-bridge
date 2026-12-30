@@ -2636,6 +2636,18 @@ const readingAreas=new ResizeObserver(entries=>{
     else if(document.activeElement===target)target.tabIndex=-1;
     else target.removeAttribute("tabindex");
   }
+  // Local math fonts can rewrap earlier lines without resizing the viewport.
+  // Follow once per reader, and never overtake a scroll event still in flight.
+  for(const [view,state] of [[$("scroll"),pages],[$("agentMessages"),childReading]]){
+    if(!state?.following||!entries.some(({target})=>
+      target.parentElement?.localName==="bridge-formula"&&(state.frame||view).contains(target)))continue;
+    if(view.scrollTop!==state.top||view.scrollHeight<=state.top+view.clientHeight+1)continue;
+    const selection=getSelection(),focus=document.activeElement;
+    if(view!==focus&&view.contains(focus)||selection&&!selection.isCollapsed&&view.contains(selection.anchorNode)){
+      if(state===pages)trackTranscript();
+      else state.onscroll();
+    }else reflowReader(view,state);
+  }
 });
 // Both shells render the same redacted fields. Keep links, selections and
 // copy buttons alive while output streams into the neighbouring rows.
