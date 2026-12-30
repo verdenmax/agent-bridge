@@ -1,0 +1,516 @@
+// Guide: docs/components/clients.md
+"use strict";
+// A directory is a projection of one reader. Native positions are opaque:
+// log offsets, managed sequence numbers and CLI cursors are not comparable.
+const conversationNav=(()=>{
+  let trigger,windowView,bar,rail,root,frame,scrollFrame;
+  let mounted=[],chunks=[],items=[],panel,loading,opening,visit,highlight;
+  let hover,closing,serial=0;
+  const source=()=>pages.local?.row||current;
+  const sheetOpen=()=>!!(mobile&&panel&&$("modal").open&&panel.box.isConnected);
+  const canRead=()=>current&&online&&!pages.local&&catalog?.conversation_navigation;
+  const base=()=>pages.local?pages.local.cursor:pages.cursor;
+  const boundary=()=>chunks.length?chunks.at(-1).next:base();
+  const active=()=>panel?.box.isConnected&&(!mobile||sheetOpen());
+  const view=()=>windowView.hidden?root:windowView;
+  function localItem(event,node,chunk,index){
+    const files=event.attachments||[],text=event.text?.trim()||"";
+    if(event.role!=="user"||event.streaming||event.delivery==="rejected"||
+       event.kind==="tool"||!text&&!files.length)return;
+    const key=event.position??(node?(node.navId??="row:"+ ++serial):"page:"+chunk.before+":"+index);
+    return {key,node,chunk,index,text,position:event.position,timestamp:event.timestamp,attachments:files.length,
+      images:files.filter(file=>file.mime?.startsWith("image/")).length};
+  }
+  function collect(){
+    mounted=[];
+    for(const node of root.querySelectorAll("#previous .msg.me,#messages .msg.me")){
+      const item=node.promptEvent&&localItem(node.promptEvent,node);
+      if(item)mounted.push(item);
+    }
+    const seen=new Set(mounted.map(item=>item.key)),extra=[];
+    // Newer rows win when a cache handoff or manual scroll has moved a page
+    // into the main document. Never collapse two identical user messages.
+    for(const chunk of chunks){
+      for(let i=chunk.items.length-1;i>=0;i--){
+        const item=chunk.items[i];
+        if(!seen.has(item.key)){seen.add(item.key);extra.push(item);}
+      }
+    }
+    items=extra.reverse().concat(mounted);
+  }
+  function sync(){
+    if(!trigger||frame)return;
+    frame=requestAnimationFrame(()=>{
+      frame=0;
+      if(!source()||root.hidden||pages.resuming){reset();return;}
+      // Retire pages which are now in the reader, keeping the older chain.
+      if(chunks.length&&chunks[0].before!==base()){
+        const at=chunks.findIndex(chunk=>chunk.before===base());
+        chunks=at<0?[]:chunks.slice(at);
+      }
+      collect();
+      trigger.hidden=!items.length&&base()==null;
+      if(!trigger.hidden)updateMarks();
+      updateBar();
+      if(active()){
+        render();
+        if(panel.offline&&canRead()){
+          panel.offline=false;panel.error="";
+          load();
+        }
+      }
+    });
+  }
+  function currentKey(){
+    if(!visit&&atTail(root))return mounted.at(-1)?.key;
+    if(!windowView.hidden)return visit?.key;
+    const line=root.getBoundingClientRect().top+root.clientHeight*.25;
+    // The visible rows are in document order, even for nonmonotonic CLI IDs.
+    let low=0,high=mounted.length;
+    while(low<high){
+      const mid=(low+high)>>1;
+      if(mounted[mid].node.getBoundingClientRect().top<=line)low=mid+1;
+      else high=mid;
+    }
+    return mounted[Math.max(0,low-1)]?.key;
+  }
+  function updateMarks(){
+    if(mobile||trigger.hidden)return;
+    const n=Math.min(Math.max(1,Math.floor((root.clientHeight-24)/9)),28,items.length||3);
+    if(rail.childElementCount!==n)
+      rail.replaceChildren(...Array.from({length:n},()=>el("i")));
+    const key=currentKey(),at=items.findIndex(x=>x.key===key);
+    const tick=at<0?-1:Math.round(at*(n-1)/Math.max(1,items.length-1));
+    for(let i=0;i<n;i++)rail.children[i].classList.toggle("here",i===tick);
+  }
+  function describe(item){
+    const docs=item.attachments-item.images;
+    return [item.images?item.images+" 张图片":"",docs?docs+" 个文件":""].filter(Boolean).join(" · ");
+  }
+  // Keep hits in long messages visible without transferring the entire text.
+  function label(node,item,query){
+    const text=item.hit||item.text,at=query?text.toLowerCase().indexOf(query):-1;
+    const start=Math.max(0,at-22),end=start+Math.max(130,query.length+54);
+    const before=start||item.prefix?"…":"",after=text.length>end||item.clipped?"…":"";
+    const file=describe(item),preview=text.slice(start,end);
+    const signature=json([preview,query,file,item.timestamp,before,after]);
+    if(node.signature===signature)return;
+    node.signature=signature;
+    const body=el("span",null,"outlineText");
+    if(file)body.append(el("small",file+(text?" · ":"")));
+    if(at<0)body.append(before+preview+after);
+    else body.append(before+text.slice(start,at),el("mark",text.slice(at,at+query.length)),text.slice(at+query.length,end)+after);
+    node.replaceChildren(body);
+    if(item.timestamp)node.append(el("time",clockLabel(item.timestamp,true)));
+  }
+  function firstVisible(list,top){
+    let low=0,high=list.children.length;
+    while(low<high){
+      const mid=(low+high)>>1;
+      if(list.children[mid].getBoundingClientRect().bottom<=top)low=mid+1;
+      else high=mid;
+    }
+    return list.children[low];
+  }
+  function render(center=false){
+    if(!active())return;
+    const p=panel,{list,query}=p;
+    const shown=items.filter(item=>!query||(item.hit||item.text).toLowerCase().includes(query)||
+      describe(item).includes(query));
+    const here=visit?.key??currentKey(),top=list.getBoundingClientRect().top;
+    const anchor=center?null:firstVisible(list,top);
+    const offset=anchor?.getBoundingClientRect().top;
+    const nodes=new Map(),rows=[];
+    for(const item of shown){
+      let node=p.nodes.get(item.key);
+      if(!node){
+        node=el("button",null,"outlineEntry");
+        node.onclick=()=>jump(node.entry);
+      }
+      node.entry=item;
+      label(node,item,query);
+      if(item.key===here)node.setAttribute("aria-current","location");
+      else node.removeAttribute("aria-current");
+      nodes.set(item.key,node);rows.push(node);
+    }
+    p.nodes=nodes;
+    updateRows(list,rows);
+    const target=nodes.get(here);
+    if(center){
+      list.scrollTop=query?0:target?list.scrollTop+target.getBoundingClientRect().top-top-
+        (list.clientHeight-target.offsetHeight)/2:list.scrollHeight;
+    }else if(anchor?.isConnected)list.scrollTop+=anchor.getBoundingClientRect().top-offset;
+    const more=boundary()!=null;
+    p.more.hidden=!more||!!p.error&&p.offline;
+    p.more.disabled=!!loading;
+    syncPlainText(p.more,p.error?"重试":loading?"查找中…":"查看更早");
+    const local=mobile&&(!online||pages.local);
+    const empty=query?"未找到匹配的消息":"还没有发送过消息";
+    const hint=p.error||(opening?"正在定位…":!shown.length&&!more&&!loading?empty:
+      local?(more?"仅显示本机记录":"本机记录"):query?shown.length+" 条匹配":more?"已收录 "+items.length+" 条":"共 "+items.length+" 条");
+    syncPlainText(p.hint,hint);
+  }
+  async function fetchChunk(before,token=loading){
+    const chunk={before};
+    const cached=mobile&&await historyCache.navigationPage(before);
+    if(token!==loading&&token!==opening)throw Error("CANCELLED");
+    if(cached){
+      chunk.saved=cached.saved;
+      chunk.next=cached.before;
+      chunk.items=cached.events.map((e,i)=>localItem(e,null,chunk,i)).filter(Boolean);
+    }else{
+      if(!canRead())throw Error("OFFLINE");
+      const page=await rpc("outline",{session:current.session,before},viewSignal());
+      chunk.next=page.before;
+      chunk.items=page.items.map(entry=>({...entry,chunk,key:entry.position??entry.target}));
+    }
+    if(chunk.next===before||chunk.next!=null&&chunks.some(c=>c.before===chunk.next))throw Error("BAD_CURSOR");
+    return chunk;
+  }
+  async function searchClipped(chunk,query,p){
+    if(!query||chunk.saved||!canRead()||!chunk.items.some(e=>e.clipped))return;
+    const page=await rpc("outline",{session:current.session,before:chunk.before,query},viewSignal());
+    if(panel!==p||!active()||query!==p.query)return;
+    const matches=new Map(page.items.map(hit=>[hit.target,hit.text]));
+    for(const item of chunk.items)item.hit=matches.get(item.target);
+  }
+  function failureHint(error){
+    if(error.message==="DENIED"){
+      reset();
+      if(mobile)recheckGrant();
+      return "无法查看此会话";
+    }
+    if(error.message==="BAD_CURSOR"||error.message==="STALE_BINDING")
+      return "记录已变化，请重新打开目录";
+    if(online&&!pages.local&&error.message==="OFFLINE"&&!catalog?.conversation_navigation)return "请升级电脑端以查看更早的消息";
+    if(!online||pages.local||connectionInterrupted(error))return "更早的消息需联网查看";
+    return "读取失败，请重试";
+  }
+  // Fetch only compact entries on demand. A search goes past tool-only
+  // windows; a casual hover stops after the first useful page.
+  async function load(search=false){
+    if(!active()||loading)return;
+    const p=panel,token=loading={},query=p.query;
+    const alive=()=>loading===token&&active()&&panel===p&&query===p.query;
+    p.error="";render();
+    try{
+      if(search)for(const chunk of chunks){
+        await searchClipped(chunk,query,p);
+        if(!alive())return;
+      }
+      let reads=0;
+      while(alive()&&boundary()!=null){
+        const before=boundary(),chunk=await fetchChunk(before);
+        if(!alive()||before!==boundary())return;
+        chunks.push(chunk);
+        collect();
+        await searchClipped(chunk,query,p);
+        if(!alive())return;
+        render();
+        if(!query&&(chunk.items.length||++reads>=4))break;
+        // Yield between cached pages, including a run of invisible tools.
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+    }catch(e){
+      if(alive()){
+        p.offline=!online||!!pages.local;
+        p.error=items.length&&p.offline?"仅显示本机记录":failureHint(e);
+      }
+    }finally{
+      if(loading===token){loading=null;updateMarks();render();updateBar();}
+    }
+  }
+  function close(){
+    clearTimeout(hover);clearTimeout(closing);
+    opening=null;
+    if(!panel)return;
+    const p=panel;
+    clearTimeout(p.timer);
+    panel=loading=opening=null;
+    trigger.setAttribute("aria-expanded","false");
+    if(mobile){if(p.box.isConnected&&$("modal").open)dismiss();}
+    else p.box.remove();
+    for(const item of items)delete item.hit;
+  }
+  function open(preview=false){
+    if(active()){
+      if(!preview){panel.pinned=true;panel.input.focus({preventScroll:true});}
+      return;
+    }
+    if(trigger.hidden||!source()||document.querySelector("dialog[open]")||tour.active())return;
+    close();
+    if(snapshot&&pages.cursor!=null&&!pages.local)pages.paging=true;
+    const box=el("section"),input=el("input"),list=el("div"),hint=el("span"),more=el("button");
+    box.id="outlinePanel";list.className="outlineList";list.setAttribute("role","navigation");
+    list.setAttribute("aria-label","我发送的消息");
+    input.type="search";input.maxLength=120;input.placeholder="搜索我发送的消息";
+    input.setAttribute("aria-label",input.placeholder);
+    const field=el("label",null,"outlineSearch"),line=el("div",null,"outlineStatus");
+    field.append(icon("search"),input);line.append(hint,more);hint.setAttribute("role","status");
+    const p=panel={box,input,list,more,hint,query:"",pinned:!preview,nodes:new Map(),offline:!canRead()};
+    if(!mobile){
+      const title=el("h2","对话目录"),x=el("button");
+      x.append(icon("x"));x.setAttribute("aria-label","关闭对话目录");
+      x.onclick=()=>{close();trigger.focus({preventScroll:true});};
+      title.append(x);box.append(title);
+      box.onpointerenter=()=>clearTimeout(closing);
+      box.onpointerleave=leave;
+      box.onfocusin=()=>p.pinned=true;
+    }
+    box.append(field,line,list);
+    if(mobile)sessionModal("对话目录",box);
+    else trigger.after(box);
+    trigger.setAttribute("aria-expanded","true");
+    input.oninput=()=>{
+      if(panel!==p)return;
+      loading=null;clearTimeout(p.timer);
+      for(const item of items)delete item.hit;
+      p.query=input.value.trim().toLowerCase();p.error="";
+      render(true);
+      if(p.query)p.timer=setTimeout(()=>load(true),210);
+    };
+    input.onkeydown=e=>{
+      if(consumedKey(e))return;
+      if(e.key==="Enter"||e.key==="ArrowDown"){
+        e.preventDefault();
+        if(e.key==="Enter")list.firstElementChild?.click();
+        else list.firstElementChild?.focus();
+      }
+    };
+    more.onclick=()=>load(!!p.query);
+    list.onscroll=()=>{
+      const up=list.scrollTop<p.top;p.top=list.scrollTop;
+      if(up&&p.top<80&&!p.error&&boundary()!=null)load();
+    };
+    render(true);p.top=list.scrollTop;
+    if(boundary()!=null)load();
+    if(!mobile&&!preview)input.focus({preventScroll:true});
+  }
+  function leave(){
+    clearTimeout(hover);clearTimeout(closing);
+    if(!panel?.pinned)closing=setTimeout(()=>{if(!panel?.pinned)close();},210);
+  }
+  function updateBar(){
+    bar.hidden=!visit;
+    if(!visit)return;
+    const i=items.findIndex(x=>x.key===visit.key);
+    $("jumpPrev").disabled=!!opening||i<0||i===0&&boundary()==null;
+    $("jumpNext").disabled=!!opening||i<0||i===items.length-1;
+    syncPlainText($("jumpIndex"),i<0?"目录":(i+1)+" / "+items.length);
+    $("jumpIndex").title=boundary()==null?"对话目录":"已载入的消息 · 查看更多";
+  }
+  function remember(){
+    const top=root.scrollTop;
+    const restore=readingAnchor([...$("previous").children,...$("messages").children],root,false,node=>
+      ()=>node.isConnected?node:node.readPosition!=null?
+        [...$("previous").children,...$("messages").children].find(other=>other.readPosition===node.readPosition):null);
+    return ()=>{root.scrollTop=top;restore?.();trackTranscript();};
+  }
+  function clearWindow(){
+    root.inert=false;
+    windowView.hidden=true;windowView.replaceChildren();
+    if(visit)visit.saved.clear();
+  }
+  function mark(node,reader){
+    highlight?.classList.remove("jumpTarget");
+    highlight=node;node.classList.add("jumpTarget");
+    reader.scrollTop+=node.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight*.2;
+    node.tabIndex=-1;node.focus({preventScroll:true});
+    if(reader===root)trackTranscript();
+  }
+  // Open an isolated reading window, never turn an older page into the live
+  // snapshot. The original composer, pending requests and watch stay mounted.
+  async function context(item){
+    const {before}=item.chunk,owner=opening;
+    const cached=mobile&&await historyCache.navigationPage(before);
+    if(owner!==opening)throw Error("CANCELLED");
+    if(cached){
+      const e=cached.events[item.index];
+      if(e?.role==="user"&&e.position===item.position&&e.text?.trim()===item.text&&
+        (!item.chunk.saved||cached.saved.version===item.chunk.saved.version))
+        return {...cached,index:item.index};
+    }
+    if(!canRead())throw Error("OFFLINE");
+    let target=item.target;
+    if(!target){
+      const summary=await rpc("outline",{session:current.session,before},viewSignal());
+      if(owner!==opening)throw Error("CANCELLED");
+      target=summary.items.find(e=>item.position!=null&&e.position===item.position&&
+        (e.clipped?item.text.startsWith(e.text):item.text===e.text))?.target;
+      if(!target)throw Error("STALE_BINDING");
+    }
+    return rpc("around",{session:current.session,before,target},viewSignal());
+  }
+  function buildRows(page,before){
+    const events=page.events.map(e=>({...e,pageEnd:before}));
+    const rows=messageNodes(events,{},{thread:page.thread||current});
+    const target=rows.find(node=>node.promptEvent===events[page.index]);
+    if(!target)throw Error("STALE_BINDING");
+    return {rows,target};
+  }
+  function showContext(item,page){
+    const {rows,target}=buildRows(page,item.chunk.before);
+    const body=el("article"),next=el("button","继续向下阅读","earlier");
+    body.append(...rows);
+    clearWindow();
+    windowView.append(body,next);
+    windowView.hidden=false;root.inert=true;
+    if(page.saved)visit.saved.add(page.saved);
+    let chunk=item.chunk;
+    next.onclick=async()=>{
+      if(next.disabled)return;
+      const at=chunks.indexOf(chunk),owner=visit;
+      if(at<=0){
+        clearWindow();root.scrollTop=0;trackTranscript();root.focus({preventScroll:true});
+        return;
+      }
+      const newer=chunks[at-1];
+      next.disabled=true;
+      try{
+        const before=newer.before,session=current?.session;
+        const data=mobile&&await historyCache.navigationPage(before);
+        if(!next.isConnected||owner!==visit)return;
+        if(!data&&!canRead())throw Error("OFFLINE");
+        const result=data||await rpc("transcript",{session,before},viewSignal());
+        if(!next.isConnected||owner!==visit)return;
+        if(result.before!==chunk.before)throw Error("BAD_CURSOR");
+        const events=result.events.map(e=>({...e,pageEnd:before}));
+        const extra=messageNodes(events,{},{thread:result.thread||current});
+        appendRows(extra,body);chunk=newer;
+        if(data)visit.saved.add(data.saved);
+        extra[0]?.scrollIntoView({block:"start"});
+      }catch(e){if(next.isConnected)flash(failureHint(e));}
+      finally{next.disabled=false;}
+    };
+    return target;
+  }
+  async function jump(item){
+    if(opening||!item)return;
+    const token=opening={},p=panel;
+    const valid=()=>opening===token&&(!p||active()&&panel===p);
+    const delay=setTimeout(()=>{if(valid()){render();updateBar();}},180);
+    try{
+      const page=item.chunk?await context(item):null;
+      if(!valid())return;
+      if(!page&&!item.node.isConnected)throw Error("STALE_BINDING");
+      const restore=visit?.restore||remember();
+      const prior=visit;
+      visit={key:item.key,restore,saved:new Set()};
+      let node;
+      try{
+        if(page)node=showContext(item,page);
+        else{clearWindow();node=item.node;}
+      }catch(e){visit=prior;throw e;}
+      close();
+      updateBar();
+      mark(node,view());
+      updateMarks();
+    }catch(e){
+      if(!valid())return;
+      const hint=failureHint(e);
+      if(active()){p.error=hint;render();}
+      else flash(hint);
+      if(["STALE_BINDING","BAD_CURSOR"].includes(e.message))chunks=[];
+    }finally{
+      clearTimeout(delay);
+      if(opening===token)opening=null;
+      updateBar();
+    }
+  }
+  async function step(direction){
+    if(!visit||opening)return;
+    const pos=items.findIndex(item=>item.key===visit.key);
+    if(pos<0)return;
+    if(!pos&&direction<0&&boundary()!=null){
+      const token=opening={};
+      updateBar();
+      try{
+        while(boundary()!=null&&items[0]?.key===visit?.key){
+          const before=boundary(),chunk=await fetchChunk(before,token);
+          if(token!==opening||before!==boundary())return;
+          chunks.push(chunk);collect();
+        }
+      }catch(e){
+        if(token===opening)flash(failureHint(e));
+        return;
+      }finally{
+        if(token===opening)opening=null;
+        updateBar();
+      }
+    }
+    const at=items.findIndex(item=>item.key===visit?.key);
+    if(at>=0)await jump(items[at+direction]);
+  }
+  function back(latest=false){
+    if(active()){close();return true;}
+    if(!visit)return false;
+    opening=null;
+    const restore=visit.restore;
+    clearWindow();visit=null;
+    highlight?.classList.remove("jumpTarget");highlight=null;
+    updateBar();
+    if(latest)end();else restore();
+    root.focus({preventScroll:true});
+    taskReplies.visible();
+    return true;
+  }
+  function reset(){
+    if(!trigger)return;
+    close();clearWindow();
+    mounted=[];chunks=[];items=[];visit=null;
+    trigger.hidden=bar.hidden=true;
+    highlight?.classList.remove("jumpTarget");highlight=null;
+  }
+  function savedRows(){
+    return [...(visit?.saved||[]),...chunks.map(chunk=>chunk.saved).filter(Boolean)];
+  }
+  function expire(stale){
+    if(!trigger)return;
+    const rows=new Set([...savedRows(),...(pages.local?.displayed||[]),...(pages.savedPrefix?.displayed||[])]);
+    if(stale?stale.some(row=>rows.has(row)):rows.size||mobile&&items.length){
+      reset();sync();
+    }
+  }
+  function sent(){
+    if(!visit&&!panel)return;
+    close();clearWindow();
+    visit=null;updateBar();
+    highlight?.classList.remove("jumpTarget");highlight=null;
+    end();
+  }
+  function init(){
+    trigger=$("outlineButton");rail=$("outlineTicks");bar=$("jumpBar");
+    windowView=$("jumpWindow");root=$("scroll");
+    trigger.onclick=()=>{if(active()&&panel.pinned)close();else open();};
+    trigger.onpointerenter=e=>{
+      if(!mobile&&e.pointerType==="mouse"){
+        clearTimeout(closing);
+        hover=setTimeout(()=>open(true),180);
+      }
+    };
+    trigger.onpointerleave=leave;
+    $("jumpBack").onclick=()=>back();
+    $("jumpLatest").onclick=()=>back(true);
+    $("jumpIndex").onclick=()=>open();
+    $("jumpPrev").onclick=()=>step(-1);
+    $("jumpNext").onclick=()=>step(1);
+    $("modal").addEventListener("close",()=>{if(mobile&&panel&&!sheetOpen())close();});
+    document.addEventListener("pointerdown",e=>{
+      if(!mobile&&panel&&!panel.box.contains(e.target)&&!trigger.contains(e.target))close();
+    },true);
+    document.addEventListener("keydown",e=>{
+      if(!consumedKey(e)&&e.key==="Escape"&&!document.querySelector("dialog[open]")&&
+         !e.target.closest("input:not(#outlinePanel input),textarea,[contenteditable]")){
+        const menu=active();
+        if(back()){e.preventDefault();if(menu)trigger.focus({preventScroll:true});}
+      }
+    });
+    root.addEventListener("scroll",()=>{
+      if(!scrollFrame)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;updateMarks();});
+    },{passive:true});
+    new ResizeObserver(()=>{
+      trigger.parentElement.style.setProperty("--reader-height",root.clientHeight+"px");
+    }).observe(root);
+  }
+  return {init,sync,sheetOpen,reset,expire,savedRows,sent,back};
+})();

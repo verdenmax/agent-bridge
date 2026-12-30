@@ -750,6 +750,21 @@ async def check_live_pages(pc,append):
     """Keep reading in place both before and after crossing a page boundary."""
     reading=pc.get_by_text("History line 206",exact=True)
     await expect(pc.locator("#messages .bubble")).to_have_count(16)
+    # Old input beyond two windows. A jump must not hydrate the gap,
+    # replace the live reader, or discard the current draft.
+    draft=await pc.locator("#text").input_value()
+    await pc.locator("#outlineButton").hover()
+    menu=pc.locator("#outlinePanel")
+    await menu.get_by_role("searchbox").fill("line 38")
+    await menu.locator(".outlineEntry").filter(has_text="line 38").click()
+    await expect(pc.locator("#jumpWindow .jumpTarget")).to_contain_text(history_line(38))
+    await expect(pc.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
+    await pc.locator("#jumpNext").click()
+    await expect(pc.locator("#jumpWindow .jumpTarget")).to_contain_text(history_line(136))
+    await pc.locator("#jumpBack").click()
+    await expect(pc.locator("#jumpWindow")).to_be_hidden()
+    await expect(pc.locator("#text")).to_have_value(draft)
+    await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
     async def read_during_append(text):
         await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
         y=(await reading.bounding_box())["y"]
@@ -3306,6 +3321,13 @@ async def offline_history(b,link):
             async with asyncio.timeout(6):
                 while (None,-1) not in stored:await asyncio.sleep(.05)
             assert len(stored)==3 and transfers
+            # The mobile library can jump to an uncached page. Neither the
+            # outline nor the historical window may replace the cached head.
+            await app.locator("#outlineButton").tap()
+            await app.locator(".outlineEntry").filter(has_text="Cached message 0.").tap()
+            await expect(app.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
+            await app.locator("#jumpBack").tap()
+            await expect(app.locator("#previous .msg")).to_have_count(0)
             await app.evaluate("loadEarlier()")
             async with asyncio.timeout(8):
                 while len(json.loads(files.get(-1,'{"rows":[]}'))["rows"])<2:await asyncio.sleep(.05)
@@ -3398,6 +3420,18 @@ async def offline_history(b,link):
             await expect(app.locator("#scroll")).to_be_focused()
             await expect(app.locator("#live")).to_have_text("离线只读")
             await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            # No network or live binding. A prompt in the linked older page
+            # can be read without disturbing the original cached transcript.
+            await app.locator("#outlineButton").tap()
+            entry=app.locator(".outlineEntry")
+            await expect(entry).to_have_count(1)
+            await expect(entry).to_contain_text("Cached message 0.")
+            await entry.tap()
+            await expect(app.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
+            await expect(app.locator("#jumpWindow")).to_contain_text("Cached message 12.")
+            await app.locator("#jumpBack").tap()
+            await expect(app.locator("#jumpWindow")).to_be_hidden()
+            await expect(app.locator("#messages .bubble").last).to_be_in_viewport()
             summary=app.locator("#messages .note")
             await summary.locator("summary").click()
             await expect(summary.locator("pre")).to_be_visible()
@@ -9080,7 +9114,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await visibility(pc,True)
             with active_file.open("a") as f:
                 for no in range(2,216):
-                    f.write(event("response_item",type="message",role="assistant",content=[{"text":history_line(no)}]))
+                    role="user" if no in (38,136,205,211) else "assistant"
+                    f.write(event("response_item",type="message",role=role,content=[{"text":history_line(no)}]))
                 f.write(event("turn_context",model="gpt-5.5",effort="high"))
                 f.write(event("event_msg",type="task_started",turn_id="first-desktop"))
             await b.call("create","--resume","log-missing","--id","index-start")
