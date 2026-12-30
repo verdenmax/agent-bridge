@@ -425,6 +425,15 @@ async def automatic(b, link, root):
         assert Path(b.project, "calls").read_text().splitlines() == ["seamless a"]
         root.transport.close()
         assert "seamless" in str(await phone.call("history", session=key))
+        # A history watch verifies and replays ACP. A slow engine response on
+        # a healthy direct connection must not trigger a relay redial.
+        (b.project/"acp-startup").write_text("archive")
+        archived,=(await phone.call("library"))["items"]
+        delay=b.project/"acp-handshake-delay"
+        delay.write_text("3.4")
+        watched=await phone.call("watch",session=archived["session"])
+        delay.unlink()
+        assert watched["snapshot"]["events"][-1]["text"]=="replayed"
         await local("revoke", peer=claim["peer"])
         await phone.call("history", session=key, error="DENIED")
         await b.call("close", key)

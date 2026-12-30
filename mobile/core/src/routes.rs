@@ -267,8 +267,13 @@ pub(super) async fn request(
                 | "pair_poll"
         )
     );
+    // Match the host's read paths. Watching a saved transcript can include
+    // directory verification and replay, not just a short live poll.
+    let history = body["session"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("log-"));
     let quick = body["op"] == "list"
-        || body["op"] == "watch"
+        || (body["op"] == "watch" && !history)
         || (body["op"] == "catalog" && body["scope_only"] == true);
     let mut retry = None;
     let alerts = body["op"] == "alerts";
