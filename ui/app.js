@@ -1240,9 +1240,10 @@ const watchDraft=(()=>{
     views.set(field,view);
   }
   function watch(field){
-    if(views.has(field))return;
+    // A programmatic edit or restore supersedes the previous reading
+    // position, even when its resize notification is still queued.
+    if(!views.has(field))size.observe(field);
     remember(field,draftView(field));
-    size.observe(field);
   }
   document.addEventListener("focusin",({target})=>{
     if(!target.matches("textarea"))return;
@@ -1251,7 +1252,7 @@ const watchDraft=(()=>{
     // Leave a pointer's new insertion point and pending reflows alone.
     if(dialogKeys&&prior&&prior.width===target.clientWidth&&prior.height===target.clientHeight&&
        prior.scrollHeight===target.scrollHeight)target.scrollTop=prior.top;
-    watch(target);
+    if(!prior)watch(target);
   });
   function trackScroll({target}){
     const prior=views.get(target);

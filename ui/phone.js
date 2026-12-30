@@ -64,6 +64,7 @@ const phone=(()=>{
       const box=$("text");
       if(!box.disabled&&!document.hidden&&ctx.id===version&&ctx.draft===box.value)revealDraft(box,ctx.view);
     }
+    if(current&&ctx.id===version&&!document.hidden)watchDraft($("text"));
     if(restore)$("mic").focus({preventScroll:true});
     ctx.refreshMenu?.();
   }
