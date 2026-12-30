@@ -152,7 +152,6 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       box.hidden=false;
       open.querySelector(".fileExcerpt")?.remove();
       delete box.dataset.preview;
-      delete box.dataset.retryPreview;
       const compact=fileDisplay.compact();
       box.classList.toggle("compactFile",compact);
       info(null,snapshot?.size??f.size);
@@ -171,7 +170,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       if(!binary&&!text.test(f.name)&&!code.test(f.name)&&!f.line&&f.mime!=="text/plain")return;
       const limit=binary?filePreview.cardLimit:32768;
       if(binary&&f.size>limit)return;
-      schedule(box,async()=>{
+      schedule(box,async started=>{
         sampled=true;
         const task=operation=new AbortController(),signal=task.signal;
         pending.add(task);
@@ -204,7 +203,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           });
         }catch(e){
           if(!live())return;
-          if(connectionInterrupted(e))box.dataset.retryPreview="";
+          if(connectionInterrupted(e))box.dataset.retryPreview=started;
           if(e.message==="FILE_TOO_LARGE")update(box,live,()=>{
             if(f.path)refresh(f,{tooLarge:true});
             else info("超出预览上限",null,true);
@@ -284,9 +283,5 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     for(const task of pending)task.abort();
     pending.clear();
   }
-  function reconnect(){
-    // Retry only interrupted reads, through the usual visibility queue.
-    for(const card of document.querySelectorAll(".replyFile[data-retry-preview]"))card.syncFile();
-  }
-  return {attach,syncDisplay,refresh,reset,pressedAnchor,reconnect,limited};
+  return {attach,syncDisplay,refresh,reset,pressedAnchor,limited};
 }

@@ -5246,6 +5246,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return {"ok":False,"error":"DENIED"}
             if op=="attachment" and store.pop("expired_attachment",False):
                 return {"ok":False,"error":"DENIED"}
+            if op=="attachment" and (dropped:=store.pop("offline_thumbnail",None)):
+                dropped.set()
+                return {"ok":False,"error":"OFFLINE"}
             if op=="files" and store.pop("offline_directory",False):
                 return {"ok":False,"error":"OFFLINE"}
             if op=="file_chunk" and v["body"]["path"]=="plan.md" and store.pop("offline_plan",False):
@@ -6448,6 +6451,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_label("移除 笔记.txt（本机 2）").click()
         await expect(app.locator("#receipt")).not_to_contain_text("本机 2")
         await expect(app.locator("#attachments .chip")).to_have_count(2)
+        thumbnail_lost=store["offline_thumbnail"]=asyncio.Event()
         await app.locator("#send").click()
         for page,name in [(app,"phone"),(pc,"desktop")]:
             file_links=page.locator("#messages .fileLink")
@@ -6468,6 +6472,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             sent_photo=page.locator("#messages .me .fileCard").first
             await sent_photo.scroll_into_view_if_needed()
             await expect(sent_photo).to_be_in_viewport(ratio=1)
+            if page is app:
+                await asyncio.wait_for(thumbnail_lost.wait(),6)
+                await app.evaluate("messageFiles.reconnect()")
             await expect(page.locator("#messages .me .fileCard img")).to_have_count(1)
             await capture(page,name+"-attachments")
             # The link owns the hold even inside a message with its own menu.

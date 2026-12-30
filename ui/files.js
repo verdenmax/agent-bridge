@@ -488,8 +488,15 @@ const messageFiles=(()=>{
       if(!box.isConnected||!start)continue;
       jobs.delete(box);
       active.set(box,start);
-      start().finally(()=>{
-        if(active.get(box)===start)active.delete(box);
+      start(fileConnection).finally(()=>{
+        if(active.get(box)===start){
+          active.delete(box);
+          const interrupted=box.dataset.retryPreview;
+          if(box.isConnected&&interrupted!==undefined){
+            if(online&&Number(interrupted)!==fileConnection)schedule(box,start);
+            else jobs.set(box,start);
+          }
+        }
         pump();
       });
     }
@@ -512,7 +519,7 @@ const messageFiles=(()=>{
       if(!live()||!box.isConnected)return;
       const img=el("img");img.alt="";img.onload=()=>{if(live()&&box.isConnected)box.replaceChildren(img);};img.src=src;
     };
-    const start=async()=>{
+    const start=async started=>{
       if(!live()||!box.isConnected)return;
       if(f.local){const reader=new FileReader();reader.onload=()=>show(reader.result);reader.readAsDataURL(f.local);return;}
       const key=json([f.session,f.id]);
@@ -527,7 +534,8 @@ const messageFiles=(()=>{
         const result=byteSource(f).read(0,undefined,needed).then(blob=>new Promise((ok,fail)=>{
           const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=fail;r.readAsDataURL(blob.slice(0,blob.size,f.mime));
         }));
-        job={boxes,needed,result};
+        // A second mention can join this same request after reconnect.
+        job={boxes,needed,result,started};
         pendingThumbs.set(key,job);
       }
       try{
@@ -537,16 +545,27 @@ const messageFiles=(()=>{
           if(thumbs.size>12)thumbs.delete(thumbs.keys().next().value);
         }
         show(src);
-      }catch{/* The card stays usable for an explicit retry. */}
-      finally{if(pendingThumbs.get(key)===job)pendingThumbs.delete(key);}
+      }catch(e){
+        if(live()&&connectionInterrupted(e))box.dataset.retryPreview=job.started;
+      }finally{if(pendingThumbs.get(key)===job)pendingThumbs.delete(key);}
     };
     schedule(box,start);
   }
   function schedule(box,start){
+    delete box.dataset.retryPreview;
     jobs.set(box,start);
     if(visible)visible.observe(box);else{queued.add(box);queueMicrotask(pump);}
   }
+  function reconnect(){
+    ++fileConnection;
+    // Both thumbnails and excerpts rejoin the normal visibility queue.
+    for(const box of document.querySelectorAll("[data-retry-preview]")){
+      const start=jobs.get(box);
+      if(start)schedule(box,start);
+    }
+  }
   function unschedule(box){
+    delete box.dataset.retryPreview;
     visible?.unobserve(box);jobs.delete(box);queued.delete(box);
     if(!queued.size)removals.disconnect();
     if(active.delete(box)&&queued.size)queueMicrotask(pump);
@@ -1320,8 +1339,7 @@ const messageFiles=(()=>{
     }
   }
   return {size,listedSize,projectRef,card,cards,localAttachments,copyLabel,folderHints,similarNames,open,bindMenu,back,close,closeProject,reset,referenceEnd,inline,tool,checkUpload,prepareUpload,
-    syncReferences,syncDisplay:displays.syncDisplay,reconnect(){++fileConnection;displays.reconnect();},
-    pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
+    syncReferences,syncDisplay:displays.syncDisplay,reconnect,pressedAnchor:displays.pressedAnchor,choosingPath,sync:()=>syncActions?.()};
 })();
 
 // The host cursor and the DOM window have different lifetimes. Keep measured
