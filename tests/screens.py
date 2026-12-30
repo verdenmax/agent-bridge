@@ -603,11 +603,17 @@ async def check_running_order(page):
         const right={...left,session:"task-12345678b"};
         const other={...left,session:"task-12345678c",project:"/other"};
         draw(left,right,other);
+        const subtitle=r=>list.querySelector('[data-session="'+r.session+'"] small');
+        const folderFirst=(r,folder)=>{
+          const meta=subtitle(r),path=meta.querySelector(".taskPlace");
+          if(!meta.textContent.startsWith(folder)||path?.textContent!==folder||
+             path.clientWidth<16||path.getBoundingClientRect().top!==meta.getBoundingClientRect().top)
+            throw Error("task directory missing or displaced: "+meta.textContent);
+        };
         const tags=()=>[...list.querySelectorAll(".taskCode")].map(n=>n.textContent).join(" ");
         if(tags()!=="#12345678a #12345678b"||list.querySelector('[data-session="task-12345678a"] b').textContent!==left.title)
           throw Error("ambiguous task labels");
-        if([...list.querySelectorAll(".taskPlace")].map(n=>n.textContent).sort().join(" ")!=="other sample sample")
-          throw Error("ambiguous project labels");
+        folderFirst(left,"sample");folderFirst(right,"sample");folderFirst(other,"other");
         const long="调研任务列表中的重复标题和长项目名".repeat(3);
         const ordinary={...old,session:"ordinary",title:"独立任务"};
         draw({...left,title:long},{...right,title:long},{...other,title:long,project:"/"+long},ordinary);
@@ -622,8 +628,9 @@ async def check_running_order(page):
         const created=(day,minute=0)=>new Date(new Date().getFullYear(),11,day,14,minute).valueOf();
         const original={...left,managed:true,actions:["send"],thread_origin:{forked:false,created_at:created(22)}};
         const branch={...right,managed:true,actions:["send"],thread_origin:{forked:true,created_at:created(26,15)}};
-        const hint=r=>list.querySelector('[data-session="'+r.session+'"] .taskInfo').textContent;
+        const hint=r=>subtitle(r).querySelector(".taskOrigin")?.textContent||"";
         draw(original,branch);
+        folderFirst(original,"sample");folderFirst(branch,"sample");
         if(tags()||hint(original)!=="原会话 · 12月22日创建"||hint(branch)!=="分支 · 12月26日创建")
           throw Error("missing thread origin "+JSON.stringify([tags(),hint(original),hint(branch)]));
         draw(original,{...branch,updated:Date.now()});
@@ -631,9 +638,12 @@ async def check_running_order(page):
           throw Error("activity displaced origin");
         const sibling={...branch,session:"task-12345678d",thread_origin:{forked:true,created_at:created(26,20)}};
         draw(original,branch,sibling);
-        if(tags()||!hint(branch).includes("14:15")||!hint(sibling).includes("14:20"))
+        folderFirst(branch,"sample");
+        const visibleHint=r=>subtitle(r).querySelector(".taskInfo").innerText;
+        if(tags()||!visibleHint(branch).includes("14:15")||!visibleHint(sibling).includes("14:20"))
           throw Error("same-day forks lost their time");
         draw(original,branch,{...sibling,thread_origin:branch.thread_origin});
+        folderFirst(branch,"sample");
         if(tags()!=="#12345678b #12345678d"||height(branch.session)!==expected)
           throw Error("same-minute forks need a stable fallback");
         const year=new Date().getFullYear()-1;
@@ -641,7 +651,15 @@ async def check_running_order(page):
         if(tags()||!hint(sibling).includes(year+"年12月26日")||hint(branch).includes("14:15"))
           throw Error("local date lost the year or retained a redundant clock");
         draw(original);
+        folderFirst(original,"sample");
         if(tags()||hint(original).includes("创建"))throw Error("stale creation hint");
+        const deep={...branch,project:"/"+long};
+        draw(deep,{...original,project:deep.project});
+        folderFirst(deep,long);
+        if(height(deep.session)!==expected||!hint(deep).includes("分支"))throw Error("long directory moved the origin");
+        draw({...original,project:undefined});
+        if(subtitle(original).textContent.includes("sample")||subtitle(original).textContent.includes(long))
+          throw Error("retained a redacted directory");
         draw(left,{...right,title:"已改名"},other);
         if(tags())throw Error("obsolete task label");
         for(const common of ["同一个项目中多个相似任务的长标题","客户订单导"]){

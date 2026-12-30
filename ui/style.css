@@ -493,18 +493,27 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .historyPanel input{width:100%;margin-top:12px}
 .historyPanel .period{font-size:12px;color:var(--muted);padding:12px 8px 5px;overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .entry[data-session] small,#sessionMeta{white-space:pre}
-.entry[data-session] small{display:flex;min-height:1lh}
+.entry[data-session] small{display:flex;height:1lh}
+.entry .taskSummary{display:flex;min-width:0}
 .entry :is(.taskInfo,.taskPlace,.taskCode){overflow:hidden;text-overflow:ellipsis}
 .entry .taskWhen,.entry .taskCode{flex:none}
-.entry .taskCode{max-width:65%;margin-inline-end:6px}
-.entry .taskPlace:has(+.taskInfo:not(:empty)){margin-inline-end:6px}
-.entry .taskPlace+.taskInfo{flex-shrink:3}
-/* Creation is the distinguishing label. Only show the separate update clock
-   when the whole clock fits beside it, including at enlarged text sizes. */
-.entry .hasOrigin:has(>.taskInfo:first-child){flex-wrap:wrap;align-content:flex-start;max-height:1lh}
+.entry .taskCode{max-width:55%;margin-inline-start:6px}
+.entry .taskPlace:not(:empty)+.taskInfo:not(:empty)::before{content:"·";font-family:system-ui;margin-inline:.35em}
+/* Keep the directory and creation hint together. A long folder may shrink
+   before the date. Only the optional update clock can wrap out of view. */
+.entry small:is(.hasOrigin,:has(.taskCode)){flex-wrap:wrap;align-content:flex-start}
+.entry .hasOrigin{container-type:inline-size}
+.entry .hasOrigin .taskPlace:not(:empty)+.taskInfo{flex-shrink:0;max-width:80%}
+.entry .taskSummary:has(.taskCode) .taskPlace+.taskInfo{flex-shrink:3}
 .entry .hasOrigin .taskWhen{margin-inline-start:auto;padding-inline-start:8px}
-.entry .hasOrigin .taskInfo:not(:first-child){flex-shrink:1}
-.entry .hasOrigin .taskInfo:not(:first-child)+.taskWhen{display:none}
+.entry .taskBrief{display:none}
+@container (max-width:18em){
+  .entry .creationLabel{display:none}
+}
+@container (max-width:15em){
+  .entry .taskOrigin{display:none}
+  .entry .taskBrief{display:inline}
+}
 .historyPanel .log{gap:9px;padding:9px 8px;margin:0;border-radius:12px;align-items:center}
 .historyPanel .log .badge{width:27px;height:27px;border-radius:9px}
 .historyPanel .log .badge svg{width:15px;height:15px}
