@@ -1685,7 +1685,10 @@ function watchHandoff(items,following,stream=false){
 function draw(view,settled){
   if(view.reply_at)taskReplies.observe([{...current,reply_at:view.reply_at,reply_ref:view.reply_ref}]);
   const events=view.events.filter(e=>!e.streaming||!liveAssistant);
-  const bottom=nearEnd(),container=$("messages"),restoreInteraction=readingInteraction(container);
+  const tail=events.at(-1),prior=pages.tail?.at(-1);
+  const changed=pages.previewTop!==undefined&&tail&&
+    (tail.position!==prior?.position||tail.text!==prior?.text||events.length!==pages.tail?.length);
+  const bottom=nearEnd(changed),container=$("messages"),restoreInteraction=readingInteraction(container);
   const held=messageFiles.pressedAnchor(bottom&&end);
   const editing=document.activeElement?.closest(".replyCard .answerField :is(textarea,.choice)");
   // Grouping can temporarily detach the live stack and clamp scrollTop.
@@ -1907,7 +1910,7 @@ function assistantRow(previous,shape,text,thread){
   const refs=new Map(),wrap=bubble.parentNode;
   renderResponse(next,text,thread,shape.cwd,refs);
   extendResponse(bubble,next);
-  const files=messageFiles.cards(shape,thread,refs,wrap.querySelector(":scope > .replyFiles"));
+  const files=messageFiles.cards(shape,thread,refs,bubble,wrap.querySelector(":scope > .replyFiles"));
   if(files&&!files.parentNode)bubble.after(files);
   message.text=text;
   return previous;
@@ -2026,7 +2029,7 @@ function messageRow(e,thread,status,replies){
   if((thread?.session||thread?.offline)&&e.text&&!e.followup)
     messageActions.bind(bubble,footer,()=>e.text,e.truncated,thread.savedUntil);
   if(status)footer.prepend(el("span",status));
-  const files=messageFiles.cards(e,thread,refs);
+  const files=messageFiles.cards(e,thread,refs,bubble);
   if(files&&!agent)wrap.append(files);
   if(agent||bubble.hasChildNodes()||!files)wrap.append(bubble);
   if(files&&agent)wrap.append(files);

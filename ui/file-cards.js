@@ -104,6 +104,18 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     const restore=focusedFile(view);
     if(restore){change();restore();return;}
     const follow=view&&view.clientHeight&&atTail(view);
+    if(box.hidden){
+      // Don't push the reply off a phone as examples turn into real files.
+      // A new message should still follow unless the user scrolls away.
+      const last=$("messages").lastElementChild;
+      if(mobile&&follow&&view===$("scroll")&&$("flow").hidden&&$("outgoing").hidden&&
+         !snapshot?.active_turn&&!snapshot?.desktop_running&&current&&!executing(current)&&!desktopBusy(current)&&
+         last?.contains(box)&&visibleWithin(last.querySelector(".bubble"),view)){
+        change();
+        if(!atTail(view)){pages.previewTop=view.scrollTop;trackTranscript();}
+      }else batch(change); // Hidden cards have no position to measure yet.
+      return;
+    }
     // Hold the first full message below a partly clipped group. A grid
     // can grow one row at a time while its top stays outside the view.
     const above=view&&!follow&&(box.closest(".fileCards")||box).getBoundingClientRect().top<view.getBoundingClientRect().top&&
@@ -113,7 +125,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     if(follow)view.scrollTop=view.scrollHeight;
     else if(above)view.scrollTop=view.scrollHeight-before;
   }
-  function attach(box,f,folder){
+  function attach(box,f,folder,hint){
     const open=box.querySelector(".fileOpen"),label=box.querySelector(".fileLabel");
     const ext=type(f),mark=box.querySelector(".fileMark");
     symbol(mark,f);
@@ -134,11 +146,12 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       const tail=[!folder&&ext,!warning&&f.line?"第 "+f.line+" 行":detail,bytes!=null&&!f.line?size(bytes):null].filter(Boolean);
       extra.textContent=tail.join(" · ");
     }
-    let operation;
+    let operation,target=box;
     function cancel(){
       operation?.abort();
       operation=null;
-      unschedule(box);
+      unschedule(target);
+      target=box;
     }
     // Once the user has focused a suggested file, its card can be the
     // return target of a preview or menu. Keep an explicit retry there.
@@ -156,11 +169,13 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       box.classList.toggle("compactFile",compact);
       info(null,snapshot?.size??f.size);
       if(open.disabled){
+        if(!referenced)box.hidden=true;
         info("未获文件权限",null,true);
         return;
       }
       const warning=snapshot?.unavailable||limitNotice(f);
       if(warning){
+        if(!referenced&&snapshot?.unavailable)box.hidden=true;
         info(warning,null,true);
         return;
       }
@@ -170,7 +185,12 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       if(!binary&&!text.test(f.name)&&!code.test(f.name)&&!f.line&&f.mime!=="text/plain")return;
       const limit=binary?filePreview.cardLimit:32768;
       if(binary&&f.size>limit)return;
-      schedule(box,async started=>{
+      // A literal path in prose can be an example. Keep its inline link
+      // available while verifying it, without reserving a speculative row.
+      if(!referenced&&hint&&!snapshot&&catalog?.file_policy?.ranges){
+        target=hint;box.hidden=true;
+      }
+      schedule(target,async started=>{
         sampled=true;
         const task=operation=new AbortController(),signal=task.signal;
         pending.add(task);
@@ -194,6 +214,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           const result=binary&&partial?null:photo?await picture(blob,signal):
             await filePreview.excerpt({blob,name:f.name,line:f.line,partial,signal});
           update(box,live,()=>{
+            box.hidden=false;
             version=reader.version;
             info(result?.detail,total);
             if(result){
@@ -203,12 +224,12 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           });
         }catch(e){
           if(!live())return;
-          if(connectionInterrupted(e))box.dataset.retryPreview=started;
+          if(connectionInterrupted(e))target.dataset.retryPreview=started;
           if(e.message==="FILE_TOO_LARGE")update(box,live,()=>{
             if(f.path)refresh(f,{tooLarge:true});
             else info("超出预览上限",null,true);
           });
-          if(e.message==="DENIED")update(box,live,()=>{
+          if(e.message==="DENIED"&&!box.hidden)update(box,live,()=>{
             // A path in prose may be an example or a file yet to be created.
             // Its original link remains the retry target.
             if(!referenced)box.hidden=true;
@@ -222,10 +243,15 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       });
     }
     box.syncFile=sync;
+    if(hint)box.updateHint=link=>{
+      if(hint===link)return;
+      hint=link;
+      if(box.hidden)sync();
+    };
     if(f.path)box.planRefresh=(ref,snapshot,limitChanged)=>{
       if(!sampled&&!limitChanged||ref.path!==f.path||ref.project!==f.project||ref.fileSession!==f.fileSession||
         ref.root!==f.root||version&&version===snapshot.version)return;
-      const rect=box.getBoundingClientRect();
+      const rect=(box.hidden?target:box).getBoundingClientRect();
       const shown=rect.width&&rect.bottom>0&&rect.top<innerHeight;
       return ()=>sync(shown||snapshot.unavailable?snapshot:null);
     };
@@ -267,6 +293,8 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     }
     change();
     for(const apply of restore)apply?.();
+    // Revoking access can remove every card without a scroll event.
+    if(pages.previewTop!==undefined&&atTail($("scroll")))trackTranscript();
   }
   function syncDisplay(onlyPaths=false){
     if(onlyPaths&&oversized.size){oversized.clear();syncLimits();}

@@ -126,6 +126,25 @@ async def reply_references(page):
         ["docs/a%20b.pdf","src/lib.rs · 第 9 行"],["文件.pptx","a.pdf"],["报告.docx"],
         ["分析.ipynb","Dockerfile"],[],["说明.md","打包.7z"],"验收 清单.docx（不在当前任务目录）",[]],actual
 
+    # Prose can mention nonexistent examples. Measure the initial layout
+    # before the visibility observer has a chance to fetch either file.
+    first=await page.evaluate("""()=>{
+      const row=messageRow({role:"assistant",text:"`old/missing.md` `plan.md` [原件](old/explicit.md)"},current);
+      row.id="referenceProbe";
+      row.style.cssText="position:fixed;inset:0;z-index:100;background:var(--surface)";
+      document.body.append(row);
+      return [...row.querySelectorAll(".replyFile")].map(card=>!!card.offsetHeight);
+    }""")
+    row=page.locator("#referenceProbe")
+    try:
+        assert first==[False,False,True],first
+        await expect(row.locator(".fileLink")).to_have_count(3)
+        await expect(row.locator(".replyFile").nth(1).locator(".fileExcerpt")).to_be_visible()
+        await expect(row.locator(".replyFile").last).to_contain_text("暂时无法读取")
+        await expect(row.locator(".replyFile").first).to_be_hidden()
+    finally:
+        await row.evaluate("row=>row.remove()")
+
 
 async def reply_file_limits(page,project):
     """A limit learned from a reply must follow its path, never a basename."""
