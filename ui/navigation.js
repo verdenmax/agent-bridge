@@ -227,6 +227,20 @@ const conversationNav=(()=>{
     }
     return list.children[low];
   }
+  function centerPrompt(p,target){
+    const {list}=p;
+    const align=()=>list.scrollTop+=target.getBoundingClientRect().top-list.getBoundingClientRect().top-
+      (list.clientHeight-target.offsetHeight)/2;
+    align();
+    // The initial layout may be using estimates for offscreen prompts.
+    // Recenter once after measurement unless the reader already moved.
+    const start=list.scrollTop;
+    p.align=new ResizeObserver((_,observer)=>{
+      observer.disconnect();
+      if(target.isConnected&&list.scrollTop===start)align();
+    });
+    p.align.observe(list);
+  }
   function render(center=false){
     if(!active())return;
     const p=panel,{list,query}=p;
@@ -252,8 +266,9 @@ const conversationNav=(()=>{
     updateRows(list,rows);
     const target=nodes.get(here);
     if(center){
-      list.scrollTop=query?0:target?list.scrollTop+target.getBoundingClientRect().top-top-
-        (list.clientHeight-target.offsetHeight)/2:list.scrollHeight;
+      p.align?.disconnect();
+      if(query||!target)list.scrollTop=query?0:list.scrollHeight;
+      else centerPrompt(p,target);
     }else if(anchor?.isConnected)list.scrollTop+=anchor.getBoundingClientRect().top-offset;
     const more=boundary()!=null;
     // Looking up a clipped prompt can fail after the last page is loaded.
@@ -351,6 +366,7 @@ const conversationNav=(()=>{
     if(!panel)return;
     const p=panel;
     clearTimeout(p.timer);
+    p.align?.disconnect();
     panel=loading=null;
     trigger.setAttribute("aria-expanded","false");
     if(mobile){if(p.box.isConnected&&$("modal").open)dismiss();}

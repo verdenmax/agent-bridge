@@ -2308,6 +2308,12 @@ body:not(.mobile) #outlinePanel{
 .mobile .outlineStatus,.mobile .outlineStatus button{min-height:44px}
 .outlineList{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:thin;scrollbar-color:var(--thumb) transparent;padding:2px;scroll-padding-block:6px}
 .outlineList .outlineEntry{display:flex;flex-direction:column;align-items:stretch;position:relative;gap:3px;width:100%;padding:11px 10px 11px 28px;min-height:48px;white-space:normal;text-align:left;line-height:1.55;border-radius:14px;font-weight:400;overflow-wrap:anywhere}
+/* Variable-height prompts need native scroll anchoring when revealed. */
+@supports (overflow-anchor:auto) and (contain-intrinsic-block-size:auto 1lh){
+  .outlineList{overflow-anchor:auto}
+  /* Two lines of preview and a smaller timestamp. */
+  .outlineList .outlineEntry{content-visibility:auto;contain-intrinsic-block-size:auto calc(2.84lh + 3px)}
+}
 .outlineEntry::before,.outlineEntry::after{position:absolute;left:12px;content:"";background:var(--line);width:1px;inset-block:0}
 .outlineEntry:first-child::before{top:1.5em}
 .outlineEntry:last-child::before{bottom:calc(100% - 1.5em)}

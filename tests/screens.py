@@ -2718,6 +2718,18 @@ async def check_composer(page):
               throw Error("mixed revisions sharing a clipped prefix");
             resetPages();
           }
+          // Offscreen prompts may still have estimated heights on open.
+          // The current prompt should be visible once they are measured.
+          {
+            draw({events:Array.from({length:72},(_,i)=>({role:"user",position:i+1,text:"question "+i}))});
+            $("messages").children[45].scrollIntoView({block:"center"});
+            await new Promise(requestAnimationFrame);
+            $("outlineButton").click();
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            const list=$("outlinePanel").querySelector(".outlineList");
+            if(!visibleWithin(list.querySelector("[aria-current]"),list))throw Error("directory opened away from current prompt");
+            conversationNav.back();
+          }
           // A confirmed resume leaves a non-interactive view of the last
           // transcript until the new binding publishes its own first page.
           snapshot=prior;draw(snapshot);holdHistory();snapshot=null;
