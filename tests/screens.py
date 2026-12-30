@@ -1062,6 +1062,34 @@ async def check_running_order(page):
     assert order==["pin legacy cli old","pin legacy cli old","pin old legacy cli",
                    recent,recent,"pin cli old","pin old cli"],order
 
+async def check_approval_outline(pc):
+    # Searching beside a long draft and an approval must leave a full result.
+    await pc.set_viewport_size({"width":1190,"height":704})
+    await pc.locator("#text").fill("未完成\n"*10)
+    await pc.locator("#outlineButton").click()
+    search=pc.locator("#outlinePanel input")
+    await search.fill("ask")
+    row=pc.locator("#outlinePanel .outlineEntry").first
+    await expect(row).to_be_in_viewport(ratio=.95)
+    await search.press("Escape")
+    await pc.locator("#text").fill("")
+    # In split view the result can sit directly on top of Approve. The
+    # second click must neither approve nor leave Enter aimed at the button.
+    await pc.set_viewport_size({"width":1200,"height":340})
+    approve=pc.get_by_text("允许本次",exact=True)
+    await approve.scroll_into_view_if_needed()
+    point=await approve.evaluate("b=>{const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}")
+    await pc.locator("#outlineButton").press("Enter")
+    await search.fill("ask")
+    assert await row.evaluate("(b,xy)=>b.contains(document.elementFromPoint(...xy))",point)
+    await pc.mouse.click(*point)
+    await expect(pc.locator("#jumpBar")).to_be_visible()
+    assert await approve.evaluate("(b,xy)=>b.contains(document.elementFromPoint(...xy))",point)
+    await pc.mouse.click(*point)
+    await expect(pc.locator(".jumpTarget")).to_be_focused()
+    await expect(approve).to_be_enabled()
+    await pc.locator("#jumpBack").press("Enter")
+
 async def check_live_pages(pc,append):
     """Keep reading in place both before and after crossing a page boundary."""
     reading=pc.get_by_text("History line 206",exact=True)
@@ -9677,6 +9705,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#decisions")).to_be_visible()
         for selector in ("#scroll","#decisions","#text","#stop"):
             await expect(pc.locator(selector)).to_be_in_viewport(ratio=1)
+        await check_approval_outline(pc)
         await pc.set_viewport_size({"width":1250,"height":820})
         # A lost desktop approval cannot be retried as a fresh command. The
         # still-pending request is answered once over the real phone transport.

@@ -421,7 +421,8 @@ document.addEventListener("keyup",e=>{
 // A pending pairing replaces Scan and reuses Paste for Cancel. Distinguish
 // the two screens even though neither opens a dialog.
 function inputLayer(target){
-  return target.closest?.("dialog")?.id||(pairingRequest&&target.closest?.("#welcome")?"pairing":undefined);
+  // The desktop outline floats over pending decisions and the composer.
+  return target.closest?.("dialog")?.id||target.closest?.("#outlinePanel")?.id||(pairingRequest&&target.closest?.("#welcome")?"pairing":undefined);
 }
 document.addEventListener("pointerdown",event=>{
   if(!event.isTrusted)return;
@@ -473,7 +474,8 @@ document.addEventListener("mousedown",event=>{
   // A second press must not put keyboard focus on the replacement Stop or
   // Remove button. Pressing Enter there would bypass the click guard.
   if(!tour.active()&&last&&(last.held||repeatTap(last,event))&&
-      (repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)||
+      (last.layer==="outlinePanel"&&button&&!button.closest("#outlinePanel")||
+       repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)||
        last.submenu&&button?.matches(".actionRow")||
        last.layer==="fileViewer"&&last.page!==sheetPage&&button?.closest("#fileViewer")&&
          !archiveStep(event,last,pressedSurface,button)))
