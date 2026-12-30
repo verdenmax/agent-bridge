@@ -7298,7 +7298,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await reader.focus()
             await expect(reader).to_be_focused()
             original=page.viewport_size
-            sizes=[(320,568),(640,360),(844,390)] if page is app else [(690,480)]
+            sizes=[(320,568),(640,360),(844,390)] if page is app else [(690,480),(640,156)]
             try:
                 for width,height in [(original["width"],original["height"]),*sizes]:
                     await page.set_viewport_size({"width":width,"height":height})

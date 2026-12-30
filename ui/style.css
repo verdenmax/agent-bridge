@@ -1088,6 +1088,10 @@ body:not(.mobile) #modal.quotaPage{
   box-shadow:0 10px 40px #15152224
 }
 body:not(.mobile) #modal.quotaPage::backdrop{background:transparent;backdrop-filter:none}
+/* A short desktop has a drawer, so no sidebar footer needs clearance. */
+@media(max-height:340px){
+  body:not(.mobile) #modal.quotaPage{bottom:8px;max-height:calc(100dvh - 16px);padding-block:6px}
+}
 .quotaPage .dialogTop{margin-bottom:2px}
 /* Keep the grant check compact. Once authorized the three cards resolve independently. */
 .mobile #modal.quotaPage:has(.quotaList section){--card-space:13rem;height:min(46rem,86dvh)}
