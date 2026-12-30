@@ -603,6 +603,7 @@ const filePreview=(()=>{
     return Promise.race([job,cancelled]).finally(()=>{signal.removeEventListener("abort",stop);stop();});
   }
 
+  const imageName=/\.(?:png|jpe?g|webp|gif)$/i;
   const officeName=/\.(?:docx?|pptx?|xlsx)$/i;
   const codeNames=/\.(?:[cm]?[jt]sx?|py|rs|go|java|kts?|swift|c|cpp|cc|cxx|h|hpp|cs|jsonl?|css|scss|vue|sql|rb|php|sh|ps1|toml|ya?ml|xml|svg|ini)$/i;
   async function excerpt({blob,name,line,partial,signal}){
@@ -1019,5 +1020,5 @@ const filePreview=(()=>{
     }
     return preview;
   }
-  return {mount,excerpt,codeNames,officeName,saveLabel,fileLimit,textLimit,cardLimit};
+  return {mount,excerpt,codeNames,imageName,officeName,saveLabel,fileLimit,textLimit,cardLimit};
 })();

@@ -1645,6 +1645,14 @@ body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
   width:min(800px,94vw);padding:min(4dvh,20px) 20px;max-height:90dvh;overflow:hidden
 }
 #fileViewer[open]{display:flex;flex-direction:column}
+/* Keep the close control in place from the first read to the decoded page. */
+#fileViewer.pageReader{height:var(--sheet-limit,90dvh)}
+#fileViewer.pageReader :is(#fileBody,.fileCanvas){flex-grow:1}
+/* A quick read should paint only the final compact sheet. Keep the modal
+   backdrop and Escape active, but do not leave an invisible tap target. */
+@keyframes pending-file{from{opacity:0;pointer-events:none}}
+#fileViewer:not(.pageReader):has(.fileInfo.reading),
+#fileViewer.pageReader .fileInfo.reading{animation:pending-file 80ms 120ms backwards}
 #fileViewer .dialogTop{margin:0;gap:10px;flex:none;min-width:0}
 #fileTitle{flex:1;min-width:0;font-size:18px;text-overflow:ellipsis;white-space:pre;overflow:hidden}
 #fileParent,#fileClose{width:42px;height:42px;flex:none;color:var(--ink)}

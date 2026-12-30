@@ -1318,6 +1318,12 @@ const messageFiles=(()=>{
     const result=el("div",null,"problem");
     result.setAttribute("role","alert");
     status.setAttribute("role","status");
+    // Reserve the canvas before the first frame. A name or MIME hint only
+    // affects layout. Rendering still requires an authorized, inspected file.
+    const hint=f.mime||f.local?.type;
+    viewer.classList.toggle("pageReader",intent==="preview"&&!overLimit(f.size)&&
+      (filePreview.imageName.test(f.name)||imageType.test(hint)||/\.pdf$/i.test(f.name)||hint==="application/pdf"));
+    status.classList.add("reading");
     $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
     // WebKit's keyboard navigation can still reach a dialog beneath a modal.
     covered=[...document.querySelectorAll("dialog[open]:not([inert]):not(#fileViewer)")];
@@ -1337,6 +1343,8 @@ const messageFiles=(()=>{
     let source,clearCopyError,invalidated=false;
     render().catch(e=>{
       if(!live())return;
+      status.classList.remove("reading");
+      viewer.classList.remove("pageReader");
       const offline=connectionInterrupted(e),interrupted=remote&&offline;
       // Do not replace a partially received version with an older copy.
       if(interrupted&&!source?.version&&!online&&offlineFiles.openIfSaved(f))return;
@@ -1520,6 +1528,8 @@ const messageFiles=(()=>{
         return;
       }
       const {mime,text}=kind;
+      status.classList.remove("reading");
+      viewer.classList.toggle("pageReader",imageType.test(mime)||mime==="application/pdf");
       let archive;
       if(!parent&&mime==="application/zip"){
         const input=blob?byteSource({local:blob,name:f.name}):source;

@@ -3,7 +3,7 @@
 // Message-only projection. The original file actions, authority, byte source
 // and full reader stay in files.js. No model requests and no workspace writes.
 function createFileCards({source,inspect,schedule,unschedule,size,type}){
-  const images=/\.(?:png|jpe?g|webp|gif)$/i;
+  const images=filePreview.imageName;
   const documentFile=name=>/\.pdf$/i.test(name)||filePreview.officeName.test(name);
   const code=filePreview.codeNames;
   const text=/\.(?:txt|log|md|markdown|mdown|mkd|htm[l]?|[ct]sv)$/i;

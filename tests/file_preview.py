@@ -1040,14 +1040,19 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制原文")
         assert await copied()==csv
         await close.click()
-        await page.evaluate("""()=>{
+        # Loading and decoding may take different numbers of frames on each platform.
+        initial_top=await page.evaluate("""()=>new Promise(resolve=>{
           const c=document.createElement('canvas');c.width=640;c.height=320;
           c.getContext('2d').fillRect(0,0,300,210);
-          c.toBlob(local=>messageFiles.open({name:'例子.jpg',path:'例子.jpg',local}),'image/jpeg');
-        }""")
+          c.toBlob(local=>{
+            messageFiles.open({name:'例子.jpg',path:'例子.jpg',local});
+            resolve($('fileClose').getBoundingClientRect().top);
+          },'image/jpeg');
+        })""")
         # The later copy wins in either order, including native image decoding.
         if page is pc:await delay_path()
         await image("复制图片")
+        assert abs((await close.bounding_box())["y"]-initial_top)<1
         if page is pc:
             await deny_path()
             await expect(path_copy).to_be_enabled()
