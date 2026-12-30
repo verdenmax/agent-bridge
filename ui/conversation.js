@@ -824,11 +824,12 @@ function taskMarkers(rows){
         known.push({r,date,day,kind:origin.forked?"分支":"原会话"});
       }
       for(const {r,date,day,kind} of known){
-        const time=days.get(day)>1?" "+clocks.time.format(date)+" ":"";
-        hints.set(r,kind+" · "+day+time+"创建");
+        const time=days.get(day)>1?clocks.time.format(date):"";
+        const stamp=kind+" · "+day+(time?" "+time:"");
+        hints.set(r,{stamp,cut:stamp.length-(time||day).length,suffix:time?" 创建":"创建"});
       }
       // Legacy rows may still be distinguishable by their visible timestamp.
-      for(const same of duplicates(peers,r=>hints.get(r)??clockLabel(taskTime(r))))
+      for(const same of duplicates(peers,r=>hints.get(r)?.stamp??clockLabel(taskTime(r))))
         sessionMarkers(same,codes);
     }
     for(const r of group)markers.set(r.session,{place:places?.get(r.project),code:codes.get(r.session),origin:hints.get(r)});
@@ -867,9 +868,10 @@ function taskEntries(list,markers,panel){
       if(marker){
         if(!b.taskCode){
           b.taskCode=el("span",null,"taskCode");
+          b.taskCode.append(el("bdi"));
           meta.prepend(b.taskCode);
         }
-        if(b.taskCode.textContent!==marker)b.taskCode.textContent=marker;
+        syncPlainText(b.taskCode.firstChild,marker);
       }else if(b.taskCode){b.taskCode.remove();b.taskCode=null;}
       if(place){
         if(!b.taskPlace){
@@ -878,17 +880,23 @@ function taskEntries(list,markers,panel){
         }
         syncPlainText(b.taskPlace,place);
       }else if(b.taskPlace){b.taskPlace.remove();b.taskPlace=null;}
-      // WebKit also keeps the hit-tested text node during a press.
-      const info=(origin?[origin,state,r.local&&source]:[state,source,!place&&(project||(!log&&names[r.engine]))]).filter(Boolean).join(" · ");
+      // Reserve the last part of the creation stamp or short code before
+      // optional context. Keep its full text for the title and screen readers.
+      const info=(origin?[origin.suffix,state,r.local&&source]:[state,source,!place&&(project||(!log&&names[r.engine]))]).filter(Boolean).join(" · ");
       meta.classList.toggle("hasOrigin",!!origin);
       const stamp=clockLabel(time);
       syncTaskTitle(b.querySelector("b"),title,cut);
-      for(const [tag,text] of [[".taskInfo",info],[".taskWhen",stamp&&info&&!origin?" · "+stamp:stamp]]){
-        const field=b.querySelector(tag);
-        if(!field.firstChild)field.textContent=text;
-        else if(field.firstChild.data!==text)field.firstChild.data=text;
+      const detail=meta.querySelector(".taskInfo");
+      if(origin){
+        if(!detail.firstElementChild)detail.prepend(el("span"));
+        syncTaskTitle(detail.firstElementChild,origin.stamp,marker?undefined:origin.cut);
+      }else detail.firstElementChild?.remove();
+      // WebKit also keeps the hit-tested text node during a press.
+      for(const [field,text] of [[detail,info],[meta.querySelector(".taskWhen"),stamp&&info&&!origin?" · "+stamp:stamp]]){
+        if(field.lastChild?.nodeType!==Node.TEXT_NODE)field.append(text);
+        else if(field.lastChild.data!==text)field.lastChild.data=text;
       }
-      b.title=[title,origin,marker,!log&&names[r.engine],source,r.project,clockLabel(time,true)].filter(Boolean).join(" · ");
+      b.title=[title,origin&&origin.stamp+origin.suffix,marker,!log&&names[r.engine],source,r.project,clockLabel(time,true)].filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){
         const pin=el("i",null,"pinMark");

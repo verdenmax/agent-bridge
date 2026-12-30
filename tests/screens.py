@@ -638,9 +638,20 @@ async def check_running_order(page):
         draw(original,branch,sibling);
         if(tags()||!hint(branch).includes("14:15")||!hint(sibling).includes("14:20"))
           throw Error("same-day forks lost their time");
+        // A pinned, running task in the narrowest rail can have less than
+        // one full date of space. Check what actually fits on that line.
+        const meta=list.querySelector('[data-session="'+branch.session+'"] small');
+        meta.style.maxWidth="84px";
+        const minute=meta.querySelector(".taskInfo .splitTitle>span:last-child");
+        if(minute?.textContent!=="14:15"||minute.scrollWidth>minute.clientWidth||
+           minute.getBoundingClientRect().right>meta.getBoundingClientRect().right+1)
+          throw Error("creation minute clipped in a narrow task");
         draw(original,branch,{...sibling,thread_origin:branch.thread_origin});
         if(tags()!=="#12345678b #12345678d"||height(branch.session)!==expected)
           throw Error("same-minute forks need a stable fallback");
+        const code=meta.querySelector(".taskCode");
+        if(code.scrollWidth>code.clientWidth)throw Error("ambiguous short code in a narrow task");
+        meta.style.removeProperty("max-width");
         const year=new Date().getFullYear()-1;
         draw(branch,{...sibling,thread_origin:{forked:true,created_at:new Date(year,11,26).valueOf()}});
         if(tags()||!hint(sibling).includes(year+"年12月26日")||hint(branch).includes("14:15"))
