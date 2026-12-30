@@ -1866,6 +1866,7 @@ body:not(.mobile) .settingsPage a:focus-visible{outline:2px solid var(--accent);
 .wordText .wordBullet::before{content:"• ";color:var(--secondary)}
 .wordText p:empty{min-height:.5em}
 .officeImage img{display:block;max-width:100%;height:auto;object-fit:contain;margin-inline:auto}
+.presentationView .pdfPage{align-content:safe center}
 .slideNumber{min-height:44px;width:auto;max-width:45%;text-align:center;padding-inline:8px;background:var(--hot);color:var(--ink);border:0;border-radius:10px;font:inherit}
 .mobile .slideNumber{min-height:48px}
 .slideViewer{flex:none;width:100%;min-width:0;overflow:auto;overscroll-behavior:contain}

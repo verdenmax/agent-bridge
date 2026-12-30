@@ -84,7 +84,7 @@ const binaryOffice=(()=>{
       check(to>=from&&Number.isInteger(start)&&end<=data.length);
       parts.push((compressed?latin:wide).decode(data.subarray(start,end)));
     }
-    const result=parts.join("").replace(/\x13[^\x14\x15]*[\x14\x15]/g,"")
+    const result=parts.join("").replace(/\x13[^\x13\x14\x15]*[\x14\x15]/g,"")
       .replace(/[\r\v\f]/g,"\n").replace(/\x07/g,"\t").replace(/[\x00-\x08\x0e-\x1f]/g,"").trim();
     check(result);return result;
   }

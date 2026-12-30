@@ -1349,7 +1349,14 @@ const messageFiles=(()=>{
         pathActions(attachable?blob:null,mime,image);
       }
       if(f.path||mobile&&saved){
-        const webCopy=data=>new File([data],downloadName(f.name),{type:mime||"application/octet-stream"});
+        // The ZIP reader is a transport detail. Share the actual file type.
+        const originalType=office?{
+          DOC:"application/msword",PPT:"application/vnd.ms-powerpoint",
+          DOCX:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          PPTX:"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          XLSX:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        }[type(f)]:stream?null:mime;
+        const webCopy=data=>new File([data],downloadName(f.name),{type:originalType||"application/octet-stream"});
         let webFile=!mobile&&navigator.canShare&&blob&&webCopy(blob);
         if(canExport&&(mobile||navigator.canShare?.({files:[webFile||webCopy(new Blob())]}))){
           // Native Web Share requires a fresh gesture after fetching an archive.

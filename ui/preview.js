@@ -811,6 +811,7 @@ const filePreview=(()=>{
       officePreview.mount({view,signal,copy,report,openHint,name,source:blob||archive?.source,
         showPages:bytes=>{
           view.classList.add("pdfView");
+          if(/\.pptx?$/i.test(name))view.classList.add("presentationView");
           return pdf(view,bytes,signal,copy,openHint,preview);
         }});
     }else if(archive){

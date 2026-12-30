@@ -125,7 +125,7 @@ Markdown 与表格同样适用 16 MiB 限制。单独选择超过 256 KiB 的已
 
 ### Word 和 PowerPoint
 
-从任务或获准的电脑目录打开文档时，优先请求[电脑排版](../../src/engine/files/office.rs)。电脑把已打开的原件复制给独立的 LibreOffice，临时生成 PDF。客户端按片接收 PDF，复用上面的阅读器。不会把 Office 文件显示成压缩目录。字体替换、分页和复杂图形可能与 Microsoft Office 有差异。动画及交互内容不播放。
+从任务或获准的电脑目录打开文档时，优先请求[电脑排版](../../src/engine/files/office.rs)。电脑把已打开的原件复制给独立的 LibreOffice，临时生成 PDF。客户端按片接收 PDF，复用上面的阅读器。Word 和 PowerPoint 直接打开文档视图，网页分享使用原件对应的 Office 类型。字体替换、分页和复杂图形可能与 Microsoft Office 有差异。动画及交互内容不播放。
 
 - 此路径目前适用于 Linux 主机。需安装 LibreOffice Writer 和 Impress、bubblewrap、util-linux 的 prlimit，且系统允许非特权用户创建隔离环境。优先识别 `/usr/lib/libreoffice/program/soffice`，也可把可信发行包的完整安装目录放在 `~/.local/share/agent-bridge/tools/libreoffice` 下，使其直接包含 `program/soffice`。应用不自动安装软件。
 - 不挂载用户目录、项目或现有 Office 配置，不转发桌面会话，不允许联网。排版在阻塞工作线程内进行，单次最多 22 秒。临时目录在本次处理后清除。原件和 PDF 分别最多 64 MiB。每片核对文件权限与原件版本，切换结果流时同时验证 PDF 版本，防止拼接不同页。压缩包和 PDF 各自只缓存一个[临时快照](../../src/engine/files/derived.rs)。临时 PDF 不作为原件写入离线库。
