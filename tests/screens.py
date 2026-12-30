@@ -1078,9 +1078,14 @@ async def check_approval_outline(pc):
     await pc.set_viewport_size({"width":1200,"height":340})
     approve=pc.get_by_text("允许本次",exact=True)
     await approve.scroll_into_view_if_needed()
-    point=await approve.evaluate("b=>{const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}")
     await pc.locator("#outlineButton").press("Enter")
     await search.fill("ask")
+    # Use the actual overlap even when platform fonts move either row.
+    point=await approve.evaluate("""b=>{
+      const a=b.getBoundingClientRect(),r=document.querySelector("#outlinePanel .outlineEntry").getBoundingClientRect();
+      return [(Math.max(a.left,r.left)+Math.min(a.right,r.right))/2,
+              (Math.max(a.top,r.top)+Math.min(a.bottom,r.bottom))/2];
+    }""")
     assert await row.evaluate("(b,xy)=>b.contains(document.elementFromPoint(...xy))",point)
     await pc.mouse.click(*point)
     await expect(pc.locator("#jumpBar")).to_be_visible()
