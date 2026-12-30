@@ -4103,7 +4103,7 @@ function engineSettings(){
       }
       if(!report.items.length)wsl.textContent="未发现可检查的 WSL 发行版。";
       if(report.partial)wsl.append(el("p","仅检查前 8 个发行版。"));
-      if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","这里只列出候选程序。请在对应发行版内启动 Bridge，重新检测后使用 Linux 项目路径。"));
+      if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","以上是候选程序。请在对应发行版内启动 Bridge，重新检测后使用 Linux 项目路径。"));
     }catch(e){wsl.textContent=failure(e);}
     // A reopened page can share this request. Don't move its reader or
     // a user who has tabbed back to the installation results.
@@ -4122,7 +4122,7 @@ function engineSettings(){
   });
   retry.id="recheckEngines";scan.id="checkWsl";
   modal("引擎检测",el("p","仅检查这台电脑上的 CLI 安装位置。登录状态和模型可用性在使用时确认。"),list,retry,
-    ...(about?.windows?[el("p","若引擎装在 WSL 中，请在对应发行版内启动 Bridge。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
+    ...(about?.windows?[el("p","也可检查 WSL 中的 CLI。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
   parentPage(desktopSettings);
   retry.click();
   if(checkingWsl&&about?.windows)scan.click();
