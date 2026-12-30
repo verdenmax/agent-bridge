@@ -7921,9 +7921,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(app.locator("#shell")).to_be_visible()
         finally:
             delay_catalog=False
-        # Simulate the empty workspace before a live session is selected.
+        # A grant edit can also interrupt a concurrent list poll. Verify
+        # the roster before freezing automatic selection for this drawer.
+        await app.evaluate("""async()=>{
+          await refresh({writerCheck:true});
+          if(!online||isConnecting()||!catalog?.grant_revision||roster[0]?.grant_revision!==catalog.grant_revision)
+            throw Error("task list did not confirm the current grant");
+          refreshing={client:agentClient};select(null);
+        }""")
         # The file browser and the new task must use the same project filter.
-        await app.evaluate("()=>{refreshing={client:agentClient};select(null)}")
         try:
             await app.locator("#switcher").click()
             await app.locator("#projectFilter").select_option(other_project)
