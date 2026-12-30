@@ -129,7 +129,7 @@ const historyCache=(()=>{
   const cacheTitle=title=>title.slice(0,500).replace(/[\uD800-\uDBFF]$/,"");
   function summary(item){
     const {title,updated,pinned}=item;
-    return {...identity(item),title:title&&cacheTitle(title),updated,pinned,
+    return {...identity(item),title:title&&cacheTitle(title),updated,pinned,thread_origin:threadOrigin(item),
       rank:priority(item),origin:item.state==="history"?"history":undefined};
   }
   // A first-page activity poll can rotate the visit cache before the
@@ -204,6 +204,7 @@ const historyCache=(()=>{
       const {title,updated,pinned}=key;
       if(title&&row.title!==title){row.title=title;changed=true;}
       if(row.before!==null)continue;
+      if(key.thread_origin&&!row.thread_origin){row.thread_origin=key.thread_origin;changed=true;}
       if(typeof pinned==="boolean"&&pinned!==!!row.pinned){row.pinned=pinned;changed=true;}
       if(updated&&updated!==row.updated){row.updated=updated;changed=true;}
     }
@@ -633,7 +634,9 @@ const historyCache=(()=>{
     const unchanged=matches&&!old.take&&old.version===version;
     if(unchanged&&old.before===meta.before&&s.hot.get(old.slot)?.row===old&&old.next===meta.next){
       old.seq=meta.seq;
-      if(old.title!==meta.title||old.pinned!==meta.pinned||old.updated!==meta.updated){
+      if(old.title!==meta.title||old.pinned!==meta.pinned||old.updated!==meta.updated||
+         meta.thread_origin&&!old.thread_origin){
+        if(meta.thread_origin)old.thread_origin=meta.thread_origin;
         Object.assign(old,{title:meta.title,pinned:meta.pinned,updated:meta.updated});
         publish(s);
         refresh();
@@ -717,7 +720,8 @@ const historyCache=(()=>{
       if(!latest||latest.seq<=seq){
         const title=page.name||current.title||page.events.find(e=>e.role==="user")?.text||names[row.engine];
         const origin=row.state==="history"?"history":row.managed?"managed":"terminal";
-        const hints=before===null?{pinned:current.pinned,updated:page.updated||current.updated}:{};
+        const hints=before===null?{pinned:current.pinned,updated:page.updated||current.updated,
+          thread_origin:threadOrigin(current)??old?.thread_origin}:{};
         remember(s,book,{...key,...hints,origin,before,next:page.before??null,title:cacheTitle(title),seq},page.events,page.event_version);
       }
     }
@@ -748,7 +752,9 @@ const historyCache=(()=>{
       for(const row of group){
         const source=sourceName(row);
         labels.set(row,source);
-        if(seen.has(source)){ambiguous.add(row);ambiguous.add(seen.get(source));}
+        if(seen.has(source)&&!row.thread_origin&&!seen.get(source).thread_origin){
+          ambiguous.add(row);ambiguous.add(seen.get(source));
+        }
         seen.set(source,row);
       }
     }
@@ -761,7 +767,7 @@ const historyCache=(()=>{
   function tasks(preview=false){
     const s=state,items=preview&&s?.indexed?[]:heads(),labels=sourceLabels(items);
     function display(r){
-      return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,title:r.title||names[r.engine],
+      return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,thread_origin:r.thread_origin,title:r.title||names[r.engine],
         updated:r.updated||r.time,pinned:r.pinned,local:true,source:labels.get(r)||""};
     }
     const rows=items.map(display);

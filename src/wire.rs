@@ -71,6 +71,19 @@ pub enum Op {
         #[serde(skip_serializing_if = "Option::is_none")]
         listing_base: Option<String>,
     },
+    /// Show a file in the local desktop file manager. Never opens the file itself.
+    RevealFile {
+        #[arg(long, conflicts_with_all=["root","project"])]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+        #[arg(long, conflicts_with = "project")]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        root: Option<String>,
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        path: String,
+    },
     /// Read a bounded text or image preview from the active project.
     ReadFile {
         #[arg(long, conflicts_with_all=["root","project"])]
@@ -420,6 +433,7 @@ impl Op {
         match self {
             Self::Create { .. } => Some("@create"),
             Self::Files { session, .. }
+            | Self::RevealFile { session, .. }
             | Self::ReadFile { session, .. }
             | Self::FileChunk { session, .. } => session.as_deref(),
             Self::Pin { session, .. }

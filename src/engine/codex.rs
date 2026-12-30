@@ -496,9 +496,22 @@ pub async fn list(cfg: &Config, observers: Option<&Observers>) -> Result<Vec<Inf
             thread_name(preview).map(|s| s.chars().take(110).collect())
         });
         info.updated = t["updatedAt"].as_u64().and_then(|t| t.checked_mul(1000));
+        info.thread_origin = thread_origin(t);
         out.push(info);
     }
     Ok(out)
+}
+pub(super) fn thread_origin(t: &Value) -> Option<ThreadOrigin> {
+    // Older servers can omit the field entirely. Do not guess from a title.
+    let forked = match t.get("forkedFromId")? {
+        Value::Null => false,
+        Value::String(id) if !id.is_empty() => true,
+        _ => return None,
+    };
+    Some(ThreadOrigin {
+        forked,
+        created_at: t["createdAt"].as_u64()?.checked_mul(1000)?,
+    })
 }
 pub(super) fn thread_name(raw: &str) -> Option<String> {
     // Only a generated preview is abbreviated. Search, list and watch

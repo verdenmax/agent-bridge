@@ -76,6 +76,8 @@ impl Access {
             Op::Quota { .. } => self.workspace && self.machine(),
             Op::Alerts { .. } => self.write && self.decide,
             Op::FileRoots => self.files && self.file_policy.global(),
+            // A file grant never grants control of the owner's desktop.
+            Op::RevealFile { .. } => false,
             Op::Files { session, .. }
             | Op::ReadFile { session, .. }
             | Op::FileChunk { session, .. } => {

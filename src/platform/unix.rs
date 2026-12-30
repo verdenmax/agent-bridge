@@ -6,6 +6,45 @@ use tokio::net::{UnixListener, UnixStream};
 pub fn home() -> OsString {
     std::env::var_os("HOME").expect("HOME")
 }
+
+pub async fn reveal_file(file: PathBuf) -> Result<()> {
+    use std::process::Stdio;
+    use tokio::{
+        process::Command,
+        time::{Duration, timeout},
+    };
+
+    let launch = |program: &str, args: &[&std::ffi::OsStr]| {
+        Command::new(program)
+            .args(args)
+            .env("PATH", engine_path())
+            .current_dir("/")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let mut child = launch("/usr/bin/open", &["-R".as_ref(), file.as_os_str()])?;
+    #[cfg(not(target_os = "macos"))]
+    let mut child = {
+        // Respect the desktop's directory association. Never give a document
+        // or executable to a generic opener, even as a fallback.
+        let parent = file.parent().context("DENIED")?.as_os_str();
+        match launch("xdg-open", &[parent]) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                launch("gio", &["open".as_ref(), parent])?
+            }
+            result => result?,
+        }
+    };
+    // Some openers live as long as the window. Report only dispatch, never
+    // retry on a late response or terminate the user's file manager.
+    if let Ok(status) = timeout(Duration::from_secs(2), child.wait()).await {
+        ensure!(status?.success(), "FILE_MANAGER_UNAVAILABLE");
+    }
+    Ok(())
+}
 // Desktop launchers and user services need not inherit a login shell.
 // Keep absolute PATH entries first. Empty and relative entries must not
 // cause tools from the selected project to run. Build this per launch.

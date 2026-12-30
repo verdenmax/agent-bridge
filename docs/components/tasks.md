@@ -101,6 +101,8 @@ create 先通过命令账本，再分配绑定。普通 Codex 与 Claude 任务�
 
 ## Codex 派生记录
 
+区分同名任务时只取第一条会话头的创建时间和是否带有 forked_from_id。标题索引、活动轮次、文件修改时间都不能改写创建信息。共享终端可使用 app-server 的 createdAt 与明确返回的 forkedFromId。受管任务优先采用核验过的本地记录，缺少字段时不猜测。普通分支和子 Agent 的归组规则独立。
+
 JSONL 的第一条 session_meta 定义此文件身份。后续可能重放祖先头，禁止覆盖 UUID 和工作目录。普通 fork 保留独立条目。有 thread_spawn 或 thread_source=subagent 标记时按父引用和项目归组，排除内部 guardian_review，缺失可见父项则仍可检索。library 的 parent 参数只接收不透明 thread_ref。子线程仅供查看，不能绕过主线程恢复或分支。子线程分页按 subagent_history_start_ordinal 减去外置 history_base 已覆盖的行数，确定本文件继承前缀的字节边界。向前翻页也不能越界。真正同引擎同 UUID 的多个来源仍返回 AMBIGUOUS_HISTORY。
 
 子 Agent 独立显示最近一轮的状态，不能推高主任务的运行数。和主任务共用完整事件检查，优先从子线程自己的记录边界开始。如果只有创建时间，排除早于创建的事件。缺少可靠边界、没有有效开始或结束事件、开始后长时间未更新时，只显示更新时间。已完成和已停止分别需要对应的结束证据。

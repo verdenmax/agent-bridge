@@ -99,6 +99,7 @@ trust_level = "trusted"
         subprocess.run(["attrib","+H",str(project/"hidden.txt")],check=True)
         assert "hidden.txt" not in {v["name"] for v in (await b.call("files"))["items"]}
         await b.call("read-file","hidden.txt",error="DENIED")
+        await b.call("reveal-file","hidden.txt",error="DENIED")
         from bridge import file_chunks
         await file_chunks(b.call,project)
         extended="\\\\?\\"+str(project)
@@ -110,6 +111,7 @@ trust_level = "trusted"
         for name in ("../outside/private.txt","junction/private.txt","alias.txt","notes.txt:other","CON","notes.txt."):
             await b.call("read-file",name,error="DENIED")
             await b.call("file-chunk",name,error="DENIED")
+            await b.call("reveal-file",name,error="DENIED")
         print("PASS Windows console, owner IPC, project files and history",flush=True)
         phone=root/"phone"
         peer=await b.call("identity",state=phone)

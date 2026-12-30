@@ -24,6 +24,8 @@
 
 ## 命令清单
 
+`list` 和 `library` 的会话项可含 `thread_origin`，其中 `created_at` 为 Unix 毫秒，`forked` 表示是否为分支。它仅供重名提示，不包含父线程标识，不参与会话绑定、授权和排序。缺失时来源未知。
+
 第一列对应 CLI 命令。serve、identity、agy-active、agy-join 和 claude-join 在客户端本地执行。actions 和 action 经本机控制台处理。其他命令的 JSON op 把命令名中的连字符换成下划线。可选字段可省略。服务拒绝不认识的操作与字段。
 
 | 命令 | 参数 | 可用范围及语义 |
@@ -57,6 +59,7 @@
 | `attachment` | session、id，可选 offset、length | 在同一授权下先读消息，使用 attachments 中的内容 ID 读取分块。授权设备和会话不匹配会拒绝 |
 | `file-chunk` | path，可选 session、root 或 project，以及 offset、version、length | 同 files，JSON 名 file_chunk，续读必须带首块 version。两个接口均返回 offset、size、version、Base64 data 和 next，结束时 next 为 null。新版主机在 file_policy 中声明 ranges，两接口支持按字节指定 length，省略或超过 192 KiB 按 192 KiB 读取。length=0 只取大小和版本，非空文件的 next 保持原偏移。项目文件上限 64 MiB，ZIP 可按同一 version 跳读尾部、目录及指定成员 |
 | `read-file` | path，可选 session、root 或 project | 同 files，JSON 名 read_file，返回受限的文本或图片预览 |
+| `reveal-file` | path，可选 session、root 或 project 三选一 | 仅本机，JSON 名 reveal_file。按 files 的范围定位已有文件。返回 `{"requested":true}` 表示已请求桌面打开所在文件夹，无法启动时返回 FILE_MANAGER_UNAVAILABLE |
 | `watch` | session，可选 --since、--event-base 和 --settled（排除另行订阅的临时文本） | 运行实例沿用 history 权限，log 需工作区授权。首次或有变化时返回 cursor 与 snapshot，未变化只返回 cursor |
 | `send` | session，text，id，可选 model、effort、reviewer、permission、attachments | 受支持的写设备。Codex 新轮或 Claude 协作消息，ACP 使用受管会话 |
 | `steer` | session，turn，text，id，可选 attachments | 受支持的写设备。只向 Codex 或支持追加的 Antigravity 受管会话的指定活动轮追问 |

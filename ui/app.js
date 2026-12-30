@@ -124,6 +124,7 @@ Object.assign(errors,{
 });
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
 Object.assign(errors,{FILE_CHANGED:"文件已更新，请重新打开",FILE_TOO_LARGE:"文件超过 64 MiB，请在电脑查看",
+  FILE_MANAGER_UNAVAILABLE:"无法打开文件管理器，请检查电脑的桌面会话和默认文件管理器。",
   UPLOAD_FULL:"电脑上的临时附件空间已满，请稍后重试",
   BAD_ATTACHMENT:"上次发送的附件可能已失效，请核对原附件后重试",
   BAD_FIELD:"请求参数不兼容，请核对手机和电脑上的版本",

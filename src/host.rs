@@ -107,6 +107,12 @@ impl Host {
                 project,
                 ..
             }
+            | Op::RevealFile {
+                session,
+                root,
+                project,
+                ..
+            }
             | Op::ReadFile {
                 session,
                 root,
@@ -170,7 +176,17 @@ impl Host {
             path
         };
         let access = a.clone();
-        tokio::task::spawn_blocking(move || files::browse(&path, &op, &access)).await?
+        let result =
+            tokio::task::spawn_blocking(move || files::browse(&path, &op, &access)).await??;
+        match result {
+            files::Browse::Data(value) => Ok(value),
+            files::Browse::Reveal(file) => {
+                crate::platform::reveal_file(file)
+                    .await
+                    .context("FILE_MANAGER_UNAVAILABLE")?;
+                Ok(json!({"requested":true}))
+            }
+        }
     }
     fn in_scope(&self, a: &Access, key: &str) -> bool {
         a.machine()
@@ -881,9 +897,10 @@ impl Host {
                 let access = a.clone();
                 tokio::task::spawn_blocking(move || files::roots(&access)).await??
             }
-            Op::Files { .. } | Op::ReadFile { .. } | Op::FileChunk { .. } => {
-                self.browse_files(&a, op.clone()).await?
-            }
+            Op::Files { .. }
+            | Op::ReadFile { .. }
+            | Op::FileChunk { .. }
+            | Op::RevealFile { .. } => self.browse_files(&a, op.clone()).await?,
             Op::Quota { harness } => self.quotas.read(&self.cfg, &self.library, harness).await?,
             Op::Catalog {
                 scope_only: false,
@@ -1211,6 +1228,9 @@ impl Host {
         if catalog && a.files {
             v["files"] = json!(true);
             v["file_policy"] = a.file_policy.descriptor(&a);
+            if a.peer == LOCAL {
+                v["file_policy"]["reveal"] = json!(true);
+            }
             if !a.workspace
                 && let Some(session) = &a.session
                 && let Some(route) = self.routes.read().unwrap().get(session)

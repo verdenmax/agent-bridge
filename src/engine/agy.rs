@@ -739,6 +739,7 @@ impl Managed {
         Info {
             managed: true,
             project: None,
+            thread_origin: None,
             title: v.meta.title.clone(),
             reply_at: v.events.reply_at,
             turn_started_at: v.active.as_ref().map(|_| v.events.turn_started_at),

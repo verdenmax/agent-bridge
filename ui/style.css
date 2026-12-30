@@ -493,14 +493,18 @@ bridge-formula .katex-display>.katex>.katex-html>.katex-tag{position:static;floa
 .historyPanel input{width:100%;margin-top:12px}
 .historyPanel .period{font-size:12px;color:var(--muted);padding:12px 8px 5px;overflow:hidden;text-overflow:ellipsis;white-space:pre}
 .entry[data-session] small,#sessionMeta{white-space:pre}
-.entry[data-session] small{display:flex}
-.entry .taskInfo{overflow:hidden;text-overflow:ellipsis}
-.entry .taskWhen{flex:none}
-.entry div:has(>.taskCode){display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px}
-.entry div:has(>.taskCode)>b{flex:1 0 auto;max-width:100%}
-.entry div:has(>.taskCode)>small{order:1;flex-basis:100%}
-.entry .taskCode{font-size:11px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
-.entry .taskPlace{display:block;order:1;flex-basis:100%;min-width:0;white-space:break-spaces;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
+.entry[data-session] small{display:flex;min-height:1lh}
+.entry :is(.taskInfo,.taskPlace,.taskCode){overflow:hidden;text-overflow:ellipsis}
+.entry .taskWhen,.entry .taskCode{flex:none}
+.entry .taskCode{max-width:65%;margin-inline-end:6px}
+.entry .taskPlace:has(+.taskInfo:not(:empty)){margin-inline-end:6px}
+.entry .taskPlace+.taskInfo{flex-shrink:3}
+/* Creation is the distinguishing label. Only show the separate update clock
+   when the whole clock fits beside it, including at enlarged text sizes. */
+.entry .hasOrigin:has(>.taskInfo:first-child){flex-wrap:wrap;align-content:flex-start;max-height:1lh}
+.entry .hasOrigin .taskWhen{margin-inline-start:auto;padding-inline-start:8px}
+.entry .hasOrigin .taskInfo:not(:first-child){flex-shrink:1}
+.entry .hasOrigin .taskInfo:not(:first-child)+.taskWhen{display:none}
 .historyPanel .log{gap:9px;padding:9px 8px;margin:0;border-radius:12px;align-items:center}
 .historyPanel .log .badge{width:27px;height:27px;border-radius:9px}
 .historyPanel .log .badge svg{width:15px;height:15px}

@@ -147,7 +147,7 @@ async def protocol(b, link):
         await local("shutdown", error="DENIED")
         about = await local("about")
         assert about["network"]=="direct" and about["version"].startswith("v") and about["platform"]
-        assert {"check_update","engine_check"} <= (await local("actions")).keys()
+        assert {"check_update","engine_check","reveal_file"} <= (await local("actions")).keys()
         for op in ("check_update","engine_check"):
             await local(op,error="BAD_FIELD",url="https://example.invalid/")
         assert {"codex","claude","antigravity"} == (await local("engine_check")).keys()
@@ -202,6 +202,7 @@ async def protocol(b, link):
             await phone.call(op,error="DENIED")
         path = "records.txt"
         (b.project/path).write_bytes(b"\x1e" * (1 << 20))
+        await phone.call("reveal_file",path=path,error="DENIED")
         for call in (local, phone.call):
             await call("read_file",path=path,error="FRAME_TOO_LARGE")
             page = await call("file_chunk",path=path)
@@ -481,6 +482,7 @@ async def codex_receipts(b, _link):
     folder = b.project/".codex"/"app-server-control"
     folder.mkdir(parents=True,exist_ok=True)
     thread = dict(id="20000000-0000-4000-8000-000000000001",cwd=str(b.project),source="cli",
+                  createdAt=1767312000,forkedFromId="20000000-0000-4000-8000-000000000002",
                   historyMode="paginated",preview="long",status={"type":"idle"})
     entries = [dict(turnId="old",startedAtMs=1720000000000,
                     item=dict(type="agentMessage",id=str(n),text=str(n))) for n in reversed(range(151))]
@@ -592,6 +594,7 @@ async def codex_receipts(b, _link):
         report=await b.call("quota","codex")
         assert report["source"]=="shared" and report["windows"][0]["remaining"]==64 and not (b.project/"quota-reads").exists()
         row, = await b.call("list")
+        assert row["thread_origin"]==dict(forked=True,created_at=1767312000000)
         latest="completed"
         # A shared daemon has its own cwd. Resolve the target provider without
         # disclosing project settings or changing an existing session.

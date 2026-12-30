@@ -278,6 +278,7 @@ struct State {
     name: Option<String>,
     // A resumed or newly materialized session stays bound to its verified source.
     origin: Option<Arc<library::Origin>>,
+    server_origin: Option<ThreadOrigin>,
     pending_names: Vec<String>,
     unbound_turn: Option<String>,
     settings: Value,
@@ -364,6 +365,7 @@ impl Task {
                 turn_commands: None,
                 name: None,
                 origin: None,
+                server_origin: None,
                 pending_names: Vec::new(),
                 unbound_turn: None,
                 native: None,
@@ -558,6 +560,11 @@ impl Task {
             managed: true,
             project: None,
             title: s.name.clone(),
+            thread_origin: s
+                .origin
+                .as_ref()
+                .and_then(|o| o.thread_origin())
+                .or(s.server_origin),
             reply_at: s.events.reply_at,
             turn_started_at: (state == "active").then_some(s.events.turn_started_at),
             updated: s
@@ -841,10 +848,12 @@ impl Task {
             );
         }
         if matches!(options.purpose, Opening::Turn) {
-            if native.is_none()
-                && let Some(name) = t["name"].as_str().and_then(codex::thread_name)
-            {
-                self.state.lock().await.name = Some(name);
+            if native.is_none() {
+                let mut state = self.state.lock().await;
+                state.server_origin = codex::thread_origin(t);
+                if let Some(name) = t["name"].as_str().and_then(codex::thread_name) {
+                    state.name = Some(name);
+                }
             }
             self.live.settings(&result);
         }

@@ -29,6 +29,36 @@ use windows_sys::Win32::{
 pub fn home() -> OsString {
     std::env::var_os("USERPROFILE").expect("USERPROFILE")
 }
+
+pub async fn reveal_file(file: PathBuf) -> Result<()> {
+    use windows_sys::Win32::{
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
+    };
+    tokio::task::spawn_blocking(move || {
+        let path = wide(file.as_os_str());
+        // With a zero item count the absolute PIDL identifies the file to
+        // select in its parent. No Explorer command line or file association.
+        unsafe {
+            ensure!(
+                CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) >= 0,
+                "COM_INIT"
+            );
+            let item = ILCreateFromPathW(path.as_ptr());
+            let ok = if item.is_null() {
+                false
+            } else {
+                let result = SHOpenFolderAndSelectItems(item, 0, null(), 0);
+                ILFree(item);
+                result >= 0
+            };
+            CoUninitialize();
+            ensure!(ok, "FILE_MANAGER_UNAVAILABLE");
+        }
+        Ok(())
+    })
+    .await?
+}
 pub fn default_state() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
