@@ -4010,7 +4010,7 @@ function engineSettings(){
       }
       if(!report.items.length)wsl.textContent="未发现可检查的 WSL 发行版。";
       if(report.partial)wsl.append(el("p","仅检查前 8 个发行版。"));
-      if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","请在对应发行版内启动 Bridge，使用 Linux 项目路径。"));
+      if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","这里只列出候选程序。请在对应发行版内启动 Bridge，重新检测后使用 Linux 项目路径。"));
     }catch(e){wsl.textContent=failure(e);}
     // A reopened page can share this request. Don't move its reader or
     // a user who has tabbed back to the installation results.
@@ -4852,6 +4852,7 @@ function applyScope(data,full=false,request=++scopeRead){
   const staleRoots=catalog?.files&&catalog.file_policy?.revision!==data.file_policy?.revision&&
     $("modal").open&&!!$("modal").querySelector(".filePane[data-locations]");
   const lostDecide=mobile&&!data.decide&&(previous?.decide||snapshot?.pending?.length);
+  if(full&&data.installations)quota.recheckInstallations(data.installations,catalog?.installations);
   catalog=full||replaced?data:{...catalog,...data};
   if(mobile)historyCache.scope(data);
   if(!catalog.files)delete catalog.file_policy;
@@ -5244,7 +5245,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         text+=(text?"。":"")+"未读到 Codex 模型列表"+(unavailable?"。":"，可使用引擎默认值。");
       }
       if(issue||info&&!info.selected){
-        const available=Object.keys(options).filter(key=>key!==h.value&&installed?.[key]?.selected);
+        const available=Object.keys(options).filter(key=>key!==h.value&&installed?.[key]?.selected&&!installationErrors.has(key));
         if(available.length)text+=" 也可切换到 "+available.map(key=>names[key]).join("、")+"。";
       }
       if(text){
@@ -5272,7 +5273,6 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             modelErrors.delete(h.value);
             // An older ACP process may still advertise a rejected choice.
             if(h.value!=="antigravity")rejectedChoices.delete(modelScope());
-            quota.recheckInstallations();
             syncModels();
             checkConflict(latest);
           }catch(e){if(open())throw e;}
@@ -5360,13 +5360,15 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             markInvalid(null);$("dialogError").textContent="";
           }
           // Installation is machine-wide. Only the model list is project-specific.
-          if(result.installations?.codex){
-            if(json(installed?.codex)!==json(result.installations.codex))invalidateTaskCatalog();
-            installed={...installed,codex:result.installations.codex};
-            installationErrors.delete("codex");
+          if(result.installations){
+            const keys=Object.keys(result.installations);
+            if(keys.some(key=>json(installed?.[key])!==json(result.installations[key])))invalidateTaskCatalog();
+            quota.recheckInstallations(result.installations,installed);
+            installed={...installed,...result.installations};
+            for(const key of keys)if(force||key==="codex")installationErrors.delete(key);
           }
           if(force){
-            quota.recheckInstallations();modelErrors.delete("codex");
+            modelErrors.delete("codex");
             rejectedChoices.delete(modelScope());
           }
         }catch(err){
@@ -5573,11 +5575,25 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     return latest=>{
       if(!open()||form.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
       checkConflict(latest);
-      if(latest===data||json([data.harnesses,installed])===json([latest.harnesses,latest.installations]))return;
+      if(latest===data)return;
       // Keep the base catalog fresh without touching another project's
       // current choices or cancelling its own in-flight discovery.
+      const installsChanged=json(installed)!==json(latest.installations);
+      const codexChanged=installed?.codex?.selected!==latest.installations?.codex?.selected;
       data=latest;installed=data.installations;
-      if(!differentProject()&&!probe)syncModels();
+      if(codexChanged)scoped=null;
+      if(probe)return;
+      // An open picker owns its rows. Another engine's update must not
+      // invalidate the next tap, even if the response contains fresh arrays.
+      const modelsChanged=differentProject()?codexChanged:json(options[h.value])!==json(data.harnesses[h.value]);
+      if(!modelsChanged){
+        if(installsChanged)showAvailability();
+        return;
+      }
+      const choosing=trigger.matches('[aria-expanded="true"]');
+      if(choosing)pickers.close();
+      syncModels();
+      if(choosing&&!document.hidden)(trigger.disabled?title:trigger).focus();
     };
   }
 }

@@ -28,7 +28,10 @@ impl Slot {
         if self.recheck.swap(false, Ordering::Relaxed)
             && let Some((_, view)) = sample.as_ref()
             && (view["live_error"].is_string()
-                || matches!(view["status"].as_str(), Some("missing" | "unavailable")))
+                || matches!(
+                    view["status"].as_str(),
+                    Some("missing" | "unavailable" | "sign_in" | "no_plan")
+                ))
         {
             *sample = None;
         }

@@ -1511,7 +1511,12 @@ async def main(root):
         async with Bridge(env,root,root/"quota-state") as b:
             report=await b.call("quota","codex")
             assert report["status"]==status and "not-public" not in str(report),report
-    auth.unlink()
+            auth.unlink()
+            # Logging in or switching to a subscription and explicitly
+            # checking again must not keep the old account prompt.
+            await b.call("action",stdin=b'{"op":"engine_check"}')
+            recovered=await b.call("quota","codex")
+            assert recovered["status"]=="ok" and recovered["source"]=="standalone",recovered
     print("PASS QUOTA01")
     async with Bridge(env,root,state,("--network","direct")) as b:
         # Quota and the write path use independent commands. A successful

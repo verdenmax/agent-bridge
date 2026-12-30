@@ -843,6 +843,21 @@ async def check_editor_reconnect(page):
     }""")
 
 
+@asynccontextmanager
+async def hold_background_catalog(page):
+    release=asyncio.Event()
+    async def hold_catalog(route):
+        if route.request.post_data_json=={"op":"catalog"}:await release.wait()
+        await route.fallback()
+    await page.route("**/rpc",hold_catalog)
+    try:
+        await page.evaluate("catalogAt=performance.now()-31000")
+        yield
+    finally:
+        release.set()
+        await page.unroute("**/rpc",hold_catalog)
+
+
 async def check_project_models(b,link,browser):
     # Two valid project directories expose disjoint Codex model lists.
     other=b.project/"other  project "
@@ -856,6 +871,8 @@ async def check_project_models(b,link,browser):
         ("event_msg",dict(type="user_message",message="跨项目续聊")),
         ("turn_context",dict(model="gpt-5.7",effort="high"))]))
     await b.call("create","--id","register-other","--project",str(other))
+    agy=b.project/"bin"/"agy"
+    uninstalled=agy.rename(b.project/"pending-agy")
     page=await browser.new_page()
     requests=[]
     def capture(request):
@@ -867,17 +884,31 @@ async def check_project_models(b,link,browser):
     try:
         await page.goto(link)
         await page.wait_for_function("()=>online&&catalog?.workspace&&current")
+        # A newly installed CLI should clear its own failed quota even when
+        # the next discovery is a normal catalog, not a settings scan.
+        card=page.locator('.quotaList [data-harness="antigravity"]')
+        await page.locator("aside .quotaRing").click()
+        await expect(card).to_contain_text("未安装")
+        await page.locator("#close").click()
+        uninstalled.rename(agy)
+        await page.evaluate("loadCatalog()")
+        await page.locator("aside .quotaRing").click()
+        await expect(card).to_contain_text("剩余 61%")
+        await page.locator("#close").click()
         # A deferred model read must not hide why the engine cannot start.
         await page.evaluate("""()=>{
           catalog.installations.codex={status:'not_found',sources:[],platform:'unix'};
           catalog.installations.antigravity={status:'found',sources:['path'],selected:'path',platform:'unix'};
         }""")
-        await page.locator("#new").click()
-        await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
-        await expect(page.locator(".installHint")).to_contain_text("Antigravity")
-        await expect(page.locator("#harness")).to_be_visible()
+        async with hold_background_catalog(page):
+            await page.locator("#new").click()
+            await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
+            await expect(page.locator(".installHint")).to_contain_text("Antigravity")
+            await expect(page.locator("#harness")).to_be_visible()
+        # The newly found CLI must supply this project's models, not the host's.
+        await expect(page.locator("#taskModel option").nth(1)).to_have_attribute("value","gpt-5.7")
+        await expect(page.locator("#startTask")).to_be_enabled()
         await page.locator("#close").click()
-        await page.evaluate("loadCatalog()")
         # Opening a log must not probe its CLI or borrow the startup project's models.
         requests.clear()
         await page.locator("#recent").get_by_text("跨项目续聊",exact=True).click()
@@ -905,6 +936,7 @@ async def check_project_models(b,link,browser):
         await expect(page.locator("#effort")).to_have_value("xhigh")
         await expect(page.locator("#send")).to_be_enabled()
         await expect(page.locator("#text")).to_have_value("保留草稿")
+        await page.evaluate('catalog.installations.antigravity={status:"not_found",sources:[],platform:"unix"}')
         await page.locator("#new").click()
         project,model,go=map(page.locator,("#taskProject","#taskModel","#startTask"))
         await expect(project).to_have_value(str(other))
@@ -944,6 +976,11 @@ async def check_project_models(b,link,browser):
         finally:
             release.set()
             await page.unroute_all(behavior="wait")
+        # Project-specific models arrive with a computer-wide installation report.
+        await expect(page.locator("#taskPicker")).to_be_visible()
+        await page.locator("#harness").select_option("antigravity")
+        await expect(go).to_be_enabled()
+        await page.locator("#harness").select_option("codex")
         await page.locator("#taskPicker").click()
         await page.locator('[data-model="gpt-5.7"]').click()
         await page.locator("#effortRange").press("End")
@@ -1039,6 +1076,28 @@ async def check_default_save(pc):
     await pc.locator("#harness").select_option("codex")
     await pc.locator("#startTask").click()
     await expect(pc.locator("#modal")).to_be_hidden()
+
+
+async def check_picker_refresh(page):
+    # Open the warm Codex picker before the background catalog removes a model.
+    for changed in ("claude","codex"):
+        async with hold_background_catalog(page):
+            await page.evaluate("key=>catalog.harnesses[key].push({id:'retired'})",changed)
+            await page.locator("#new").click()
+            await page.locator(".taskOptions summary").click()
+            await page.locator("#taskPicker").click()
+            item=page.locator('#choicePanel [data-model="gpt-5.5"]')
+            await item.focus()
+        await page.wait_for_function("key=>!catalog.harnesses[key].some(m=>m.id==='retired')",arg=changed)
+        if changed=="codex":
+            await expect(page.locator("#choicePanel")).to_be_hidden()
+            await expect(page.locator("#taskPicker")).to_be_focused()
+        else:
+            await expect(item).to_be_focused()
+            await item.click()
+            await expect(page.locator("#taskModel")).to_have_value("gpt-5.5")
+            await page.keyboard.press("Escape")
+        await page.locator("#close").click()
 
 
 async def check_creation_recovery(page):
@@ -4850,7 +4909,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             result=await route.fetch()
             body=await result.json()
             # Installation is confirmed before the probe can list any models.
-            body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"])}
+            body["data"]["installations"]={"codex":dict(status="found",selected="npm",sources=["npm"]),
+                                           "claude":dict(status="found",selected="native",sources=["native"]),
+                                           "antigravity":dict(status="not_found",sources=[])}
             if missing:
                 body["data"]["harnesses"]["codex"]=[]
             await route.fulfill(response=result,json=body)
@@ -4920,6 +4981,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#startTask").press("Enter")
         await expect(pc.locator(".installHint")).to_contain_text("没有找到可用的 Codex CLI")
         await expect(pc.locator("#startTask")).to_be_disabled()
+        await pc.locator("#harness").select_option("antigravity")
+        await expect(pc.locator(".installHint")).to_contain_text("也可切换到 Claude Code。")
         await pc.locator("#harness").select_option("claude")
         await expect(pc.locator("#modal")).not_to_contain_text("Codex CLI")
         await expect(pc.locator("#startTask")).to_be_enabled()
@@ -5005,6 +5068,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.unroute("**/rpc",engine_check)
         await pc.evaluate("delete about.windows; delete catalog.installations")
         await check_default_save(pc)
+        await check_picker_refresh(pc)
         await check_creation_recovery(pc)
         # Zooming out can replace the drawer while its child dialog stays open.
         size=pc.viewport_size
@@ -7623,13 +7687,15 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if(!finish||!document.querySelector(".quotaList").textContent.includes("剩余 43%"))
                   throw Error("quota heartbeat did not retain its card");
                 // A detection completed while the old quota lookup was in flight.
-                // A late missing result must trigger exactly one replacement.
-                const pending=finish;
-                quota.recheckInstallations();
-                if(finish!==pending)throw Error("overlapping quota lookup");
-                pending({status:"missing"});
-                await new Promise(requestAnimationFrame);
-                if(finish===pending)throw Error("stale quota result after detection");
+                // Return to the same dialog after installation, login or switching plans.
+                for(const status of ["missing","sign_in","no_plan"]){
+                  const pending=finish;
+                  quota.recheckInstallations();
+                  if(finish!==pending)throw Error("overlapping quota lookup");
+                  pending({status});
+                  await new Promise(requestAnimationFrame);
+                  if(finish===pending)throw Error("stale quota result after detection: "+status);
+                }
                 const weekly={label:"每周限额",remaining:41};
                 const sample={status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000};
                 finish({...sample,windows:[{label:"5 小时限额",remaining:0,resets:sample.checked+5},weekly]});

@@ -21,6 +21,7 @@ const quota=(()=>{
     return windows.length||data.unlimited||Number.isFinite(data.credits)?{...data,windows}:null;
   }
   const hasReading=data=>data?.status==="ok"||data?.status==="limited";
+  const recheckable=data=>data.live_error||["missing","unavailable","sign_in","no_plan"].includes(data.status);
   const lastReading=data=>hasReading(data)&&!data.stale?{...data,stale:true}:data;
   function fetchQuota(harness,verified=false){
     const old=cache.get(harness);
@@ -46,7 +47,7 @@ const quota=(()=>{
       if(data.status==="offline"&&hasReading(next.view))data=lastReading(usable(next.view,now))||data;
       // Reopening a second viewer must not start a fresh 45s lease for
       // a cached host failure. Leave a floor for clock skew.
-      if((data.live_error||["missing","unavailable"].includes(data.status))&&data.checked)
+      if(recheckable(data)&&data.checked)
         next.until=Math.min(next.until,Math.max(now+5000,(data.checked+46)*1000));
       // A response can cross the reset while in transit. Check again on the next heartbeat.
       for(const w of data.windows||[])if(w.resets)next.until=Math.min(next.until,w.resets*1000);
@@ -227,16 +228,21 @@ const quota=(()=>{
       if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dismiss();
     });
   }
-  function recheckInstallations(){
+  function recheckInstallations(installed,previous){
     // A read begun before detection may finish afterwards. Only retire
     // that exact failed read, without overlapping it or dropping a good one.
-    for(const [key,entry] of cache)entry.promise.then(data=>{
-      if(cache.get(key)!==entry||(!data.live_error&&!["missing","unavailable"].includes(data.status)))return;
-      cache.delete(key);
-      const row=visibleCard(key);
-      if(row&&allowed())update(row);
-      else if(key===selected())sync();
-    });
+    for(const [key,entry] of cache){
+      // An explicit owner scan covers all failed reads. An ordinary catalog
+      // only invalidates a failure for a CLI that has just become available.
+      if(installed&&(!previous?.[key]||previous[key].selected||!installed[key]?.selected))continue;
+      entry.promise.then(data=>{
+        if(cache.get(key)!==entry||!recheckable(data))return;
+        cache.delete(key);
+        const row=visibleCard(key);
+        if(row&&allowed())update(row);
+        else if(key===selected())sync();
+      });
+    }
   }
   return {init,sync,tick,reconnect,recheckInstallations,reset:()=>{cache.clear();paint(null);}};
 })();
