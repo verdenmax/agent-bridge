@@ -1321,8 +1321,9 @@ const messageFiles=(()=>{
     // Reserve the canvas before the first frame. A name or MIME hint only
     // affects layout. Rendering still requires an authorized, inspected file.
     const hint=f.mime||f.local?.type;
+    const officePages=f.path&&!f.local&&!f.saved&&catalog?.file_policy?.office_pdf&&officePreview.supported.test(f.name);
     viewer.classList.toggle("pageReader",intent==="preview"&&!overLimit(f.size)&&
-      (filePreview.imageName.test(f.name)||imageType.test(hint)||/\.pdf$/i.test(f.name)||hint==="application/pdf"));
+      (officePages||filePreview.imageName.test(f.name)||imageType.test(hint)||/\.pdf$/i.test(f.name)||hint==="application/pdf"));
     status.classList.add("reading");
     $("fileTitle").textContent=f.name;body.append(status);presentDialog(viewer);
     // WebKit's keyboard navigation can still reach a dialog beneath a modal.
@@ -1529,7 +1530,7 @@ const messageFiles=(()=>{
       }
       const {mime,text}=kind;
       status.classList.remove("reading");
-      viewer.classList.toggle("pageReader",imageType.test(mime)||mime==="application/pdf");
+      viewer.classList.toggle("pageReader",officePages||imageType.test(mime)||mime==="application/pdf");
       let archive;
       if(!parent&&mime==="application/zip"){
         const input=blob?byteSource({local:blob,name:f.name}):source;
