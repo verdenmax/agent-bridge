@@ -53,17 +53,19 @@ async def touch_targets(page,selector):
     """Check actual hit boxes, independently of the size of their glyphs."""
     # A sliding dialog translates both edges independently at fractional
     # pixels. Measure its final target, keeping the full 48px minimum.
-    sizes=await page.locator(selector).evaluate_all("""async nodes=>{
+    await page.locator(selector).evaluate_all("""async nodes=>{
       const dialogs=new Set(nodes.map(n=>n.closest("dialog")).filter(Boolean));
       const moves=[...dialogs].flatMap(d=>d.getAnimations()).filter(a=>
         a.playState==="running"&&Number.isFinite(a.effect.getComputedTiming().endTime));
       await Promise.allSettled(moves.map(a=>a.finished));
-      return nodes.map(n=>{
-        const r=n.getBoundingClientRect();
-        return [n.ariaLabel||n.textContent.slice(0,16),r.width,r.height];
-      });
     }""")
-    assert sizes and all(w>=48 and h>=48 for _,w,h in sizes),sizes
+    # Re-resolve after the transition in case a host refresh replaced a row.
+    sizes=await page.locator(selector).evaluate_all("""nodes=>nodes.map(n=>{
+      const r=n.getBoundingClientRect(),s=getComputedStyle(n);
+      return [n.ariaLabel||n.textContent.slice(0,16),r.width,r.height,n.isConnected,
+              s.minWidth,s.minHeight,s.fontSize,n===document.activeElement];
+    })""")
+    assert sizes and all(w>=48 and h>=48 and live for _,w,h,live,*_ in sizes),(selector,sizes)
 
 
 class Device:
@@ -1295,7 +1297,15 @@ class Device:
             retry=page.locator(".taskReceipt button")
             await expect(retry).to_have_text("重新读取")
             await expect(retry).to_be_focused()
-            await touch_targets(page,".taskReceipt button")
+            size=page.viewport_size
+            try:
+                await touch_targets(page,".taskReceipt button")
+                await page.set_viewport_size({**size,"width":320})
+                await touch_targets(page,".taskReceipt button")
+                await expect(retry).to_be_focused()
+                await expect(retry).to_be_in_viewport()
+            finally:
+                await page.set_viewport_size(size)
         finally:
             self.stale_defaults=False
         await expect(page.locator("#harness")).to_have_value("claude")

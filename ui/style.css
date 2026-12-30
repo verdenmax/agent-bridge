@@ -1208,7 +1208,7 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 .mobile #modal :is(input.rename,#projectPath,textarea){font-size:16px}
 .mobile #modal :is(.rename,#projectPath){min-height:50px;padding:12px;background:var(--bg);border-color:var(--line)}
 .mobile #choicePanel .choiceRow:disabled{opacity:.76}
-.mobile #modal :is(.installHint,.defaultWarning,.taskReceipt) button{min-height:48px}
+.mobile #modal :is(.installHint,.defaultWarning,.taskReceipt) button{min-width:48px;min-height:48px}
 .mobile #modal .taskPicker{min-height:48px;font-size:16px}
 .mobile #modal #taskProjectButton{max-width:calc(100% - 2em - 12px)}
 .taskDestination{display:flex;align-items:center;gap:8px;margin-top:16px}
