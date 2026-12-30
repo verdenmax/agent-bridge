@@ -761,8 +761,21 @@ async def managed_controls(b,model,key):
 
 
 async def shared_review(b,model,key):
+    async def wait_idle(action):
+        # thread/turns/list can finish before thread/read reports idle.
+        # Wait for the live session before submitting each command once.
+        async with asyncio.timeout(8):
+            while True:
+                row=next(r for r in await b.call("list") if r["session"]==key)
+                if row["state"]=="idle":
+                    assert action in row["actions"],action
+                    return
+                assert row["state"]=="active",(action,row["state"])
+                await asyncio.sleep(.05)
+
     # 0.177.4 can keep resume active even after the review has finished.
     for interrupt in (False,True):
+        await wait_idle("review")
         previous=(await b.call("history",key))["last_turn"]["id"]
         n=len(model.inputs)+1
         model.review_at.add(n)
@@ -770,7 +783,8 @@ async def shared_review(b,model,key):
         try:
             op=("control",key,"review","--id",f"shared-review-{n}")
             receipt=await b.call(*op)
-            assert receipt["state"]=="accepted" and await b.call(*op)==receipt
+            assert receipt["state"]=="accepted",(n,receipt["state"],receipt.get("detail"))
+            assert await b.call(*op)==receipt,("review replay",n)
             await asyncio.wait_for(model.started[n].wait(),8)
             running=await b.until(key,lambda s:s["active_turn"])
             blocked=await b.call("send",key,"STALEINPUT","--id",f"during-review-{n}")
@@ -790,10 +804,13 @@ async def shared_review(b,model,key):
             await b.until(key,finished)
         finally:
             model.release[n].set()
+        await wait_idle("send")
         op=("send",key,"FROMQUEUE","--id",f"after-review-{n}")
         sent=await b.call(*op)
-        assert sent["state"]=="accepted" and await b.call(*op)==sent,sent
-        await b.until(key,lambda s:not s["active_turn"] and f"MOCKREPLY{n+1}" in str(s))
+        assert sent["state"]=="accepted",(n,sent["state"],sent.get("detail"))
+        assert await b.call(*op)==sent,("send replay",n)
+        await b.until(key,lambda s:not s["active_turn"] and f"MOCKREPLY{n+1}" in str(s)
+                      and s.get("last_turn")=={"id":sent["detail"],"status":"completed"})
         assert len(model.inputs)==n+1 and model.inputs[-1][-1]=="FROMQUEUE"
 
 
