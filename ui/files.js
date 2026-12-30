@@ -650,9 +650,9 @@ const messageFiles=(()=>{
     }else title.textContent=name;
     return title;
   }
-  // A cached download can finish before the second click. Scope the
-  // guard to this one control and keep keyboard activation independent.
-  function guardDownload(control){
+  // A download or folder request can finish before the second click.
+  // Keep the guard local to this control and allow keyboard activation.
+  function guardFileAction(control){
     if(mobile)return;
     let last;
     control.addEventListener("click",event=>{
@@ -686,7 +686,7 @@ const messageFiles=(()=>{
     if(f.path)syncReference(b,f);
     if(!draft){
       const save=button("","fileSave",()=>open(f,"save"));
-      guardDownload(save);
+      guardFileAction(save);
       save.title=filePreview.saveLabel()+" "+target;save.setAttribute("aria-label",save.title);
       if(f.path){
         save.classList.add("projectSave");
@@ -1272,11 +1272,13 @@ const messageFiles=(()=>{
       },{keepFocus:true}));
       if(canReveal(f)){
         let clearError;
-        actions.append(button(revealLabel,"border",async()=>{
+        const revealButton=button(revealLabel,"border",async()=>{
           if(!live())return;
           clearError?.();
           try{await reveal(f);}catch(e){if(live())clearError=report(failure(e));}
-        },{keepFocus:true}));
+        },{keepFocus:true});
+        guardFileAction(revealButton);
+        actions.append(revealButton);
       }
     }
     async function render(){
@@ -1411,7 +1413,7 @@ const messageFiles=(()=>{
       }
       const downloadButton=exportButton("save",filePreview.saveLabel(),async progress=>
         save(await original(progress),f.name,live,progress));
-      guardDownload(downloadButton);
+      guardFileAction(downloadButton);
       let share;
       if(f.path){
         const image=view.querySelector(".fileCanvas img");

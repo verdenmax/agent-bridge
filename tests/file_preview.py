@@ -179,23 +179,27 @@ async def reply_file_limits(page,project):
             if phone:
                 await expect(reveal).to_have_count(0)
             else:
-                # Substitute only desktop dispatch. A failed launch leaves the
-                # preview in place and must never retry or transfer the file.
+                # A fast desktop dispatch can finish before the second click.
+                # An intentional keyboard retry still receives its own result.
                 trace=await page.evaluate_handle("""()=>{
                   const send=rpc,calls=[];
                   rpc=async(op,args)=>{
                     if(op!=="reveal_file")return send(op,args);
-                    calls.push(args);throw Error("FILE_MANAGER_UNAVAILABLE");
+                    calls.push(args);
+                    if(calls.length===1)return {requested:true};
+                    throw Error("FILE_MANAGER_UNAVAILABLE");
                   };
                   return ()=>{rpc=send;return calls;};
                 }""")
                 try:
-                    await reveal.click()
+                    await reveal.dblclick(delay=90)
+                    await expect(viewer).not_to_contain_text("无法打开文件管理器")
+                    await reveal.press("Enter")
                     await expect(viewer).to_contain_text("无法打开文件管理器")
                 finally:
                     calls=await trace.evaluate("finish=>finish()")
                     await trace.dispose()
-                assert calls==[dict(path=path,session=await page.evaluate("current.session"))],calls
+                assert calls==[dict(path=path,session=await page.evaluate("current.session"))]*2,calls
             await page.locator("#fileClose").click()
             other.unlink()
             await row.locator(".fileLink").last.click()
