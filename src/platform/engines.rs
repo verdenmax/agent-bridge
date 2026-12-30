@@ -23,7 +23,6 @@ pub(super) const USER_BINS: &[&str] = &[
     ".bun/bin",
     ".yarn/bin",
     ".cargo/bin",
-    ".nvm/current/bin",
 ];
 
 // Claude Code's npm tarball ships a text placeholder at this exact location.

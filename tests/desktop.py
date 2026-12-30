@@ -1543,7 +1543,11 @@ async def installation_paths(root):
         assert (await b.call("probe"))["managed"]
         other=node.parents[1]/"v24.0.0/bin"
         other.mkdir(parents=True)
-        (other/"node").symlink_to(sys.executable)
+        # A partial install without an executable interpreter is not a choice.
+        (other/"node").write_text("#!/bin/sh\nexit 75\n")
+        (other/"node").chmod(0o600)
+        assert (await scan(b))["antigravity"]["path"]==str(agy)
+        (other/"node").chmod(0o700)
         assert (await scan(b))["antigravity"]["status"]=="not_found"
         # The selected version's interpreter must beat an older system Node.
         (tools/"node").symlink_to(custom/"claude")
@@ -1579,6 +1583,13 @@ async def installation_paths(root):
     async with Bridge(env,root,root/"state",serve_flags=("--agy",".nvm/current/bin/agy")) as b:
         result=await b.call("create","--harness","antigravity","--project",str(custom),"--id","other-project")
         assert result["project"]==str(custom),result
+    # An active nvm installation takes precedence over an old current link.
+    (other/"agy").symlink_to(custom/"claude")
+    (root/".nvm/current").unlink()
+    (root/".nvm/current").symlink_to(other.parent)
+    async with Bridge(dict(env,NVM_BIN=str(node)),root,root/"state") as b:
+        assert (await scan(b))["antigravity"]["path"]==str(agy)
+        assert (await b.call("probe"))["managed"]
     env.update(BRIDGE_CODEX_EXE=str(custom/"claude"),
                BRIDGE_CLAUDE_EXE="relative/claude",BRIDGE_AGY_EXE=str(root/"missing"))
     async with Bridge(env,root,root/"state") as b:

@@ -161,7 +161,7 @@ fn wsl_inventory_script() -> String {
         .join(" ");
     format!(
         r#"for c in codex claude agy; do
- for d in {bins} "$HOME/.nvm/versions/node/"*/bin /usr/local/bin /usr/bin /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin /snap/bin; do
+ for d in {bins} "$HOME/.nvm/current/bin" "$HOME/.nvm/versions/node/"*/bin /usr/local/bin /usr/bin /opt/homebrew/bin /home/linuxbrew/.linuxbrew/bin /snap/bin; do
   if [ -f "$d/$c" ] && [ -x "$d/$c" ]; then printf '%s\n' "$c"; break; fi
  done
 done"#

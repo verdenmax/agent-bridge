@@ -72,6 +72,14 @@ fn search_dirs() -> Vec<PathBuf> {
     for suffix in engines::USER_BINS {
         add(home.join(suffix));
     }
+    // The active version can differ from a stale 'current' symlink. A
+    // custom nvm tree replaces the default one, never the inherited PATH.
+    if let Some(bin) = engines::absolute_dir("NVM_BIN") {
+        add(bin);
+    }
+    if let Some(root) = node_home() {
+        add(root.join("current/bin"));
+    }
     for key in [
         "npm_config_prefix",
         "NPM_CONFIG_PREFIX",
@@ -86,12 +94,6 @@ fn search_dirs() -> Vec<PathBuf> {
     if let Some(root) = engines::absolute_dir("PNPM_HOME") {
         add(root.join("bin"));
         add(root);
-    }
-    if let Some(bin) = engines::absolute_dir("NVM_BIN") {
-        add(bin);
-    }
-    if let Some(root) = engines::absolute_dir("NVM_DIR") {
-        add(root.join("current/bin"));
     }
     #[cfg(target_os = "macos")]
     {
@@ -115,10 +117,19 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn node_versions() -> Option<PathBuf> {
+fn node_home() -> Option<PathBuf> {
     let root =
         engines::absolute_dir("NVM_DIR").unwrap_or_else(|| PathBuf::from(home()).join(".nvm"));
-    root.is_absolute().then(|| root.join("versions/node"))
+    root.is_absolute().then_some(root)
+}
+
+fn node_versions() -> Option<PathBuf> {
+    Some(node_home()?.join("versions/node"))
+}
+
+fn usable_node(bin: &Path) -> bool {
+    let node = bin.join("node");
+    node.is_file() && rustix::fs::access(&node, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 fn node_version(name: &std::ffi::OsStr) -> bool {
@@ -153,7 +164,7 @@ fn launcher_bin(program: &Path) -> Option<PathBuf> {
         return None;
     }
     let bin = root.join(name).join("bin");
-    bin.join("node").is_file().then_some(bin)
+    usable_node(&bin).then_some(bin)
 }
 
 pub fn engine_path(program: Option<&Path>) -> OsString {
@@ -185,7 +196,7 @@ fn single_node_bin() -> Option<PathBuf> {
             continue;
         }
         let bin = entry.path().join("bin");
-        if bin.join("node").is_file() {
+        if usable_node(&bin) {
             if only.is_some() {
                 return None;
             }
