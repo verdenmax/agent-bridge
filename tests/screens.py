@@ -1103,18 +1103,18 @@ async def check_picker_refresh(page):
 async def check_creation_recovery(page):
     # A rejection learned after closing the editor must still require detection.
     created,checked=[],[]
-    rejection="HARNESS_UNAVAILABLE"
-    async def refuse(route):
+    result=dict(state="rejected",detail="HARNESS_UNAVAILABLE")
+    async def interrupted(route):
         req=route.request.post_data_json
         if req["op"]=="create":
             created.append(req["id"])
             data=dict(state="unknown",detail="TIMEOUT")
         elif req["op"]=="status" and req["id"] in created:
             checked.append(req["id"])
-            data=dict(state="rejected",detail=rejection)
+            data=result
         else:return await route.fallback()
         await route.fulfill(json=dict(ok=True,data=data))
-    await page.route("**/rpc",refuse)
+    await page.route("**/rpc",interrupted)
     try:
         await page.locator("#new").click()
         await page.locator(".taskOptions summary").click()
@@ -1146,7 +1146,7 @@ async def check_creation_recovery(page):
         await expect(go).to_be_enabled()
         await expect(page.locator("#taskPicker")).to_have_attribute("title",label)
         # Changing the effort cannot make a rejected model valid.
-        rejection="BAD_MODEL"
+        result=dict(state="rejected",detail="BAD_MODEL")
         await reopen()
         await expect(page.locator("#dialogError")).to_contain_text("没有这个模型")
         await page.locator("#taskPicker").click()
@@ -1162,11 +1162,26 @@ async def check_creation_recovery(page):
         assert len(created)==2 and checked==created
         await page.locator("#close").click()
         await page.locator("#taskCheck").click()
-        await page.get_by_role("button",name="丢弃草稿").click()
-        await page.get_by_role("button",name="确认丢弃").click()
-        await expect(page.locator("#taskCheck")).to_be_hidden()
+        async def discard():
+            await page.get_by_role("button",name="丢弃草稿").click()
+            await page.get_by_role("button",name="确认丢弃").click()
+            await expect(page.locator("#taskCheck")).to_be_hidden()
+        await discard()
+        # The other client closed this new task before the first roster saw it.
+        result=dict(state="accepted",detail="closed-before-check")
+        await page.locator("#new").click()
+        await page.locator("#prompt").fill("断开前的首稿")
+        await go.click()
+        await page.locator(".taskReceipt button").click()
+        await expect(page.locator(".taskReceipt")).to_contain_text("消息尚未发送")
+        await page.locator("#close").click()
+        await page.evaluate("refresh({writerCheck:true})")
+        await page.locator("#taskCheck").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_text("断开前的首稿")
+        assert len(created)==3 and checked==created
+        await discard()
     finally:
-        await page.unroute("**/rpc",refuse)
+        await page.unroute("**/rpc",interrupted)
 
 
 async def check_model_labels(page):
@@ -1213,11 +1228,24 @@ async def check_composer(page):
           const prior={active_turn:"turn",events:[older,{role:"user",position:2,text:"repeat"}]};
           const final={...prior,events:[...prior.events,{...older,position:3}]};
           const part={role:"assistant",id:"native",text:older.text};
+          const first={...part,turn:"turn",message_ref:"one"};
+          const published={...prior,events:[...prior.events,{...older,position:3,message_ref:"one"}]};
           const check=(live,extra=0)=>{
             if($("messages").querySelectorAll(".msg").length!==(live?2:3)+extra||
               $("flow").hidden===live||$("flow").querySelectorAll("pre").length!==Number(live))
               throw Error("missing or duplicated assistant reply");
           };
+          // On initial open the first delta belongs below the still-pending history.
+          snapshot=null;watchError="";
+          await tick(stream,{parts:[first]});
+          if(!$("flow").hidden)throw Error("stream appeared alone above pending history");
+          await tick(watch,{snapshot:prior});check(true);
+          renderFlow([]);snapshot=null;
+          await tick(stream,{parts:[first]});
+          await tick(watch,Error("OFFLINE"));
+          if($("flow").hidden)throw Error("history outage hid available stream");
+          await tick(watch,{snapshot:published});check(false);
+          renderFlow([]);
           for(const streamFirst of [false,true]){
             snapshot=prior;draw(snapshot);
             await tick(stream,{parts:[part]});
@@ -1228,9 +1256,7 @@ async def check_composer(page):
             if(!streamFirst){await tick(stream,{parts:[part]});check(false);}
             await tick(stream,{parts:[]});check(false);
           }
-          const first={...part,turn:"turn",message_ref:"one"};
           const second={...part,turn:"next",message_ref:"two"};
-          const published={...prior,events:[...prior.events,{...older,position:3,message_ref:"one"}]};
           await tick(watch,{snapshot:published});
           await tick(stream,{parts:[first]});check(false);
           // A second turn can reuse the native ID and the exact same text.
@@ -1323,16 +1349,18 @@ async def check_composer(page):
           const lines=Array.from({length:96},(_,i)=>"reading-"+i),plain=lines.join("\\n");
           const reader=$("scroll"),needle="reading-33",selection=getSelection();
           // A short page has no scrollbar until the next reply. A selected
-          // plan or command must stay in view even without a scroll event.
-          for(const live of [false,true]){
-            snapshot={events:live?[]:[{...plan,position:1}],active_turn:"turn"};draw(snapshot);end();
+          // reply, plan or command must stay in view even without a scroll event.
+          // Phones select a message in a separate editor.
+          for(const item of mobile?[plan,output]:[older,plan,output]){
+            const live=item===output;
+            snapshot={events:live?[]:[{...item,position:1}],active_turn:"turn"};draw(snapshot);end();
             if(live)await tick(stream,{parts:[output]});
-            const block=(live?$("flow"):$("messages")).querySelector("pre");
+            const block=(live?$("flow"):$("messages")).querySelector(item===older?".bubble":"pre");
             selection.selectAllChildren(block);
             const longer={...output,text:output.text+plain};
             if(live)await tick(stream,{parts:[longer]});
             else await tick(watch,{snapshot:{events:[...snapshot.events,{...older,position:2,text:plain}]}});
-            if(!visibleWithin(selection.getRangeAt(0),reader)||$("latest").hidden||selection.toString()!==(live?output:plan).text)
+            if(!visibleWithin(selection.getRangeAt(0),reader)||$("latest").hidden||selection.toString()!==item.text)
               throw Error("the first long reply pushed selected output out of view");
             if(live){
               $("latest").click();
@@ -1379,10 +1407,14 @@ async def check_composer(page):
             const block=$("messages").querySelector(".note pre"),position=mark(block);
             if(!$("flow").hidden||!visibleWithin(position,block)||!visibleWithin(position,reader)||
                $("latest").hidden||pick&&selection.toString()!==needle)throw Error("lost the plan being read");
+            const top=block.scrollTop;
+            draw({before:4,events:[snapshot.events.at(-1)]});
+            if(!top||!$("previous").contains(block)||block.scrollTop!==top)
+              throw Error("moving the plan to an earlier page reset its scroll position");
             selection.removeAllRanges();$("latest").click();
             await tick(stream,{parts:[{...output,text:plain}]});
             if(!atTail(reader))throw Error("a plan prevented returning to the latest output");
-            renderFlow([]);
+            renderFlow([]);resetPages();
           }
           const formula="$$"+"x+".repeat(60)+"1$$";
           const equation=lines.map((s,i)=>i%5?s:"### "+s).join("\\n")+"\\n"+formula;
@@ -1675,13 +1707,18 @@ async def check_composer(page):
         {
           const start=calls.length;
           write("保留原编号");response={};await submit("steer");
-          for(const result of [{state:"active"},null,{state:"rejected",detail:"STALE_TURN"}]){
+          const outage=Error(mobile?"DIRECT_FAILED":"OFFLINE");
+          for(const result of [{state:"active"},null,outage,{state:"rejected",detail:"STALE_TURN"}]){
             const query=$("receipt").querySelector("button");
             if(!query||$("text").value||!$("send").disabled)throw Error("malformed receipt allowed a replay");
             response=result;await query.onclick();
             if(calls.at(-1).op!=="status"||calls.at(-1).id!==calls[start].id)throw Error("lost original receipt ID");
+            if(result===outage){
+              const hint=$("receipt").textContent;
+              if(!hint.includes("可能已执行")||hint.includes("未转发消息"))throw Error("query failure implied non-delivery");
+            }
           }
-          if(calls.length!==start+4||$("text").value!=="保留原编号"||$("receipt").querySelector("button"))
+          if(calls.length!==start+5||$("text").value!=="保留原编号"||$("receipt").querySelector("button"))
             throw Error("definite refusal did not retire the lookup");
         }
         // The file menu and the preview can start a new draft directly
@@ -2948,6 +2985,7 @@ async def offline_history(b,link):
     def trace():
         for i in range(170):
             if i==169:
+                yield json.dumps(dict(type="response_item",payload=dict(type="reasoning",summary=[dict(text="Notes for review")])))
                 for part in [dict(type="function_call",name="exec_command",arguments='{"cmd":"pwd"}'),
                              dict(type="function_call_output",output="local tool result")]:
                     yield json.dumps(dict(type="response_item",payload=dict(part,call_id="local")))
@@ -2977,7 +3015,7 @@ async def offline_history(b,link):
     saved=target
     offline=fail_clear=fail_index=fail_copies=False
     offline_quota_reads=0
-    index_gate=None
+    index_gate=denied_offset=startup_clear=None
     first_read=asyncio.Event()
     async def native(raw):
         nonlocal saved,offline_quota_reads
@@ -3003,6 +3041,7 @@ async def offline_history(b,link):
             if fail_index and slot==-1 and v["op"]=="read":
                 return dict(ok=False,error="DEVICE_STORAGE")
             if v["op"]=="clear":
+                if startup_clear:await startup_clear.wait()
                 if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
                 files.clear()
             if v["op"]=="read" and slot>=0:body_reads.append(slot)
@@ -3023,6 +3062,8 @@ async def offline_history(b,link):
             if offline and v["body"]["op"]=="quota":offline_quota_reads+=1
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
+            if op=="library" and denied_offset is not None and v["body"].get("offset")==denied_offset:
+                return dict(ok=False,error="DENIED")
             if op=="library" and index_gate:
                 index_gate[0].set()
                 await index_gate[1].wait()
@@ -3186,6 +3227,9 @@ async def offline_history(b,link):
             await expect(app.locator("#scroll")).to_be_focused()
             await expect(app.locator("#live")).to_have_text("离线只读")
             await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
+            summary=app.locator("#messages .note")
+            await summary.locator("summary").click()
+            await expect(summary.locator("pre")).to_be_visible()
             tool=app.locator("#messages .savedTool")
             await tool.locator("summary").click()
             await expect(tool.locator(".callBox")).to_contain_text("local tool result")
@@ -3217,6 +3261,8 @@ async def offline_history(b,link):
             await app.locator("#fileClose").click()
             await app.wait_for_function("id=>online&&current?.session===id&&!!snapshot",arg=session)
             await expect(anchor).to_be_in_viewport()
+            await expect(summary.locator("pre")).to_be_visible()
+            await expect(tool).to_have_count(0)
             assert not writes
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
@@ -3563,8 +3609,16 @@ async def offline_history(b,link):
             await app.evaluate("refresh()")
             await expect(app.locator("#emptyBody")).to_contain_text(await app.evaluate("computers.title()"))
             offline=False
-            await app.reload()
-            await open_log(f"Cached message {count-1}.")
+            # Disabled storage can still be clearing when the first list arrives.
+            startup_clear=asyncio.Event()
+            try:
+                await app.reload()
+                await open_log(f"Cached message {count-1}.")
+                assert await app.evaluate('historyCache.tasks().some(row=>row.title==="Another task")')
+            finally:
+                startup_clear.set()
+                startup_clear=None
+            await app.wait_for_function("()=>!pending.size&&!refreshing")
             assert not files and "event_base" not in requests[-1][0]
             await open_file("final revision")
             assert not stored
@@ -3599,9 +3653,16 @@ async def offline_history(b,link):
             await app.locator("#switcher").click()
             await search.fill("Batch record")
             batch=app.locator("#dialogBody .entry").filter(has_text="Batch record")
+            # Rechecking a denied third page must also recover the cleared prefix.
+            denied_offset=120
+            more=app.locator("#dialogBody .more")
             for depth in (60,120):
                 await expect(batch).to_have_count(depth)
-                await app.locator("#dialogBody .more").click()
+                await more.click()
+            await expect(more).to_have_text("重试")
+            await expect(batch).to_have_count(0)
+            denied_offset=None
+            await more.press("Enter")
             await expect(batch).to_have_count(121)
             first_page=await batch.evaluate_all("rows=>rows.slice(0,60).map(b=>b.task)")
             await search.focus()
@@ -3645,25 +3706,41 @@ async def offline_history(b,link):
                 await expect(reading).to_be_in_viewport()
                 # The activity poll may refresh page one before the full
                 # index returns, evicting a different set of stored titles.
-                await app.evaluate("rows=>historyCache.titles(rows)",first_page)
+                await app.evaluate("""rows=>{
+                    const active={...rows[0],session:"log-active",thread_ref:"active",title:"另页执行",desktop_running:true};
+                    trackDesktop({items:rows,next:60,desktop_tasks:[active]},++activityRead);
+                }""",first_page)
                 offline=True
                 await app.evaluate("refresh()")
                 await app.wait_for_function("()=>drawer?.local")
                 await expect(batch).to_have_count(121)
                 await expect(reading).to_be_in_viewport()
-                # Searching by log ID must survive a merge with a managed
-                # binding, but a different project's log is not an alias.
+                # A running log can be shown even when it is outside page one.
+                await search.fill("另页执行")
+                await expect(app.locator('#dialogBody .entry[data-session="log-active"]')).to_be_visible()
+                # A merged task follows its log's pin and search ID.
+                # A different project's log supplies neither.
                 log_row=first_page[0]
-                await app.evaluate("""row=>historyCache.titles([
-                    {...row,session:"task-sample",managed:true,state:"idle"},
-                    {...row,session:"log-other",project:"/other"}])""",log_row)
+                await app.evaluate("""row=>{
+                    historyCache.titles([{...row,session:"task-sample",managed:true,state:"idle",pinned:false}]);
+                    historyCache.titles([{...row,pinned:true},{...row,session:"log-other",project:"/other",pinned:false}]);
+                }""",log_row)
                 await search.fill("log-other")
                 await expect(batch).to_have_count(0)
                 await search.fill(log_row["session"])
                 await expect(batch).to_have_attribute("data-session","task-sample")
+                await expect(batch.locator(".pinMark")).to_be_visible()
             finally:
                 release.set()
                 index_gate=None
+            await app.locator("#close").click()
+            # Closing the drawer to read a task must not truncate its previous pages.
+            await app.locator("#switcher").click()
+            await search.fill("Batch record")
+            for depth in (60,120):
+                await expect(batch).to_have_count(depth)
+                await more.click()
+            await expect(batch).to_have_count(121)
             await app.locator("#close").click()
             await b.call("close",live)
             # A live stream may still be waiting on the host. A reload
@@ -4499,11 +4576,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#send")).to_be_enabled()
         await expect(pc.locator("#text")).to_have_value("继续原会话")
         # System colors remove the usual border color and focus shadow.
-        await pc.emulate_media(forced_colors="active")
-        for field in ("#filter","#text"):
-            await pc.locator(field).focus()
-            assert await pc.locator(field).evaluate("e=>parseFloat(getComputedStyle(e).outlineWidth)>0"),field
-        await pc.emulate_media(forced_colors="none")
+        for scheme in ("light","dark"):
+            await pc.emulate_media(forced_colors="active",color_scheme=scheme)
+            # A decoded black mark can still disappear against a black button.
+            mark=await links.first.locator(".badge.codex").screenshot()
+            low,high=Image.open(io.BytesIO(mark)).convert("L").getextrema()
+            assert high>low
+            for field in ("#filter","#text"):
+                await pc.locator(field).focus()
+                assert await pc.locator(field).evaluate("e=>parseFloat(getComputedStyle(e).outlineWidth)>0"),field
+        await pc.emulate_media(forced_colors="none",color_scheme="light")
         assert not await b.call("list")
         # Leaving a log while resume is pending must not strand its progress text.
         release_denial=asyncio.Event()
@@ -4817,9 +4899,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         # Keep both taps in one event loop turn, independent of CI load.
         await pc.get_by_role("button",name="使用引擎默认值",exact=True).evaluate("""reset=>{
           const tap=target=>target.dispatchEvent(new MouseEvent("click",{detail:1,clientX:200,clientY:140,cancelable:true}));
-          tap(reset);
+          reset.focus();tap(reset);
           if($("startTask").disabled||tap($("startTask")))throw Error("repeat activated Create");
         }""")
+        await expect(pc.locator("#taskPicker")).to_be_focused()
         await expect(pc.locator("#startTask")).to_be_enabled()
         await expect(retry_models).not_to_be_visible()
         await pc.locator("#close").click()

@@ -61,7 +61,7 @@ let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null, si
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
-const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_CONNECT:"无法建立可信的中继连接，请检查网络并从电脑重新扫码",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，未转发消息。请尝试同一 Wi-Fi 或更换网络。",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
+const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_CONNECT:"无法建立可信的中继连接，请检查网络并从电脑重新扫码",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，请尝试同一 Wi-Fi 或更换网络",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后点「重新检测」。",
   HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
   HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
@@ -144,7 +144,9 @@ function resumeFailure(reason){
   if(reason==="NO_HISTORY")return "找不到原会话，请刷新列表";
   return "接续失败 · "+(errors[reason]||reason||"消息未发送");
 }
+const verifyBeforeRetry="操作可能已执行，请先核对，避免重复提交。";
 function checkReason(e){
+  if(e.message==="OFFLINE")return "提交时连接中断。"+verifyBeforeRetry;
   if(e.message==="RECEIPT_WITHHELD")return "未能核实当前授权，操作可能已执行。请先查询状态，避免重复提交。";
   return e.message==="FRAME_TOO_LARGE"?"响应过大，请先核对操作状态":failure(e)+" · 请先核对";
 }
@@ -699,11 +701,15 @@ function sessionEditor(allowed,...args){
 function composerModal(...args){
   sessionModal(...args);draftDialog=true;
 }
+function rememberTaskRows(){
+  if(mobile&&drawer?.panel&&!drawer.local)historyCache.retain($("dialogBody").querySelectorAll(".entry"));
+}
 function dismiss(){
   const reading=mobile&&!current&&online&&roster.length&&$("modal").open&&
     $("dialogBody").querySelector(".copyList");
   messageActions.cancelShare();
   editorAllowed=null;draftDialog=false;
+  rememberTaskRows();
   drawer=null;drawerVisit=null;
   pickers.close();
   phoneAccess.cancel();
@@ -1081,14 +1087,14 @@ function nearEnd(){
   // halfway through the final, independently scrolling note.
   if(plan&&s.contains(plan)&&visibleWithin(plan,s)&&!atTail(plan))return false;
   pages.readingPlan=null;
-  // The first long reply can push a selected output or focused disclosure
+  // The first long reply can push selected text or a focused control
   // out of a transcript that previously fit on screen.
   const selection=getSelection();
   // A long output may still be visible after scrolling past the selection.
   const range=selection&&!selection.isCollapsed&&selection.getRangeAt(0);
   const reader=range?selection.focusNode?.parentElement:
     document.activeElement?.matches(":focus-visible")?document.activeElement:null;
-  if(reader?.closest(".activityLog,.record,.steps,.note,.delta")&&s.contains(reader)&&visibleWithin(range||reader,s))return false;
+  if(reader?.closest(".msg,.activityLog,.record,.steps,.note,.delta")&&s.contains(reader)&&visibleWithin(range||reader,s))return false;
   // A scroll event for the old layout may arrive before ResizeObserver.
   // Keep the previous follow intent until the new viewport is measured.
   return reflowing(s,pages)?$("latest").hidden:atTail(s);
@@ -1324,12 +1330,19 @@ function retiredOutput(item,events){
     (replied&&e.output===item.text||
      (replied||e.output)&&["done","failed","denied"].includes(e.status)));
 }
+// The stream and history are read in parallel. Keep the current flow in its
+// normal bounded buffer until its first history frame can place it in context.
+// A failed history read must not strand the only available live output.
+function syncFlowVisibility(){
+  const pane=$("flow");
+  pane.hidden=!pane.childElementCount||(!snapshot&&!watchError&&has("history"));
+}
 function reconcileFlow(events){
   const pane=$("flow");
   for(const row of [...pane.children]){
     if(retiredOutput(row.flowPart,events))row.remove();
   }
-  if(!pane.childElementCount)pane.hidden=true;
+  syncFlowVisibility();
 }
 function renderFlow(parts,trackReplies=false){
   flowPaused=false;
@@ -1348,11 +1361,10 @@ function renderFlow(parts,trackReplies=false){
   const visible=parts.filter(p=>!retiredOutput(p,snapshot?.events));
   const preview=!was&&liveAssistant&&watchHandoff(visible,bottom,true);
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
-  pane.hidden=!visible.length;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
   const rows=visible.map(item=>{
     const key=json([item.role,item.message_ref||item.id]),old=prior.get(key);
-    const row=old&&old.flowPart.turn===item.turn?old:deltaRow("");
+    const row=old&&old.flowPart.turn===item.turn?old:deltaRow(item.role);
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
@@ -1373,6 +1385,7 @@ function renderFlow(parts,trackReplies=false){
     else syncPlainText(row.lastElementChild,item.text);
   });
   updateRows(pane,rows);
+  syncFlowVisibility();
   if(held)held();
   else if(bottom)end();
   else if(restore){
@@ -2065,7 +2078,7 @@ function keepFirstDraft(session,text){
 }
 // Only the client that closed a binding receives the verified history
 // destination. Offer a copy, never guess from a title.
-const closedDrafts=new Map();
+const closedDrafts=new Map(),unlistedCreations=new Map();
 function unviewedDrafts(record,includeReplies=true){
   const items=new Map();
   // Two file batches may both have empty text. Their notices identify
@@ -2105,15 +2118,22 @@ function preserveClosedDrafts(row,history,saved=closedDrafts,read=session=>
   if(items.size)saved.set(session,closed);
 }
 function rememberManagedDrafts(saved,remaining,read){
+  function remember(row){
+    if(row.session!==closing&&!remaining?.has(row.session))preserveClosedDrafts(row,null,saved,read);
+  }
   // A running binding can become idle and close between two reads.
-  for(const row of roster){
-    if(!row.managed||row.session===closing||remaining?.has(row.session))continue;
-    preserveClosedDrafts(row,null,saved,read);
+  for(const row of roster)if(row.managed)remember(row);
+  // A creation receipt can arrive after the binding has already closed.
+  // Only a roster started after that receipt can confirm its absence.
+  for(const [session,row] of unlistedCreations){
+    if(remaining&&row.after>=rosterRead&&!remaining.has(session))continue;
+    remember(row);
+    if(remaining)unlistedCreations.delete(session);
   }
 }
 function observeClosedDrafts(list){
   if(mobile&&(!catalog?.workspace||!catalog.write||computers.sealed()))return;
-  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size)return;
+  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size&&!unlistedCreations.size)return;
   const remaining=new Set(list.map(row=>row.session));
   const before=closedDrafts.size;
   for(const [key,item] of closedDrafts)if(remaining.has(item.session||key))closedDrafts.delete(key);
@@ -2269,7 +2289,7 @@ async function checkReceipt(r,onSettled){
       }
       if(r.creation){
         if(r.accepted){
-          consumeNewCommand(r.creation);
+          confirmCreation(result.detail,r.creation);
           r.createdSession=result.detail;
           keepFirstDraft(result.detail,r.creation.text);
         }else if(r.failed&&!onSettled?.(r))unconfirmed.add(r);
@@ -2281,8 +2301,12 @@ async function checkReceipt(r,onSettled){
       // A different draft can keep its text while losing the offered menu.
       if(current&&attempts.get(current.session)===r)controls();
     }
-  }catch(e){if(generation!==cycle)return;status=e.message;r.message=failure(e);}
-  finally{r.checking=null;}
+  }catch(e){
+    if(generation!==cycle)return;
+    status=e.message;
+    // A failed lookup says nothing about delivery of the original command.
+    r.message=missingReceipt(e)?"查询状态失败 · "+failure(e).replace(/。$/,"")+"。"+verifyBeforeRetry:failure(e);
+  }finally{r.checking=null;}
   if(r.request)finishDecision(r);
   if(r.fork)controls();
   if(currentFollowup(r)){
@@ -2436,7 +2460,7 @@ function record(r,res,queried=false){
   }
   if(res.state==="unknown"){
     const why=Object.hasOwn(uncertainReason,res.detail)?uncertainReason[res.detail]:uncertainReason.VERIFY_STATUS;
-    r.message=(queried?"尚无新回执。":"")+why+"。操作可能已执行，请先核对，避免重复提交。";
+    r.message=(queried?"尚无新回执。":"")+why+"。"+verifyBeforeRetry;
   }
   if(r.op==="create"&&res.state==="accepted")r.message=r.fork?
     "分支已创建，请在任务列表查看。":"任务已连接，消息尚未发送。请在任务列表核对。";
@@ -2450,6 +2474,11 @@ function failedWatch(err){
   watchError=current?.state==="history"&&err.message==="NO_HISTORY"?
     "找不到原会话，请刷新任务列表":failure(err);
   showWatchError();
+  if(!snapshot&&$("flow").hidden&&$("flow").childElementCount){
+    const follow=nearEnd();
+    syncFlowVisibility();
+    if(follow)end();
+  }
 }
 // Reading a newer external reply swaps the idle binding for its log.
 // The next visit to that row opens the binding again, even via another task.
@@ -3523,7 +3552,10 @@ function finishOutgoing(r,late=false){
     syncOutgoing();
   }
 }
-function consumeNewCommand({origin,spec}){
+function confirmCreation(session,{origin,spec,text}){
+  // Keep only draft provenance. This receipt never supplies a writable row.
+  if(text&&!roster.some(row=>row.session===session))
+    unlistedCreations.set(session,{session,engine:spec.harness,title:"新任务",after:activityRead});
   // The next form checks the ACP revision via scope. Older hosts lack
   // that signal, so they still need full discovery after a new connection.
   if(spec?.harness==="antigravity"&&!catalog?.acp_revision)invalidateTaskCatalog();
@@ -4336,7 +4368,7 @@ function clearWorkspaceMemory(){
   dispatching.clear();
   singleSession=null;
   railFilter.depth=0;
-  closedDrafts.clear();$("taskCheck").hidden=true;
+  closedDrafts.clear();unlistedCreations.clear();$("taskCheck").hidden=true;
   drafts.clear();draftModels.clear();questionDrafts.clear();refusedAnswers.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
@@ -4487,8 +4519,7 @@ async function connect(data){
     const claim=rpc("pair_claim",{token,...(hostedVersion(v)?{entry:data.entry}:{})}).catch(e=>{
       if(!connectionInterrupted(e))throw e;
       // Keep the claim's failure distinct from the later withdrawal result.
-      reason=e.message==="DIRECT_FAILED"?"未能建立 P2P 直连，请尝试同一 Wi-Fi 或更换网络。":
-        e.message==="RELAY_OFFLINE"?"暂时无法通过中继配对，请检查网络。":failure(e)+"。";
+      reason=e.message==="RELAY_OFFLINE"?"暂时无法通过中继配对，请检查网络。":failure(e)+"。";
       return null;
     });
     pairingRequest={token,claim};
@@ -5295,7 +5326,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         section.open=true;
         const old=[saved.model,pickers.strength(saved.effort)].filter(Boolean).join(" · ");
         missing.replaceChildren(el("span",old+(resumeRead?" 尚未核对，请重新检测。":" 暂不可用，请重新选择。")),
-          button("使用引擎默认值","quiet",()=>{m.value="";m.onchange();}));
+          button("使用引擎默认值","quiet",()=>{
+            const focused=missing.contains(document.activeElement);
+            m.value="";m.onchange();
+            if(focused)(!section.open?title:trigger.disabled?h:trigger).focus();
+          }));
       }
       explainOptions(rows);trigger.parentElement?.toggleAttribute("hidden",!rows.length);showAvailability();
     };
@@ -5521,7 +5556,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(promptTop)prompt.scrollTop=promptTop;
         }
       }
-      consumeNewCommand(attempt.creation);
+      confirmCreation(row.session,attempt.creation);
       if(!open()){
         // Closing the editor stops the automatic first send, even if create succeeded.
         keepFirstDraft(row.session,text);
@@ -5708,8 +5743,8 @@ function saveDrawer(){
   const body=$("dialogBody"),pending=drawer.restoring;
   rememberPreview(pending);
   const {top,anchor}=pending||drawerPosition(body);
-  const held=mobile&&drawer.panel?(drawerVisit.held??=historyCache.retain(body.querySelectorAll(".entry"))):null;
-  return {cycle,filter:pending?.filter||drawer.panel?.filter(),top,anchor,held};
+  rememberTaskRows();
+  return {cycle,filter:pending?.filter||drawer.panel?.filter(),top,anchor};
 }
 // Position the read-only preview too. A scroll or a new focus during the
 // wait wins over the old position. A sticky search can keep its selection.
@@ -5879,10 +5914,10 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
 // the same project. A missing reference cannot link two different sessions.
 let rosterRead=0;
 const pinBinding=row=>json([row.project,row.engine,row.thread_ref||null,row.thread_ref?null:row.session]);
-function applyRosterPins(list,pins){
+function applyRosterPins(list,pins,binding=pinBinding){
   let changed=false;
   for(const row of list){
-    const value=pins.get(pinBinding(row));
+    const value=pins.get(binding(row));
     if(typeof value!=="boolean"||row.pinned===value)continue;
     row.pinned=value;changed=true;
   }
@@ -5983,7 +6018,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // A partial restore has no painted rows. Its retry must still reach the
   // saved position before a foreground poll can consume that position.
   const pageDepth=()=>retry?.depth||rows.length;
-  let initialDepth=initial?.depth??filtersState?.depth??0;
+  let initialDepth=initial?.depth??filtersState?.depth??0,requestedDepth=0;
   if(!compact)caption.hidden=filters.hidden=true;
   function start(restore){
     root.panel=panel;
@@ -6190,7 +6225,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       // The retry button will be removed. Keep a pending return anchored to
       // the title unless the reader deliberately focuses another control.
       if(afterFirstPage&&drawer?.panel?.root===root)$("dialogTitle").focus({preventScroll:true});
-      // A failed refresh of two pages must not append page three.
+      // A denial discards the earlier rows, so its offset is no longer usable.
+      if(retry.revoked)return load(0,requestedDepth,retry.keepTop);
       return load(retry.offset,retry.depth,retry.keepTop);
     }));
     else if(next!=null){
@@ -6238,7 +6274,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
     const filtering=pendingKeys&&(filters.contains(document.activeElement)||document.activeElement===sort);
     if(!loading){pendingKeys=null;opening=false;}
-    if(!local&&!loading&&!loadError&&drawer?.panel===panel&&drawerVisit)drawerVisit.held=null;
+    if(!local&&!loading&&!loadError&&drawer?.panel===panel)historyCache.releaseDrawer();
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
     if(paging?.pageOffset!=null&&paging===list.lastElementChild)pane.scrollTop=pane.scrollHeight;
     else if(top){pane.scrollTop=top;anchor?.();}
@@ -6262,7 +6298,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   const pendingIndex=()=>pendingKeys||afterFirstPage&&loading;
   function resume(grantChanged=false){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
-    else if(grantChanged&&(loading||retry?.revoked))load(0,pageDepth(),true);
+    else if(grantChanged&&(loading||retry?.revoked))load(0,requestedDepth,true);
     else if(isConnecting())load();
   }
   function localRows(items){
@@ -6315,6 +6351,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // visible range. A newer first-page poll cannot replace those pages.
     if(!offset&&filterSource&&!filter.query&&!filter.project&&filter.sort===groupBy)
       depth=Math.max(depth,filterSource.depth);
+    // Rebuilding from scratch must include the page the reader asked for.
+    requestedDepth=offset?offset+1:depth;
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
     loading=true;loadError="";
     if(!rows.length){
@@ -6329,7 +6367,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       const previous=offset?{items:rows,next:offset,total,names_revision:namesRevision,items_revision:itemsRevision}:null;
       const page=await libraryRange(filter,active,depth,previous);
       if(!page||!active())return;
-      if(mobile&&grant!==catalog?.grant_revision)return load(0,depth,true);
+      if(mobile&&grant!==catalog?.grant_revision)return load(0,requestedDepth,true);
       // The rows can predate a poll that already observed a pin on another device.
       const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
       if(pinPoll?.read>read&&(changedPins(page.items)||activityChanged(tasks,pinPoll)||
@@ -6379,7 +6417,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // Clearing a local search can still reveal the full pre-outage list.
     if(!local)initialDepth=0;
     if(!root.panel){
-      drawerVisit={cycle,top:0,filter:filter(),held:drawerVisit?.held};
+      drawerVisit={cycle,top:0,filter:filter()};
       if(previewAllowed&&!isConnecting()&&!computers.sealed())preview();
       return;
     }
@@ -6611,11 +6649,14 @@ function historyTitleRead(){
     return {row:current,title:current.title,stale:historyReadGuard()};
 }
 function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
+  // The running section can show authorized logs outside the history page.
+  // Include their titles without counting them toward index completeness.
+  const directory=mobile&&page.desktop_tasks?.length?fetched.concat(page.desktop_tasks):fetched;
   // A delayed history page still supplies the requested rows, but a newer
   // activity check may already have changed which threads are writable.
   if(read<appliedActivity){
     // A newer activity poll need not include these visible search results.
-    if(mobile)historyCache.titles(fetched,null,{visibleOnly:true});
+    if(mobile)historyCache.titles(directory,null,{visibleOnly:true});
     for(const row of page.items)row.desktop_running=desktopRefs.has(row.thread_ref);
     return;
   }
@@ -6636,8 +6677,10 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
     }
   }
   if(mobile){
+    // An older index must not undo a pin already confirmed by the live list.
+    const pins=read<rosterRead?new Map(roster.map(r=>[pinBinding(r),r.pinned])):null;
     const complete=!filtered&&!page.mixed&&page.next==null&&page.total===fetched.length;
-    historyCache.titles(fetched,complete?"history":null);
+    historyCache.titles(directory,complete?"history":null,{pins});
   }
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
@@ -6708,7 +6751,13 @@ async function refreshDesktop(){
       if(tasks){
         syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
         const pins=recentPins(page,read);
-        if(row?.state==="history")selectedHistoryPin(pins.value(row.session),read);
+        if(row?.state==="history"){
+          const wasPinned=row.pinned;
+          selectedHistoryPin(pins.value(row.session),read);
+          // The unpinned reader can fall outside this page of the index.
+          if(mobile&&wasPinned&&!row.pinned&&!page.items.some(item=>item.session===row.session))
+            historyCache.titles([row]);
+        }
         for(const panel of historyPanels())panel.activity(page,tasks,pins);
       }
     }
@@ -6981,6 +7030,7 @@ function confirmDisconnect(row,valid){
       if(linked?.session===session)delete linked.draftSource;
       const history=result.history;
       const matched=history&&history.project===row.project&&threadKey(history)===threadKey(row);
+      unlistedCreations.delete(session);
       preserveClosedDrafts(row,matched&&history);
       if(!matched)updateTaskChecks();
       // A different editor may have replaced the confirmation while we waited.
