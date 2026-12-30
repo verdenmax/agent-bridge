@@ -6,7 +6,7 @@
   --chip:#f1f2f6;--chip-hover:#e8e9ef;--track:#e5e7ec;
   --thumb:rgba(52,57,74,.18);--thumb-hover:rgba(52,57,74,.35);
 }
-:root{--ink:#202336;--muted:#5c6275;--line:#e6e7ef;--accent:#574ce6;--pale:#eeecff;--green:#14846b;--bg:#f7f8fb;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--ink);background:white}
+:root{--ink:#202336;--muted:#5c6275;--line:#e6e7ef;--accent:#574ce6;--pale:#eeecff;--green:#14846b;--bg:#f7f8fb;font:14px/1.6 system-ui,"PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--ink);background:white}
 body,h1,h2,h3,p{margin:0}body{height:100vh;height:100dvh;overflow:hidden}button,textarea,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button,i,.badge,.status,.brand,.toolbar,label,.heading,.dialogTop,.caption,.search,header,footer,.row,.tool,.who{display:flex;align-items:center;gap:8px}
 button{justify-content:center;padding:9px 15px;border:none;border-radius:10px;background:none;font-weight:500;white-space:nowrap}
 button:disabled{opacity:.45;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
