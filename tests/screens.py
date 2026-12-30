@@ -816,6 +816,21 @@ async def check_running_order(page):
         const original={...left,managed:true,actions:["send"],thread_origin:{forked:false,created_at:created(22)}};
         const branch={...right,managed:true,actions:["send"],thread_origin:{forked:true,created_at:created(26,15)}};
         const hint=r=>subtitle(r).querySelector(".taskOrigin")?.textContent||"";
+        // A clock and a running indicator cannot distinguish a writable
+        // binding from a view-only log created in the same minute.
+        const connectedRow={...original,project:"/库存",title:"生成日报",pinned:true,updated:Date.now()};
+        const logRow={...connectedRow,session:"log-87654321",state:"history",managed:undefined,
+          desktop_running:true,actions:["transcript"]};
+        panel.observed=()=>[logRow];draw(connectedRow);
+        for(const [row,access] of [[connectedRow,"可操作"],[logRow,"仅查看"]]){
+          const line=subtitle(row),button=line.closest("button"),label=button.querySelector(".taskAccess");
+          const code=line.querySelector(".taskCode"),clock=line.querySelector(".taskWhen");
+          if(label?.innerText!==access||!label.offsetWidth||label.scrollWidth>label.clientWidth||
+             !button.querySelector(".taskSpinner")||!code||code.scrollWidth>code.clientWidth||
+             clock.getBoundingClientRect().top>=line.getBoundingClientRect().bottom-1||
+             Math.abs(height(row.session)-expected)>1)throw Error("ambiguous running task: "+access);
+        }
+        panel.observed=()=>[];
         draw(original,branch);
         folderFirst(original,"sample");folderFirst(branch,"sample");
         if(tags()||hint(original)!=="原会话 · 12月22日创建"||hint(branch)!=="分支 · 12月26日创建")
@@ -4360,7 +4375,7 @@ async def offline_history(b,link):
             await app.locator("#showSessions").click()
             await expect(app.get_by_role("button",name="离线历史",exact=True)).to_have_count(0)
             await expect(saved_task).to_contain_text(b.project.name)
-            await expect(saved_task).to_contain_text("可离线读")
+            await expect(saved_task).to_contain_text("已保存")
             search=app.get_by_role("searchbox")
             await search.fill("没有这个会话")
             await expect(saved_task).to_have_count(0)

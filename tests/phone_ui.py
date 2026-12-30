@@ -851,6 +851,10 @@ class Device:
             self.scope_gate=None
         second=store["target"]["active"]
         assert first!=second and store["target"]["preferred"]==first
+        # The menu shows the active host before the first list arrives.
+        hint=page.locator("#switcher small")
+        await expect(hint).to_have_text(second[:6])
+        await touch_targets(page,"#switcher")
         assert not await page.evaluate("taskReplies.unread('unsaved-dot')")
         assert len(store["target"]["entries"])==2 and "token" not in str(store["target"])
         await expect(page.locator("#text")).to_have_value("")
@@ -888,6 +892,7 @@ class Device:
         finally:
             self.save_gate.set()
         await expect(page.locator("#dialogTitle")).to_have_text("工作电脑")
+        await expect(hint).to_have_text("工作电脑")
         await expect(page.locator("#modal.navDrawer")).to_be_visible()
         await page.locator("#disconnect").click()
         await page.locator(".computers").click()
@@ -982,6 +987,7 @@ class Device:
         }""")
         await self.failed_switch()
         assert store["target"]["active"]==first and store["target"]["preferred"]==second
+        await expect(hint).to_have_text(first[:6])
         # Notification relaunch targets its own active device. An ordinary launch follows the preference.
         store["notice"]=first
         self.unsupported.add("load")
@@ -1024,6 +1030,8 @@ class Device:
             self.save_gate.set()
         await page.locator("#switcher").wait_for()
         assert store["target"]["active"]==store["target"]["preferred"]==second
+        await expect(hint).to_have_text(second[:6])
+        await expect(page.locator("#switcher")).to_have_accessible_name(re.compile(re.escape(self.duplicate_name)+" · "+second[:6]))
         await page.locator("#switcher").click()
         await expect(page.locator("#dialogTitle")).to_have_text(re.compile("^"+re.escape(second[:6])+".*工作电脑"))
         await page.locator("#drawerComputer").tap()

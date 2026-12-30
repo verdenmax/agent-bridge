@@ -906,7 +906,7 @@ function taskEntries(list,markers,panel){
       b=taskButton(r,log);
     b.task=r;
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
-    const state=r.local?(r.preview?"":r.savedMessages?"可离线读":"仅标题"):r.archived?"已归档":log?"":
+    const state=r.local?"":r.archived?"已归档":log?"":
       r.readonly_reason==="WRITER_BUSY"?"其他应用占用":
       taskOffline(r)?"离线":r.pending_count?"待处理":
       r.desktop_running||r.state!=="history"&&!actionable(r)?"仅查看":"";
@@ -916,7 +916,13 @@ function taskEntries(list,markers,panel){
     const placeCut=shared?.place?shared.placeCut:local?.placeCut;
     const origin=shared?.origin||local?.origin;
     const cut=local?.cut||shared?.cut;
-    const label=json([marker,place,placeCut,origin,cut,title,state,source,r.project,time,displayedDay,displayedZone,pinned]);
+    // Project paths and disambiguation codes can fill the subtitle.
+    // Keep local availability and access on ambiguous active rows separate.
+    const activity=logSource||r;
+    const running=online&&!r.local&&(activity.desktop_running||executing(activity));
+    const access=r.local?(r.preview?"":r.savedMessages?"已保存":"仅标题"):
+      origin&&running?(actionable(activity)?"可操作":"仅查看"):"";
+    const label=json([marker,place,placeCut,origin,cut,title,state,source,access,r.project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
       // Collision hints share the metadata line. Live updates can add or
@@ -934,7 +940,14 @@ function taskEntries(list,markers,panel){
       // A live row without a directory may already spell it out in the subtitle.
       const engineLabel=!origin&&!place&&!log&&names[r.engine];
       b.firstElementChild.setAttribute("aria-hidden",String(!!engineLabel));
-      const detail=(origin?[state,r.local&&source]:[state,source,engineLabel]).filter(Boolean).join(" · ");
+      if(access){
+        if(!b.taskAccess){
+          b.taskAccess=el("span",null,"taskAccess");
+          meta.parentElement.prepend(b.taskAccess);
+        }
+        syncPlainText(b.taskAccess,access);
+      }else if(b.taskAccess){b.taskAccess.remove();b.taskAccess=null;}
+      const detail=(origin?[state!==access&&state,r.local&&source]:[state,source,engineLabel]).filter(Boolean).join(" · ");
       syncTaskInfo(meta.querySelector(".taskInfo"),origin,detail);
       meta.classList.toggle("hasOrigin",!!origin);
       const stamp=clockLabel(time);
@@ -943,14 +956,14 @@ function taskEntries(list,markers,panel){
       const when=meta.querySelector(".taskWhen"),text=stamp&&(place||detail)&&!origin?" · "+stamp:stamp;
       if(!when.firstChild)when.textContent=text;
       else if(when.firstChild.data!==text)when.firstChild.data=text;
-      b.title=[title,r.project,origin&&origin.full+"创建",marker,names[r.engine],state,source,clockLabel(time,true)].filter(Boolean).join(" · ");
+      b.title=[title,r.project,origin&&origin.full+"创建",marker,names[r.engine],access,state!==access&&state,source,clockLabel(time,true)].filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){
         const pin=el("i",null,"pinMark");
         pin.setAttribute("aria-label","已置顶");pin.append(icon("pin"));b.querySelector("div").after(pin);
       }else if(!pinned)mark?.remove();
     }
-    taskActivity(b,logSource||r);
+    taskActivity(b,activity);
     if(!log)highlightTask(b,!!current&&key===threadKey(current));
     return b;
   };

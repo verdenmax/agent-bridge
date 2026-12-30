@@ -976,6 +976,11 @@ body:not(.mobile) #agents[open]{
 .mobile #switcher,.mobile #close,.mobile #agentClose,.mobile #agentBack,.mobile #dialogBack,.mobile #drawerFiles{
   width:48px;height:48px;flex:none;border-radius:50%;padding:0;color:var(--ink)
 }
+.mobile #switcher:has(small){flex-direction:column;gap:0;border-radius:12px}
+.mobile #switcher small{
+  font:500 11px/1.45 system-ui;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis
+}
+.mobile #switcher small.splitTitle{display:grid;grid-template-columns:auto minmax(min(100%,2em),auto)}
 .mobile #switcher svg{width:24px;height:24px}
 .mobile header{padding:4px var(--gutter) 4px calc(var(--gutter) - 8px);column-gap:5px}
 /* The shaded backdrop already separates full-size sheets. A large blurred
@@ -1027,6 +1032,24 @@ body:not(.mobile) #agents[open]{
 #modal.navDrawer .entry b{font-size:15px;font-weight:500}
 #modal.navDrawer .entry small{font-size:12px;margin-top:3px}
 #modal.navDrawer .entry.selected{background:var(--chip);color:var(--ink)}
+/* Let the second line use the space below the pin and spinner. */
+:is(#sessionPane,#modal) .entry:has(.taskAccess){
+  display:grid;grid-template-columns:auto minmax(0,1fr) repeat(var(--task-marks,1),auto);row-gap:0
+}
+.entry:has(.taskAccess):has(.pinMark,.taskSpinner,.taskUnread){--task-marks:2}
+.entry:has(.taskAccess):has(.pinMark):has(.taskSpinner,.taskUnread){--task-marks:3}
+.entry:has(.taskAccess)>.badge{grid-area:1/1/3/2}
+.entry:has(.taskAccess)>div{display:contents}
+.entry:has(.taskAccess) b{grid-area:1/2}
+.entry:has(.taskAccess) small{grid-area:2/2/3/-1}
+.entry .taskAccess{font-size:12px;font-weight:400;white-space:nowrap;color:var(--muted)}
+/* The code already distinguishes rows of the same kind and minute. */
+@container (max-width:15.25em){
+  .entry:has(.taskAccess) .hasOrigin .taskCode{max-width:calc(100% - 22px)}
+  .entry:has(.taskAccess) .taskSummary:has(.taskCode) .taskInfo{
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)
+  }
+}
 #modal.navDrawer .historyPanel input{background:var(--chip);border:none;border-radius:24px;min-height:48px;font-size:16px;padding-inline:14px;margin:0}
 body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border-radius:14px;font-size:16px}
 /* A project narrows the whole drawer, including pinned and live tasks. */

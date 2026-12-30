@@ -29,16 +29,35 @@ const computers=(()=>{
   const name=entry=>entry?.name||"电脑 · "+idOf(entry).slice(0,6);
   const visibleName=entry=>name(entry).normalize("NFC").trim().replace(/\s+/g," ");
   // A short public ID disambiguates identical labels without changing a nickname.
-  function label(entry,compact=false){
-    const title=name(entry),id=idOf(entry),rendered=visibleName(entry);
+  function labelCode(entry){
+    const id=idOf(entry),rendered=visibleName(entry);
     const others=book.entries.filter(e=>idOf(e)!==id&&visibleName(e)===rendered);
-    if(!others.length)return title;
+    if(!others.length)return "";
     let length=6;
     while(length<id.length&&others.some(e=>idOf(e).startsWith(id.slice(0,length))))length++;
-    const code=id.slice(0,length);
+    return id.slice(0,length);
+  }
+  function label(entry,compact=false){
+    const title=name(entry),code=labelCode(entry);
+    if(!code)return title;
     return compact?code+" · "+title:title+" · "+code;
   }
   const title=(compact=false,id=book.active)=>label(find(id),compact);
+  // Preserve space for the title, path and actions. Current and default
+  // computers can differ. Update this local hint only with the saved book.
+  function syncHeading(){
+    const button=$("switcher"),entry=find(book.active);
+    const full=entry&&book.entries.length>1?title():"";
+    button.title=full?"任务菜单 · 当前电脑 "+full:"任务菜单";
+    button.setAttribute("aria-label",button.title);
+    let tag=button.querySelector("small");
+    if(!full){tag?.remove();return;}
+    if(!tag)button.append(tag=el("small"));
+    const code=labelCode(entry)||(!entry.name&&idOf(entry).slice(0,6));
+    const text=code||visibleName(entry);
+    const cut=code?(code.length>6?code.length-2:0):titleBreaks(book.entries.map(visibleName),true).get(text);
+    syncTaskTitle(tag,text,cut);
+  }
   // A rename may finish after the editor closed. Keep the destination
   // fixed by public ID while refreshing its name in the visible sheet.
   function caption(peer,format,style){
@@ -150,7 +169,7 @@ const computers=(()=>{
         landing();$("welcome").hidden=true;
         await native({action:"disconnect"}).catch(()=>{});
       }
-      book=next;
+      book=next;syncHeading();
       $("savedDevices").hidden=!next.entries.length;
       if(keepAlerts)for(const node of document.querySelectorAll("dialog[open] .peerCaption"))node.syncName?.();
       // The editor can close and another view can open during the native
@@ -296,11 +315,11 @@ const computers=(()=>{
   async function boot(){
     $("savedDevices").onclick=manage;
     const raw=await native({action:"load"});
-    if(raw==null){book={entries:[]};return;}
+    if(raw==null){book={entries:[]};syncHeading();return;}
     const next=raw.to?.id?{entries:[{target:route(raw)}],active:raw.to.id,preferred:raw.to.id}:raw;
     if(!Array.isArray(next.entries)||!next.entries.length||
       !next.entries.every(e=>typeof e?.target?.to?.id==="string"&&e.target.to.id))throw Error("DEVICE_STORAGE");
-    book=next;
+    book=next;syncHeading();
     $("savedDevices").hidden=false;
     if(!find(book.preferred)){
       // The saved connections still belong to the user. Do not infer a new
