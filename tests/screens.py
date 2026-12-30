@@ -4814,6 +4814,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.locator(entry)).to_be_visible()
             await pc.keyboard.press("Escape")
             await expect(pc.locator(entry)).to_be_focused()
+        # The focused shortcut itself can disappear in the next resize.
+        await pc.set_viewport_size({"width":640,"height":360})
+        await expect(pc.locator("#switcher")).to_be_focused()
+        await pc.keyboard.press("Enter")
+        await pc.locator("#disconnect").press("Tab")
+        await expect(pc.locator("#drawerQuota")).to_be_focused()
+        await pc.set_viewport_size(size)
+        await expect(pc.locator("aside .quotaRing")).to_be_focused()
         # A slow first discovery must not block editing. Reopening a warm form
         # must not rediscover the engines or lose defaults.
         requests=[]

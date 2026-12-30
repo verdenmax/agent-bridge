@@ -1049,15 +1049,24 @@ compactWindow.addEventListener("change",()=>{
   const range=filterRange();
   const item=taskControl($("sessionPane"))||(drawer&&taskControl($("dialogBody")));
   const selector=taskSelector(item)||taskKeys&&waiting?.selector;
+  // Navigation buttons can disappear before the next Tab. Keep a keyboard
+  // target without opening a drawer just because the sidebar was hidden.
+  const focus=dialogKeys?document.activeElement:null;
+  const toMenu=focus?.closest("aside .navActions,aside .railFooter,#splitter");
+  const toRail=focus?.matches("#drawerQuota")?document.querySelector("aside .quotaRing"):
+    focus?.matches("#disconnect")?$("settings"):focus?.matches(".drawerTools button")?$("new"):
+    focus?.matches("#drawerFiles")?$("computerFiles"):focus?.matches("#switcher,.navDrawer #close")?$("filter"):null;
   openingFocus=null;
   if($("modal").classList.contains("navDrawer"))dismiss();
   mountSidebar(selector);controls();
   if($("resetRail"))desktopLayout.syncReset();
-  if(sidebar){if(range)focusFilter(sidebar.search,range);}
-  else if(range||selector){
+  if(sidebar){
+    if(range)focusFilter(sidebar.search,range);
+    else if(toRail)(toRail.disabled||toRail.hidden?sidebar.search:toRail).focus({preventScroll:true});
+  }else if(range||selector){
     $("switcher").focus({preventScroll:true});
     workspaceMenu(!!range,range,null,selector);
-  }
+  }else if(toMenu)$("switcher").focus({preventScroll:true});
 });
 function nearEnd(){
   const s=$("scroll");
