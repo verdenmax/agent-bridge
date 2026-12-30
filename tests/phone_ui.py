@@ -49,11 +49,13 @@ class Device:
         self.speech_error = None
         self.update_errors = {}
         self.download_gate = None
+        self.verifying = False
         self.check_gate = None
         self.partial = 0
         self.camera_granted = False
         self.scan_reply = None
         self.settings_failure = False
+        self.notice_read_failure = False
         self.save_gate = None
         self.save_error = None
         self.watch_gate = None
@@ -71,6 +73,8 @@ class Device:
             self.tour_offers+=1
             return {"ok":True,"data":self.tour_offers==1}
         if action in self.unsupported:return {"ok":False,"error":"UNSUPPORTED"}
+        if action=="notifications" and "enabled" not in req and self.notice_read_failure:
+            return {"ok":False,"error":"OFFLINE"}
         if action=="scan" and self.scan_reply:
             return {"ok":True,"data":await self.scan_reply}
         if action=="historyCache":return self.history.call(req)
@@ -129,7 +133,8 @@ class Device:
             <link rel="alternate" href="https://github.com/verdenmax/agent-bridge/releases/tag/v0.1.0-beta.3"/>
             </entry></feed>"""
         elif action=="updateProgress":
-            value={"bytes":1048576,"total":4194304,"speed":524288}
+            value={"bytes":4194304 if self.verifying else 1048576,"total":4194304,
+                   "speed":0 if self.verifying else 524288,"verifying":self.verifying}
         elif action=="pauseUpdate":
             self.partial=1048576
             value=True
@@ -635,7 +640,7 @@ class Device:
             await page.locator("#disconnect").click()
             positions=await settings_positions()
             await page.get_by_role("switch",name="后台审批提醒",checked=True).click()
-            await expect(page.locator(".noticeSettings")).to_have_count(0)
+            await expect(page.locator(".noticeSettings .settingsAccess")).to_have_text("后台审批提醒已关闭。")
             assert not store["enabled"]
         finally:
             self.scope_gate.set()
@@ -653,7 +658,24 @@ class Device:
             await page.get_by_text("下载更新",exact=True).click()
             await page.locator("#dialogBack").click()
             await expect(update).to_contain_text("正在下载")
+            await update.click()
+            pause=page.get_by_role("button",name="暂停下载")
+            status=page.locator(".releaseCard [role=status]")
+            await expect(pause).to_be_enabled()
+            await pause.focus()
+            self.verifying=True
+            await expect(status).to_be_focused()
+            await page.locator("#dialogBack").click()
+            await expect(update).to_contain_text("正在校验")
+            # A missing sample on re-entry must not bring back Pause.
+            self.unsupported.add("updateProgress")
+            await update.click()
+            await expect(status).to_contain_text("正在校验")
+            await expect(pause).to_be_hidden()
+            await page.locator("#dialogBack").click()
         finally:
+            self.verifying=False
+            self.unsupported.discard("updateProgress")
             self.download_gate.set()
         await expect(update).to_contain_text("v0.1.0-beta.2")
         await expect(update).not_to_contain_text("正在下载")
@@ -996,6 +1018,7 @@ class Device:
         await expect(defaults).to_be_visible()
         await expect(enable).to_be_visible()
         self.list_offline=True
+        self.notice_read_failure=True
         try:
             await page.wait_for_function("()=>!refreshing")
             await page.evaluate("refresh()")
@@ -1003,6 +1026,12 @@ class Device:
             await page.evaluate("queryScope()")
             await expect(defaults).to_have_count(0)
             await expect(enable).to_have_count(0)
+            # An offline host must not hide a failed local read or its retry.
+            retry=page.get_by_role("button",name="重试读取后台提醒")
+            await expect(retry).to_be_visible()
+            self.notice_read_failure=False
+            await retry.click()
+            await expect(page.locator(".noticeSettings .settingsAccess")).to_have_text("后台审批提醒已关闭。")
             # An offline settings read must not delay the next roster check.
             reads=self.scope_reads
             await page.get_by_text("连接详情",exact=True).click()
@@ -1011,6 +1040,7 @@ class Device:
             await expect(page.locator(".connectionPath")).to_have_text("暂未确认连接路径")
             assert self.scope_reads==reads
         finally:
+            self.notice_read_failure=False
             self.list_offline=False
         await page.wait_for_function("()=>!refreshing")
         await page.evaluate("refresh()")

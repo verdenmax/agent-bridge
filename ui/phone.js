@@ -635,20 +635,32 @@ const phone=(()=>{
       async function follow(transfer){
         const tag=transfer.tag;
         link.url=releases+"/tag/"+tag;
-        status.textContent="正在下载并校验 "+tag+"…";
         let timer,finished=false;
         const pause=button("暂停下载","border wide",()=>{
           transfer.pause=native({action:"pauseUpdate",tag});
           pausing();
         });
+        // Verification is terminal for this transfer. A reopened page must
+        // not offer Pause while waiting for its first progress sample.
+        function verifying(){
+          transfer.verifying=true;
+          status.textContent="正在校验 "+tag+"…";
+          if(document.activeElement===pause){
+            status.focus({preventScroll:true});
+            revealStatus();
+          }
+          pause.hidden=true;
+        }
+        if(transfer.verifying)verifying();
+        else status.textContent="正在下载并校验 "+tag+"…";
         offer(pause);
-        if(transfer.pause)pausing();
+        if(transfer.pause&&!transfer.verifying)pausing();
         function pausing(){
           status.textContent="正在暂停…";
           pause.setAttribute("aria-disabled","true");
           transfer.pause.catch(()=>{
             transfer.pause=null;
-            if(finished||!active())return;
+            if(finished||!active()||transfer.verifying)return;
             status.textContent="暂时无法暂停下载，请重试。";
             pause.removeAttribute("aria-disabled");
           });
@@ -661,9 +673,7 @@ const phone=(()=>{
               if(finished||!active())return;
               if(Number.isFinite(sample?.bytes)){
                 meter.show(sample);
-                const verifying=sample.verifying===true;
-                if(verifying&&!pause.hidden)status.textContent="正在校验 "+tag+"…";
-                pause.hidden=verifying;
+                if(sample.verifying===true&&!transfer.verifying)verifying();
               }
             }catch{} // The transfer result is authoritative, even if a sample was lost.
           }
@@ -836,7 +846,7 @@ const phone=(()=>{
         function showVersion(){
           if(!active())return;
           const pending=updateDownload;
-          versionLabel.textContent=pending?(pending.pause?"正在暂停 ":"正在下载 ")+pending.tag:app?.version||"版本未知";
+          versionLabel.textContent=pending?(pending.verifying?"正在校验 ":pending.pause?"正在暂停 ":"正在下载 ")+pending.tag:app?.version||"版本未知";
         }
         showVersion();
         updateDownload?.pause?.catch(showVersion);
@@ -954,25 +964,33 @@ const phone=(()=>{
   let noticeWrite;
   function noticeSettings(options,old,active,reportConnection){
     const state=settingStatus("bell","正在检查后台提醒…"),panel=el("div");
-    const off=settingStatus("bell","后台审批提醒已关闭。"),help=el("div",null,"noticeHelp");
+    const help=el("div",null,"noticeHelp");
     const note="切换电脑后需重新开启。",hint=el("p",note);
     const codex="已有 Codex 终端还需开启「接收审批与提问」。",detail=el("p",codex);
     help.append(hint,detail);
     let enabled,revision=0,changing=false,allowed;
     const unconfirmed="暂时无法确认本机提醒状态，请重新打开设置核对。";
+    // Keep the resume listener attached while the grant is unavailable.
+    // A failed local read must replace the old state with a reachable retry.
+    function present(message){
+      const focused=panel.contains(document.activeElement);
+      if(message)state.lastChild.textContent=message;
+      toggle.hidden=!!message;
+      state.hidden=!message;
+      if(focused)(message?state:toggle).focus({preventScroll:true});
+    }
     function show(value){
       if(typeof value!=="boolean")throw Error("暂时无法读取后台提醒状态。");
       enabled=value;
+      help.hidden=detail.hidden=false;
       hint.textContent=enabled||allowed?note:"请在电脑上核对手机授权。";
       detail.textContent=enabled||allowed?codex:"允许发送消息和处理审批后，可在这里开启提醒。";
       if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
-      if(!enabled&&!allowed){replaceSetting(panel,off);return;}
-      toggle.hidden=false;
+      if(!enabled&&!allowed)return present("后台审批提醒已关闭。");
       toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
       toggle.setAttribute("role","switch");
       toggle.setAttribute("aria-checked",String(enabled));
-      state.hidden=true;
-      if(!panel.isConnected)replaceSetting(off,panel,toggle);
+      present();
     }
     // The persistent notification can stop alerts outside this page. Only
     // refresh the mounted panel, never race the system permission prompt.
@@ -990,11 +1008,12 @@ const phone=(()=>{
       }catch(e){
         if(!active()||id!==revision)return;
         enabled=undefined;
-        toggle.hidden=e.message==="APP_UNSUPPORTED";
-        state.hidden=!toggle.hidden;toggle.removeAttribute("role");toggle.removeAttribute("aria-checked");
+        help.hidden=e.message==="APP_UNSUPPORTED";
+        detail.hidden=true;
+        toggle.removeAttribute("role");toggle.removeAttribute("aria-checked");
         toggle.replaceChildren(icon("bell"),"重试读取后台提醒");
-        if(toggle.hidden)state.lastChild.textContent="请更新应用以使用后台提醒。";
-        else hint.textContent="暂时无法读取后台提醒状态。";
+        hint.textContent="暂时无法读取后台提醒状态。";
+        present(help.hidden?"请更新应用以使用后台提醒。":null);
       }finally{if(id===revision)toggle.removeAttribute("aria-disabled");}
     }
     async function change(){
@@ -1036,7 +1055,7 @@ const phone=(()=>{
       allowed=value;
       if(enabled===false)show(false);
       // The Android service can stop independently after a grant denial.
-      if(changed&&enabled!==undefined&&!changing)read();
+      if(changed&&!changing&&!help.hidden)read();
     };
   }
   return {init,settings,syncSettings,syncConnection,cameraProblem,controls:sync,tool,savedTool,readingTool,syncApprovalSheet,syncToolSheet,updates,cancel,coverComposer,afterDictation,consumeRecordedDraft,recording:()=>!!dictation,nextTag};
