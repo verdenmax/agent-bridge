@@ -5411,6 +5411,9 @@ function pauseObservations(){
   retireChildReads();
 }
 function restartObservations(){
+  // A visibility or route change retires the read, not the task that
+  // the user just chose. Commit its selection before replacing readers.
+  openingTask?.show({restarting:true});
   pauseObservations();
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
@@ -7918,12 +7921,12 @@ function stageTask(row,trigger,open){
     clearTimeout(timer);openingTask=null;
     main.inert=false;editor.readOnly=false;trigger.removeAttribute("aria-busy");
   }
-  const valid=()=>!stale()&&scope===watchScopeRevision&&!document.hidden&&online&&
+  const valid=()=>!stale()&&scope===watchScopeRevision&&online&&
     sheetPage===dialog&&!$("modal").open;
   const opening=openingTask={row,controller,
     view(){
       if(selectedVersion!==undefined)return selectedVersion===version?current:null;
-      return openingTask===opening&&valid()?row:null;
+      return openingTask===opening&&!document.hidden&&valid()?row:null;
     },
     cancel(){
       if(openingTask!==opening)return;
@@ -7935,23 +7938,23 @@ function stageTask(row,trigger,open){
         refresh({afterMutation});
       });
     },
-    show(waiting=false){
+    show({waiting=false,restarting=false}={}){
       if(openingTask!==opening)return;
-      if(!valid())return opening.cancel();
+      if(!valid()||!restarting&&document.hidden)return opening.cancel();
       const focus=keyboard&&dialogKeys&&(document.activeElement===trigger||document.activeElement===document.body);
       release();
       open(opening);
       selectedVersion=version;
-      if(!mobile&&afterMutation&&!refreshing)refresh({afterMutation});
+      if(!restarting&&!mobile&&afterMutation&&!refreshing)refresh({afterMutation});
       if(waiting)opening.preview?.();
-      if(focus)focusTaskReader();
+      if(focus&&!document.hidden)focusTaskReader();
     }
   };
   main.inert=true;editor.readOnly=true;trigger.setAttribute("aria-busy","true");
-  timer=setTimeout(()=>opening.show(true),100);
+  timer=setTimeout(()=>opening.show({waiting:true}),100);
   const params={session:row.session,...(history?logWindow(row):{})};
   opening.page=rpc(history?"transcript":"watch",params,controller?.signal,opening);
-  opening.page.then(()=>opening.show(),error=>opening.show(connectionInterrupted(error)));
+  opening.page.then(()=>opening.show(),error=>opening.show({waiting:connectionInterrupted(error)}));
 }
 async function openTask(row,{afterClose=false,trigger}={}){
   if(openingTask&&row.session===openingTask.row.session)return;

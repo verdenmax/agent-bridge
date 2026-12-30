@@ -6398,7 +6398,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           source.click();
           if(main.inert||!last.isConnected||editor!==$("text")||editor.selectionStart!==1||editor.selectionEnd!==3)
             throw Error("cancelled switch replaced the original draft");
+          // A route or foreground restart can arrive before the first read.
+          other.click();
+          restartObservations();
         }""")
+        await expect(pc.locator("#sessionTitle")).to_have_text("Start 1")
+        await expect(pc.locator("#messages")).to_contain_text("Start 1")
+        await links.filter(has_text="Start 0").click()
+        await expect(pc.locator("#text")).to_have_value("继续原会话")
         # The native app can archive and unarchive while this tab owns a draft.
         live_log=folder/"rollout-0.jsonl"
         frozen=b.project/".codex"/"archived_sessions"/live_log.name
