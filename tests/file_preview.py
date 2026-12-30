@@ -212,6 +212,7 @@ async def reply_file_limits(page,project):
                 }""")
                 try:
                     await reveal.dblclick(delay=90)
+                    await expect(viewer.locator(".toast")).to_have_text("已请求电脑打开所在文件夹")
                     await expect(viewer).not_to_contain_text("无法打开文件管理器")
                     await reveal.press("Enter")
                     await expect(viewer).to_contain_text("无法打开文件管理器")

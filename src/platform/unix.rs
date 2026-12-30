@@ -28,6 +28,33 @@ pub async fn reveal_file(file: PathBuf) -> Result<()> {
     let mut child = launch("/usr/bin/open", &["-R".as_ref(), file.as_os_str()])?;
     #[cfg(not(target_os = "macos"))]
     let mut child = {
+        // ShowItems can focus an existing window and select the file. Send
+        // one encoded URI as a typed array, never a shell or GVariant string.
+        if let Ok(uri) = reqwest::Url::from_file_path(&file)
+            && let Ok(mut request) = launch(
+                "busctl",
+                &[
+                    "--user".as_ref(),
+                    "call".as_ref(),
+                    "org.freedesktop.FileManager1".as_ref(),
+                    "/org/freedesktop/FileManager1".as_ref(),
+                    "org.freedesktop.FileManager1".as_ref(),
+                    "ShowItems".as_ref(),
+                    "ass".as_ref(),
+                    "1".as_ref(),
+                    uri.as_str().as_ref(),
+                    "".as_ref(),
+                ],
+            )
+        {
+            // Only fall back on a definite failure, never on a slow reply.
+            let Ok(status) = timeout(Duration::from_secs(2), request.wait()).await else {
+                return Ok(());
+            };
+            if status?.success() {
+                return Ok(());
+            }
+        }
         // Respect the desktop's directory association. Never give a document
         // or executable to a generic opener, even as a fallback.
         let parent = file.parent().context("DENIED")?.as_os_str();

@@ -148,9 +148,26 @@ sys.exit(int((Path.home()/"fail-open").exists()))
         with target.open("wb") as f:f.truncate(64*1024*1024+1)
         path=target.relative_to(root).as_posix()
         assert await b.call("reveal-file",path,"--session",session)=={"requested":True}
+        # A desktop that supports selection gets one encoded URI, including
+        # the filename. A missing service still uses the directory handler.
+        bus=root/"bin"/"busctl"
+        bus.write_text(opener.read_text().replace('"revealed"','"selected"').replace('"fail-open"','"no-service"'))
+        bus.chmod(0o700)
+        item=target.with_name("图 #1%?.txt")
+        target.rename(item)
+        path=item.relative_to(root).as_posix()
+        assert await b.call("reveal-file",path,"--session",session)=={"requested":True}
+        (root/"no-service").touch()
         (root/"fail-open").touch()
         request=dict(op="reveal_file",project=str(root),path=path)
         await b.call("action",stdin=json.dumps(request).encode(),error="FILE_MANAGER_UNAVAILABLE")
+        from urllib.parse import unquote
+        selected=[json.loads(s) for s in (root/"selected").read_text().splitlines()]
+        service="org.freedesktop.FileManager1"
+        assert len(selected)==2 and selected[0]==selected[1]
+        assert selected[0][:-2]==["--user","call",service,"/"+service.replace(".","/"),service,"ShowItems","ass","1"]
+        assert unquote(selected[0][-2])=="file://"+str(item) and selected[0][-1]==""
+        assert "#" not in selected[0][-2] and "?" not in selected[0][-2]
         assert [json.loads(s) for s in (root/"revealed").read_text().splitlines()]==[[directory],[directory]]
 
 

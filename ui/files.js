@@ -420,13 +420,15 @@ const messageFiles=(()=>{
   }
   const revealLabel="打开所在文件夹",revealing=new Set();
   const canReveal=f=>!mobile&&catalog?.file_policy?.reveal&&f.path&&!f.local&&inScope(f);
-  async function reveal(f){
+  async function reveal(f,live,host){
     if(!canReveal(f))return;
     const args=fileTarget(f),key=json(args);
     if(revealing.has(key))return;
     revealing.add(key);
-    try{await rpc("reveal_file",args);}
-    catch(e){
+    try{
+      await rpc("reveal_file",args);
+      if(live())flash("已请求电脑打开所在文件夹",host);
+    }catch(e){
       if(e.message==="DENIED")throw Error("无法定位文件，请确认文件仍在原位置且有访问权限。");
       throw e;
     }finally{revealing.delete(key);}
@@ -1131,7 +1133,7 @@ const messageFiles=(()=>{
       let ready=quoteAllowed(f),refresh;
       if(reference)items.push(()=>["paste",mobile&&phone.recording()?"引用路径（转写中）":"引用路径",
         canQuote(f)?()=>quote(f):null]);
-      if(canReveal(f))items.push(["folder",revealLabel,()=>reveal(f)]);
+      if(canReveal(f))items.push(["folder",revealLabel,()=>reveal(f,available)]);
       if(!limited&&!catalog.file_policy?.preview_only){
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
         if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
@@ -1323,7 +1325,7 @@ const messageFiles=(()=>{
         const revealButton=button(revealLabel,"border",async()=>{
           if(!live())return;
           clearError?.();
-          try{await reveal(f);}catch(e){if(live())clearError=report(failure(e));}
+          try{await reveal(f,live,viewer);}catch(e){if(live())clearError=report(failure(e));}
         },{keepFocus:true});
         guardFileAction(revealButton);
         actions.append(revealButton);
