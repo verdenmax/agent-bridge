@@ -3195,7 +3195,9 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       }
       if(pages.needsConnection){pages.needsConnection=false;pages.failed=false;pageControl();}
     }
-    quota.tick();
+    // Finish this roster's automatic task selection before asking for the
+    // ring's account. The default and the first live task can differ.
+    queueMicrotask(quota.tick);
     if(mobile&&!computers.sealed())$("pendingRoster")?.dispatchEvent(new CustomEvent("verified",{detail:grant}));
     if((reconnect||retryDrawer)&&grant)phone.syncConnection(grant);
     if(mobile&&drawer?.local)syncLocalDrawer();

@@ -3516,15 +3516,15 @@ async def check_composer(page):
     }""")
 
 
-async def check_initial_quota(page,link):
-    # No task is open and the saved default is Antigravity. The first list
-    # and its heartbeat must not start Codex while the catalog is unavailable.
+async def check_initial_quota(page,link,delayed):
+    # Exercise both arrival orders and fail the later read. With no task the
+    # ring waits for the saved default. A selected task outranks that default.
     started,release=asyncio.Event(),asyncio.Event()
     reads=[]
     async def delay(route):
         body=route.request.post_data_json
         if body["op"]=="quota":reads.append(body["harness"])
-        if body["op"]=="catalog" and not started.is_set():
+        if body["op"]==delayed and not started.is_set():
             started.set()
             await release.wait()
             return await route.abort()
@@ -3535,17 +3535,23 @@ async def check_initial_quota(page,link):
         await page.goto(link)
         await asyncio.wait_for(started.wait(),6)
         try:
-            await page.wait_for_function("()=>online&&!refreshing&&!current")
-            await expect(ring).to_have_accessible_name("查看账户额度")
+            if delayed=="catalog":
+                await page.wait_for_function("()=>online&&!refreshing&&!current")
+                await expect(ring).to_have_accessible_name("查看账户额度")
+            else:
+                await page.wait_for_function("()=>catalog?.defaults?.harness==='codex'")
             assert not reads
         finally:
             release.set()
-            await page.wait_for_function("()=>!catalogRequest")
+            await page.wait_for_function("()=>!catalogRequest&&!refreshing")
         await page.evaluate("refresh({writerCheck:true})")
-        assert not reads
-        await page.locator("#new").click()
+        if delayed=="catalog":
+            assert not reads
+            await page.locator("#new").click()
+        else:
+            await page.wait_for_function("()=>current?.engine==='antigravity'")
         await expect(ring).to_have_accessible_name(re.compile("^Antigravity .*61%"))
-        assert reads==["antigravity"]
+        assert reads==["antigravity"],reads
     finally:
         release.set()
         await page.unroute("**/rpc",delay)
@@ -3557,6 +3563,11 @@ async def check_acp_history(b, link, browser):
     root=b.project
     (root/"acp-startup").write_text("archive")
     old=(await b.call("new"))["session"]
+    initial=await browser.new_page()
+    try:
+        await check_initial_quota(initial,link,"list")
+    finally:
+        await initial.close()
     await b.call("configure","antigravity","--model","b")
     await b.call("close",old)
     key=(await b.call("library"))["items"][0]["session"]
@@ -3565,7 +3576,7 @@ async def check_acp_history(b, link, browser):
     (root/"held").touch()
     page=await browser.new_page()
     try:
-        await check_initial_quota(page,link)
+        await check_initial_quota(page,link,"catalog")
         await expect(page.locator("#taskModel")).to_have_value("b")
         await expect(page.locator("#startTask")).to_be_enabled()
         # The saved ACP preference needs no Codex CLI. Its first explicit
