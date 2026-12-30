@@ -5482,6 +5482,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     v["body"].get("offset",0)>=32768 and store.pop("interrupt_plan",False)):
                 return {"ok":False,"error":"OFFLINE"}
             if (op=="files" and v["body"].get("query") and (gate:=store.pop("deny_search",None)) or
+                    op=="library" and v["body"].get("project") and (gate:=store.pop("deny_filter",None)) or
                     op=="transcript" and (gate:=store.pop("deny_history",None))):
                 started,release=gate
                 started.set()
@@ -7438,12 +7439,34 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
               return !drawer&&!historyPanels().length&&!document.querySelector(".drawerTools .primary")&&
                 rows.every(b=>b.task.local&&!b.task.actions&&b.textContent.includes("Start 0"));
             }""")
-        finally:
+            # An unrelated grant edit lets the roster verify the new scope
+            # before the drawer's own read finishes.
             del store["grant_gate"]
+            await change_scope(True,files=False)
+            await app.evaluate("refresh({writerCheck:true})")
+            await expect(app.locator("#dialogBody .log")).to_have_count(1)
+            await expect(search).to_be_focused()
+            await app.keyboard.press("Escape")
+            await expect(app.locator("#dialogBody .log")).to_have_count(2)
+            # The next visit must not join the superseded lookup either.
+            await app.locator("#close").click()
+            await app.locator("#switcher").click()
+            await expect(app.locator("#projectFilter")).to_be_visible()
+        finally:
+            store.pop("grant_gate",None)
             release.set()
-        await expect(app.locator("#dialogBody .log")).to_have_count(1)
-        await expect(search).to_be_focused()
-        await app.keyboard.press("Escape")
+        # The host can reject an old index read at its final grant check.
+        started,release=store["deny_filter"]=asyncio.Event(),asyncio.Event()
+        try:
+            await app.locator("#projectFilter").select_option(other_project)
+            await asyncio.wait_for(started.wait(),5)
+            await change_scope(True)
+        finally:
+            release.set()
+        await app.evaluate("refresh({writerCheck:true})")
+        await expect(app.locator("#dialogBody .caption span")).to_have_text("1")
+        await expect(app.locator("#dialogBody .log")).to_contain_text("Start 1")
+        await app.locator("#projectFilter").select_option("")
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         async def check_quota_layout(page):

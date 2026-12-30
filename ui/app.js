@@ -4782,6 +4782,8 @@ function applyScope(data,full=false,request=++scopeRead){
     if(catalog.acp_revision)data.acp_revision=catalog.acp_revision;
   }
   appliedScope=Math.max(appliedScope,request);
+  // A reopened drawer must not join a lookup superseded by this grant.
+  if(scopeRequest?.request<request)scopeRequest=null;
   if(previous&&grantKey(previous)!==grantKey(data)){
     if(pages.resuming)resetPages();
     ++watchScopeRevision;
@@ -4892,6 +4894,12 @@ function applyScope(data,full=false,request=++scopeRead){
   }
   $("create").hidden=!(data.workspace&&data.write);
   drawer?.syncAccess?.();
+  // A grant edit can invalidate both the drawer's scope lookup and a
+  // filtered index read. Keep the current search, never the old response.
+  if(previous&&!replaced&&previous.grant_revision!==data.grant_revision&&online&&!document.hidden){
+    if(!drawer&&$("modal").matches("[open].navDrawer"))phone.syncConnection(data);
+    for(const panel of historyPanels())panel.resume(true);
+  }
   if(previous&&$("modal").matches("[open].settingsPage")&&grantKey(previous)!==grantKey(data))
     phone.syncSettings(previous,data);
   quota.sync();
@@ -5529,10 +5537,11 @@ function needsScope(list){
 let scopeRequest;
 function readScope(){
   if(scopeRequest?.client===agentClient&&scopeRequest.generation===cycle)return scopeRequest.promise;
-  const promise=queryScope(++scopeRead,true).finally(()=>{
+  const request=++scopeRead;
+  const promise=queryScope(request,true).finally(()=>{
     if(scopeRequest?.promise===promise)scopeRequest=null;
   });
-  scopeRequest={client:agentClient,generation:cycle,promise};
+  scopeRequest={client:agentClient,generation:cycle,request,promise};
   return promise;
 }
 async function queryScope(request=++scopeRead,share=false){
@@ -5757,7 +5766,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
     if(!inDialog(top)||drawer)return;
     top.classList.remove("drawerHint");
     if(!connectionInterrupted(err)){
-      top.classList.remove("connectionPath");
+      if(!["DENIED","STALE_GRANT"].includes(err.message))top.classList.remove("connectionPath");
       panel.preview(false);
     }else if(mobile)top.classList.add("navScopeRetry");
     top.textContent=failure(err);
@@ -6145,8 +6154,9 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   // Refresh an unfinished visit at its saved depth. A new filter starts
   // on page one. Neither can rely on the unfiltered activity poll.
   const pendingIndex=()=>pendingKeys||afterFirstPage&&loading;
-  function resume(){
+  function resume(grantChanged=false){
     if(pendingIndex())load(0,afterFirstPage?initialDepth:0);
+    else if(grantChanged&&(loading||retry?.revoked))load(0,pageDepth(),true);
     else if(isConnecting())load();
   }
   function localRows(items){
@@ -6244,7 +6254,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
         filterSource=null;
         const revoked=["DENIED","STALE_GRANT"].includes(err.message);
         if(pendingKeys||revoked)rows=[];
-        if(revoked)previewAllowed=false;
+        if(revoked){previewAllowed=false;retry.revoked=true;}
         firstRead=0;
       }
       if(!rows.length)count.textContent="";
