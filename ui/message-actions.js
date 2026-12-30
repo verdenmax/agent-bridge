@@ -158,6 +158,7 @@ const messageActions=(()=>{
   function share(text,truncated){
     const intro=el("p",truncated?"仅分享当前可见的这部分文字。":"只包含这条消息，不附带其他对话。");
     const preview=el("pre",text,"sharePreview");
+    readingBlock(preview,"待分享的原文");
     const choices=el("div",null,"shareChoices");
     const pdfOnly=mobile&&!fitsBytes(json({action:"shareMessage",format:"image",text}),plainLimit);
     const formats=pdfOnly?[]:[["text",mobile||navigator.share?"分享文本":"复制文本"],["image",mobile?"分享图片":"保存图片"]];
