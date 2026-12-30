@@ -487,9 +487,13 @@ const phone=(()=>{
     const group=sheet.source.closest(".steps");
     if(group)group.open=true;
     const old=sheet.event,rendered=sheet.source.toolEvent;
-    if(!["running","unreported"].includes(old.status)||!old.id)return;
+    if(!old.id)return;
+    const retained=sheet.source.isConnected&&rendered&&callKey(rendered)===callKey(old);
+    // A result can precede its input or final output. Follow a settled
+    // call only while its exact, positioned row remains in this view.
+    if(!["running","unreported"].includes(old.status)&&(!retained||old.position==null))return;
     // A retained call can move to an older page just as the run stops.
-    const stopped=rendered?.status==="unreported"&&sheet.source.isConnected&&callKey(rendered)===callKey(old);
+    const stopped=retained&&rendered.status==="unreported";
     if(!stopped&&old.pageEnd!=null)return;
     const shown=stopped?rendered:events.find(e=>e.kind==="tool"&&e.id===old.id&&e.turn===old.turn&&e.position===old.position);
     if(shown&&shown!==old&&json(shown)!==json(old))updateSheet(shown);

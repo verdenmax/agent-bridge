@@ -3311,6 +3311,22 @@ async def check_composer(page):
           if(mobile&&document.activeElement!==source)throw Error("lost tool row on return");
           if(!approval)resetPages();
         }
+        if(mobile){
+          // Completion and the last projected fields may arrive separately.
+          const done={kind:"tool",id:"late",turn:"a",position:1,name:"Read",status:"done",output:"first"};
+          const show=event=>draw({events:[event]});
+          show(done);$("messages").querySelector(".activity").click();
+          const copy=$("dialogBody").querySelector(".copyPart"),original=copyText;
+          let copied;
+          copy.focus();
+          show({...done,input:"details",output:"complete"});
+          if(document.activeElement!==copy||!$("dialogBody").textContent.includes("details"))
+            throw Error("late tool fields lost copy focus or input");
+          show({...done,position:2,output:"different call"});
+          try{copyText=async text=>{copied=text;};await copy.onclick();}
+          finally{copyText=original;dismiss();}
+          if(copied!=="complete")throw Error("stale or unrelated tool result copied");
+        }
         // A local math font can change a reply's height after the first layout.
         {
           const view=$("scroll"),paint=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
