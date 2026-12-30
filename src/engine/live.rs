@@ -28,7 +28,8 @@ impl Frame {
         kind: &'static str,
         id: &str,
         delta: &str,
-        refs: impl FnOnce() -> (Option<String>, Option<(String, String)>),
+        turn: Option<&str>,
+        refs: impl FnOnce() -> (Option<String>, Option<String>),
     ) -> bool {
         if id.len() > 256 || delta.is_empty() {
             return false;
@@ -41,12 +42,13 @@ impl Frame {
             if self.items.len() >= 12 {
                 self.items.remove(0);
             }
-            let (tool_row, reply) = refs();
+            let (tool_row, message_ref) = refs();
             self.items.push(Part {
                 generation: Uuid::new_v4(),
                 id: id.to_owned(),
                 tool_row,
-                reply,
+                turn: turn.map(str::to_owned),
+                message_ref,
                 kind,
                 text: String::new(),
                 clipped: false,
@@ -96,7 +98,8 @@ struct Part {
     generation: Uuid,
     id: String,
     tool_row: Option<String>,
-    reply: Option<(String, String)>,
+    turn: Option<String>,
+    message_ref: Option<String>,
     kind: &'static str,
     text: String,
     clipped: bool,
@@ -110,8 +113,8 @@ impl Feed {
     }
     pub(super) fn assistant(&self, turn: &str, key: &str, text: &str) {
         self.0.send_if_modified(|frame| {
-            frame.delta("assistant", key, text, || {
-                (None, Some((turn.to_owned(), key.to_owned())))
+            frame.delta("assistant", key, text, Some(turn), || {
+                (None, Some(key.to_owned()))
             })
         });
     }
@@ -152,17 +155,15 @@ impl Feed {
                     else {
                         return false;
                     };
-                    return f.delta(kind, id, delta, || {
+                    let turn = managed_turn.or_else(|| p["turnId"].as_str());
+                    return f.delta(kind, id, delta, turn.filter(|t| identifier(t)), || {
                         // Keep the native ID for later deltas and item/completed.
-                        let turn = managed_turn.or_else(|| p["turnId"].as_str());
                         let tool_row = match kind {
                             "command" | "patch" => turn.map(|t| binding("tool", t, &clean(id))),
                             _ => None,
                         };
                         let reply = match (kind, turn) {
-                            ("assistant", Some(t)) => {
-                                codex::message_ref(t, id).map(|key| (t.to_owned(), key))
-                            }
+                            ("assistant", Some(t)) => codex::message_ref(t, id),
                             _ => None,
                         };
                         (tool_row, reply)
@@ -193,8 +194,10 @@ impl Feed {
                 let offset=prior.and_then(|r|r.lengths.iter().find(|(id,_)|id==&p.generation)).map(|(_,n)|*n).unwrap_or(0);
                 let id = p.tool_row.as_deref().unwrap_or(&p.id);
                 let mut part = json!({"id":id,"role":p.kind,"text":&p.text[offset..],"clipped":p.clipped,"append":offset>0});
-                if let Some((turn, key)) = &p.reply {
+                if let Some(turn) = &p.turn {
                     part["turn"] = json!(turn);
+                }
+                if let Some(key) = &p.message_ref {
                     part["message_ref"] = json!(key);
                 }
                 part

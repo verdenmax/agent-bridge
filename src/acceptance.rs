@@ -737,6 +737,29 @@ async fn stream_sends_only_new_bytes_and_recovers_without_the_old_cursor() {
     assert_eq!(clipped["parts"][0]["append"], false);
     feed.ingest("turn/completed", &Value::Null);
     assert_eq!(feed.poll(None, true).await["parts"], json!([]));
+
+    // Feed can be the only source of a plan's turn. Keep it on appends,
+    // but never use a cursor to append across turns with reused item IDs.
+    let plan = |turn: &str, text: &str| {
+        feed.ingest(
+            "item/plan/delta",
+            &json!({"turnId":turn,"itemId":"step","delta":text}),
+        );
+    };
+    plan("first", "a");
+    let start = feed.poll(None, false).await;
+    plan("first", "b");
+    let more = feed.poll(start["cursor"].as_str(), false).await;
+    let step = &more["parts"][0];
+    assert_eq!(step["turn"], "first");
+    assert!(step.get("message_ref").is_none());
+    assert_eq!(step["append"], true);
+    assert_eq!(step["text"], "b");
+    feed.ingest("turn/started", &Value::Null);
+    plan("second", "c");
+    let next = feed.poll(more["cursor"].as_str(), false).await;
+    assert_eq!(next["parts"][0]["turn"], "second");
+    assert_eq!(next["parts"][0]["append"], false);
 }
 
 #[tokio::test]

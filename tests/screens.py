@@ -1027,6 +1027,49 @@ async def check_composer(page):
           await tick(stream,{parts:[]});
           snapshot=final;draw(snapshot);
           await tick(stream,{parts:[part]});await tick(stream,Error("DENIED"));check(false);
+          // The stream can drop before any assistant delta. Watch must keep
+          // the only command output until the tool actually settles.
+          const tool={kind:"tool",id:"cmd",name:"commandExecution",position:3,status:"running"};
+          const output={role:"command",id:"cmd",turn:"turn",text:"first"};
+          const plan={role:"plan",id:"plan",turn:"turn",text:"next step"};
+          const frame={parts:[output,plan]};
+          const running={...prior,events:[...prior.events,tool]};
+          await tick(stream,frame);await tick(stream,Error("OFFLINE"));
+          await tick(watch,{snapshot:running});
+          if($("flow").childElementCount!==2)throw Error("a tool start erased its sole live output");
+          const complete={...tool,status:"done",output:"first and last"};
+          const recorded={...prior,events:[...prior.events,complete,{...older,position:4}]};
+          await tick(watch,{snapshot:recorded});
+          if($("flow").childElementCount!==1||!$("flow").textContent.includes(plan.text))
+            throw Error("a completed command remained or its live plan vanished");
+          await tick(watch,{snapshot:{events:recorded.events}});
+          if(!$("flow").hidden)throw Error("finished plan remained during a stream outage");
+          await tick(stream,frame);
+          if(!$("flow").hidden)throw Error("a late frame revived the finished turn");
+          renderFlow([]);
+          // A short turn may fit between two polls. Shared sessions report
+          // its ID, while managed sessions can confirm idle after the drop.
+          const beforeShort=current;
+          for(const managed of [true,false]){
+            current={...beforeShort,managed};
+            await tick(stream,{parts:[plan]});await tick(stream,Error("OFFLINE"));
+            const last_turn=managed?null:{id:"turn",status:"completed"};
+            await tick(watch,{snapshot:{events:recorded.events,last_turn}});
+            if(!$("flow").hidden)throw Error("a short turn left its plan on screen");
+            renderFlow([]);
+          }
+          current=beforeShort;
+          // A new turn can reuse plan IDs and arrive before the previous
+          // watch finishes. A legacy frame with no turn must not be guessed.
+          snapshot=prior;draw(snapshot);
+          const nextPlan={...plan,turn:"next"},unknown={role:"summary",id:"note",text:"other"};
+          await tick(stream,{parts:[plan]});
+          const previousPlan=$("flow").firstElementChild;
+          await tick(stream,{parts:[nextPlan,unknown]});await tick(stream,Error("OFFLINE"));
+          if(previousPlan.isConnected)throw Error("reused the previous turn's plan");
+          await tick(watch,{snapshot:{events:recorded.events}});
+          if($("flow").childElementCount!==2)throw Error("old watch cleared unrelated deltas");
+          renderFlow([]);
           // Reading mid-reply must survive the change from plain stream
           // to Markdown, even with the same text in an earlier turn.
           const lines=Array.from({length:96},(_,i)=>"reading-"+i),plain=lines.join("\\n");

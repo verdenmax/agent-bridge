@@ -1175,7 +1175,7 @@ $("agentMessages").addEventListener("toggle",e=>{
   if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
 },true);
 $("earlier").onclick=()=>loadEarlier();
-let liveAssistant=false,streamReady=false,flowPaused=false,flowHadReply=false,flowRevision=0;
+let liveAssistant=false,streamReady=false,flowPaused=false,flowHadReply=false,flowRevision=0,endedFlowTurn;
 // Feed removes an assistant item independently of watch publishing its
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
@@ -1250,39 +1250,50 @@ function settleReplies(view,waiting){
 // Stream and watch are independent. Whichever arrives second must remove
 // duplicate output without touching other streamed text or its selection.
 const toolPart=item=>item.id&&["command","patch"].includes(item.role);
-function toolInHistory(events,id,text){
-  // The start event can precede the first byte of command output.
-  return events?.some(e=>e.kind==="tool"&&e.id===id&&
-    (["done","failed","denied"].includes(e.status)||e.output===text));
+function retiredOutput(item,events){
+  // Assistant rows have their own selection-preserving handoff. A new turn
+  // can stream before watch has announced it, so a mismatch is not an end.
+  if(item.role==="assistant")return false;
+  const last=snapshot?.last_turn;
+  if(item.turn&&(item.turn===endedFlowTurn||item.turn===last?.id&&
+      ["completed","failed","interrupted"].includes(last.status)))return true;
+  // A start row, or a result with no output yet, cannot replace the only
+  // visible command output. Tool IDs already include the turn on newer hosts.
+  return toolPart(item)&&events?.some(e=>e.kind==="tool"&&e.id===item.id&&
+    (!e.turn||!item.turn||e.turn===item.turn)&&
+    (flowHadReply&&e.output===item.text||
+     (flowHadReply||e.output)&&["done","failed","denied"].includes(e.status)));
 }
 function reconcileFlow(events){
-  if(!flowHadReply||!events?.length)return;
-  for(const row of $("flow").querySelectorAll("[data-tool]")){
-    if(toolInHistory(events,row.dataset.tool,row.lastElementChild.textContent))row.remove();
+  const pane=$("flow");
+  for(const row of [...pane.children]){
+    if(retiredOutput(row.flowPart,events))row.remove();
   }
-  if(!$("flow").childElementCount)$("flow").hidden=true;
+  if(!pane.childElementCount)pane.hidden=true;
 }
 function renderFlow(parts,trackReplies=false){
   flowPaused=false;
   if(trackReplies)parts=replyParts(parts);
-  else{streamedReplies.clear();++flowRevision;}
+  else{streamedReplies.clear();endedFlowTurn=undefined;++flowRevision;}
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
   const held=messageFiles.pressedAnchor(bottom&&end);
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
   flowHadReply=liveAssistant||flowHadReply&&parts.length>0;
   // Keep the stream's complete append baseline, but don't reinsert a command
   // already shown in history on every new chunk of the assistant's reply.
-  const visible=flowHadReply?parts.filter(p=>!toolPart(p)||!toolInHistory(snapshot?.events,p.id,p.text)):parts;
+  const visible=parts.filter(p=>!retiredOutput(p,snapshot?.events));
   const preview=!was&&liveAssistant&&watchHandoff(visible,bottom,true);
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
   pane.hidden=!visible.length;
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
   const rows=visible.map(item=>{
-    const key=json([item.role,item.message_ref||item.id]),row=prior.get(key)||deltaRow("");
+    const key=json([item.role,item.message_ref||item.id]),old=prior.get(key);
+    const row=old&&old.flowPart.turn===item.turn?old:deltaRow("");
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
     }
+    row.flowPart=item;
     return row;
   });
   // A preceding command can grow or leave the feed while a later reply
@@ -1310,7 +1321,7 @@ function renderFlow(parts,trackReplies=false){
 function mergeParts(prior,items){
   return items.map(p=>{
     if(!p.append)return p;
-    const base=prior.find(item=>item.id===p.id&&item.role===p.role&&item.message_ref===p.message_ref);
+    const base=prior.find(item=>item.id===p.id&&item.role===p.role&&item.turn===p.turn&&item.message_ref===p.message_ref);
     if(!base)throw Error("BAD_CURSOR");
     return {...p,text:base.text+p.text};
   });
@@ -2554,13 +2565,17 @@ async function watch(session,active,initialText=""){
       // A short turn may start and end between watches. The first read
       // started after the empty frame can confirm there is no active turn.
       const waiting=snapshot?.active_turn?[]:[...streamedReplies.values()].filter(r=>r.waiting);
+      // Managed tasks publish their active turn before any delta. Only an
+      // idle read begun after a dropped frame can retire a missed short turn.
+      const pausedTurn=current.managed&&flowPaused&&!snapshot?.active_turn&&
+        Array.from($("flow").children,row=>row.flowPart).find(p=>p.turn&&p.role!=="assistant")?.turn;
       const checking=awaitingSettings&&!awaitingSettings.sending?awaitingSettings:null;
       const priorSettings=liveSettings,interruptions=rosterInterruptions;
       const offlinePoll=!online&&recoveryCheck?.version!==version;
       // Returning to a task can start a read before resolve or status
       // confirms submission. Do not recreate an actionable card from that read.
       const resolving=unconfirmed.size?[...unconfirmed].filter(r=>r.session===session&&r.request):null;
-      const data=await rpc("watch",{session,since:waiting.length?undefined:since,settled:streamReady||undefined});
+      const data=await rpc("watch",{session,since:waiting.length||pausedTurn?undefined:since,settled:streamReady||undefined});
       if(!active())return;
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
@@ -2577,6 +2592,8 @@ async function watch(session,active,initialText=""){
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         const availability=!!snapshot?.offline!==!!data.snapshot.offline;
+        if(snapshot?.active_turn&&snapshot.active_turn!==data.snapshot.active_turn)endedFlowTurn=snapshot.active_turn;
+        else if(pausedTurn&&!data.snapshot.active_turn)endedFlowTurn=pausedTurn;
         const settled=settleReplies(data.snapshot,waiting);
         // For managed Codex both channels read the same engine feed.
         // The feed can change and revert between two snapshots. Compare

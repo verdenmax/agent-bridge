@@ -825,6 +825,7 @@ async def codex_receipts(b, _link):
         streamed=await b.call("stream",key,"--since",stream["cursor"])
         delta=streamed["parts"][0]
         assert delta["id"]==current["id"] and delta["append"] and delta["text"]=="next"
+        assert stream["parts"][0]["turn"]==delta["turn"]=="old"
         await observer.send_json(dict(method="item/completed",params=dict(params,item=dict(item,status="completed"))))
         finished=await b.call("stream",key,"--since",streamed["cursor"])
         assert [p["id"] for p in finished["parts"]]==["153"]
