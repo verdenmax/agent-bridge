@@ -435,7 +435,7 @@ function childView(row,listTop,source){
   const position=childReading={row,frame,up,listTop,source,load,refresh,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   // A loaded page may consist entirely of tools now grouped in the live body.
-  let cursor,tail,paged=false,loading=false,refreshing=false,failed=false;
+  let cursor,tail,refreshError,paged=false,loading=false,refreshing=false,failed=false;
   const latest=button("查看最新记录","quiet earlier",()=>refresh(true),{keepFocus:true});
   latest.hidden=true;
   childHeader(position);
@@ -481,11 +481,15 @@ function childView(row,listTop,source){
       const missing=()=>row.thread_ref&&!position.branchRequest&&
         (!position.page&&!position.retryBranch||position.retryBranch==="refresh");
       if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status){
+        // A recovered parent lookup can confirm the current row without
+        // another transcript. Leave any later copy or action error alone.
+        refreshError?.remove();
         if(missing())await readBranch(position);
         return;
       }
       const page=await rpc("transcript",{session:row.session});
       if(!visible()||loading)return;
+      refreshError?.remove();
       const events=page.events;
       const selection=getSelection();
       const follow=jump||atTail(scroll)&&!frame.contains(document.activeElement)&&
@@ -517,12 +521,14 @@ function childView(row,listTop,source){
       if(follow)scroll.scrollTop=scroll.scrollHeight;
       else anchor?.();
       rememberReading(scroll,position,follow);
-      $("agentError").textContent="";
       if(spawned||missing())await readBranch(position);
     }catch(e){
       if(!valid())return;
       if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
-      else if(visible())$("agentError").textContent=failure(e);
+      else if(visible()){
+        refreshError=document.createTextNode(failure(e));
+        $("agentError").replaceChildren(refreshError);
+      }
     }finally{refreshing=false;}
   }
   async function load(){

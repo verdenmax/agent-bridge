@@ -338,6 +338,7 @@ async def check_nested_return(page,mobile):
       let stopped=false,reads=0,lists=0,branches=0,offline=false;
       window.leafCheck={
         reconnect(){offline=false;},
+        async interrupt(){offline=true;await childReading.refresh();offline=false;},
         async finish(){
           stopped=true;
           await childReading.refresh();await childReading.refresh();
@@ -384,6 +385,10 @@ async def check_nested_return(page,mobile):
         await leaf.press("Enter")
         await expect(page.locator("#agentTitle")).to_have_text("核对索引")
         await page.wait_for_function("()=>!!childReading?.page")
+        await page.evaluate("leafCheck.interrupt()")
+        await expect(page.locator("#agentError")).to_contain_text("暂时连不上电脑")
+        await page.evaluate("childReading.refresh()")
+        await expect(page.locator("#agentError")).to_be_empty()
         await page.evaluate("leafCheck.finish()")
         await expect(page.locator("#agentMessages .interrupted").last).to_be_visible()
         await expect(page.locator("#agentBranch")).to_have_attribute("title","1 个子 Agent，1 个正在执行")
