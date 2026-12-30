@@ -271,7 +271,7 @@ async function rpc(op,{session,...args}={},signal){
     // with the previous name after the roster has observed a rename.
     const result=op==="watch"?data?.snapshot:data;
     if(result&&id===version&&row?.session===session&&current?.title&&current.title!==seenTitle&&
-      result.name===seenTitle&&(sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current)))
+      (sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current)))
       result.name=current.title;
     return data;
   }
@@ -3040,6 +3040,13 @@ async function watch(session,active,initialText="",signal){
           (!snapshot||observed?.model&&
             (observed.model!==snapshot.engine_settings?.model||observed.effort!==snapshot.engine_settings?.effort));
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
+        // Publish a watch rename to the same live row immediately. The
+        // header, drawer and rename confirmation must refer to one name.
+        if(snapshot.name&&current.title!==snapshot.name&&current.engine==="codex"&&current.state!=="history"){
+          const entry=roster.find(row=>sameLiveCodex(row,current));
+          current.title=snapshot.name;
+          if(entry){entry.title=snapshot.name;lastList="";redrawTaskLists();}
+        }
         // An outdated list cannot validate a draft. Keep the requested value
         // until the new catalog confirms it or the user explicitly clears it.
         if(changedCatalog){catalogModel="";installModels([]);}
@@ -3229,9 +3236,11 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
     const next=list.find(r=>r.session===current?.session);
     // A watch can report a rename while the preceding roster is in flight.
     // Keep the title only for the same binding, never its older controls.
-    if(id===version&&next?.title&&snapshot?.name&&sameLiveCodex(next,current)){
-      if(next.title===seenName&&snapshot.name!==seenName)next.title=snapshot.name;
-      else snapshot.name=next.title;
+    // A delayed read may contain an intermediate name, not just the
+    // original. A subsequent read can still observe a deliberate rename back.
+    if(id===version&&snapshot?.name&&sameLiveCodex(next,current)){
+      if(snapshot.name!==seenName)next.title=snapshot.name;
+      else if(next.title)snapshot.name=next.title;
     }
     if(mobile)historyCache.titles(list,"roster");
     if(pages.resuming&&next&&(!next.actions.includes("history")||next.project!==current.project||threadKey(next)!==threadKey(current))){
@@ -7246,7 +7255,7 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
     const log=fetched.find(item=>item.session===current.session);
     if(log)current.reply_at=log.reply_at;
     if(seen?.row===current&&log?.title&&sameCodexLog(log,current)&&!seen.stale()){
-      if(current.title&&log.title===seen.title&&current.title!==seen.title)log.title=current.title;
+      if(current.title&&current.title!==seen.title)log.title=current.title;
       else if(log.title!==current.title){
         current.title=log.title;
         if(snapshot?.name)snapshot.name=log.title;

@@ -3383,7 +3383,8 @@ async def check_composer(page):
         // A native rename can beat an earlier watch without retiring its messages.
         const real=agentClient;
         try{
-          current={...idle,title:"旧名称"};
+          current={...idle,title:"初始名称"};
+          // The delayed reply may already contain an intermediate rename.
           agentClient=createAgentClient(()=>({snapshot:{name:"旧名称",events:[{text:"新消息"}]}}));
           const pending=rpc("watch",{session:id});
           current={...current,title:"原生改名",readonly_reason:"ARCHIVED",actions:["history"]};
@@ -3393,7 +3394,7 @@ async def check_composer(page):
             !$("draftError").textContent.includes("已归档"))throw Error("stale name or hidden archive notice");
           // An open log is updated in place, even if the delayed read comes
           // from the same object as the newer entry in the library.
-          current={...idle,title:"旧名称",state:"history",thread_ref:"history-native"};
+          current={...idle,title:"初始名称",state:"history",thread_ref:"history-native"};
           const delayed=rpc("watch",{session:id});
           current.title="历史新名称";
           const late=(await delayed).snapshot;
