@@ -237,10 +237,17 @@ const historyCache=(()=>{
     if(current||local)return !!local;
     if(online)return false;
     const count=heads().length,visible=count>0,copies=!$("savedFileList").hidden;
-    if(isConnecting()&&(state.starting||!visible&&!copies))return false;
+    if(isConnecting()&&state.starting)return false;
     $("empty").hidden=false;
     $("create").hidden=true;
     $("showSessions").hidden=!visible&&!hasTitles(state);
+    // A slow first dial can outlast the cache read by many seconds.
+    // Identify the destination without claiming the device is offline.
+    if(isConnecting()&&!visible&&!copies){
+      syncPlainText($("emptyTitle"),"正在连接 "+computers.title()+"…");
+      syncPlainText($("emptyBody"),"可从左上角菜单的设置中切换电脑。");
+      return true;
+    }
     const reason=state.busy||state.error||(!state.enabled?"离线阅读已关闭":"暂无离线记录");
     syncPlainText($("emptyTitle"),visible?`${count} 个会话可离线查看`:copiesFailed?"暂时无法读取离线文件":copies?"已保存到手机":reason);
     const hint=visible||copies?"本机只读":state.error?"请在设置中检查离线阅读。":"可从左上角菜单的设置中切换电脑";

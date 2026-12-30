@@ -4802,7 +4802,16 @@ async def offline_history(b,link):
             app=await browser.new_page(viewport={"width":377,"height":730},has_touch=True)
             app.set_default_timeout(8000)
             app.on("pageerror",lambda e:errors.append(str(e)))
-            await open_phone(app,link,native)
+            # Neither the first roster nor a local page has arrived yet.
+            started,release=list_gate=asyncio.Event(),asyncio.Event()
+            try:
+                await open_phone(app,link,native)
+                await asyncio.wait_for(started.wait(),6)
+                await expect(app.locator("#empty")).to_be_visible()
+                await expect(app.locator("#emptyTitle")).to_contain_text(await app.evaluate("computers.title()"))
+                await expect(app.locator("#create")).to_be_hidden()
+            finally:
+                release.set()
             async def open_log(expected="Cached message 169."):
                 await app.wait_for_function("()=>online&&catalog?.grant_revision")
                 await app.locator("#switcher").click()
