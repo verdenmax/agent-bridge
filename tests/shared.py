@@ -12,22 +12,21 @@ ACTIVE = "9b2a4c11-e081-4f3d-a516-2e8c4b7d1a93"
 IDLE = "0f6f107f-c720-4c9a-8e12-7d4b1f9a2c08"
 
 
-def run(*args, terminal=False, success=True):
-    master, slave = pty.openpty()
-    try:
-        p = subprocess.run(args, env=env, cwd=root, text=True, timeout=15,
-                           stdin=slave if terminal else subprocess.DEVNULL,
-                           stdout=slave if terminal else subprocess.PIPE,
-                           stderr=subprocess.PIPE)
-        result = (p.stdout or "") + p.stderr
-        assert (p.returncode == 0) == success, (args, p.returncode, result[:350])
-        return result
-    finally:
-        os.close(slave)
-        os.close(master)
+def shared_contract(d):
+    def run(*args, terminal=False, success=True):
+        master, slave = pty.openpty()
+        try:
+            p = subprocess.run(args, env=env, cwd=root, text=True, timeout=15,
+                               stdin=slave if terminal else subprocess.DEVNULL,
+                               stdout=slave if terminal else subprocess.PIPE,
+                               stderr=subprocess.PIPE)
+            result = (p.stdout or "") + p.stderr
+            assert (p.returncode == 0) == success, (args, p.returncode, result[:350])
+            return result
+        finally:
+            os.close(slave)
+            os.close(master)
 
-
-with tempfile.TemporaryDirectory(prefix="shared-",dir=os.getenv("LAB_TMPDIR","/tmp")) as d:
     root = Path(d)
     env = dict(PATH=os.environ["PATH"], HOME=d, USER="tester", LANG="C.UTF-8",
                TERM="xterm-256color", TMPDIR=d, XDG_CONFIG_HOME=d+"/.config",
@@ -83,3 +82,8 @@ else:
     assert [json.loads(x) for x in (root/"calls").read_text().splitlines()]==[
         ["--server","--conversation",ACTIVE],["--server","agentview"]]
     print("PASS AG11")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="shared-",dir=os.getenv("LAB_TMPDIR","/tmp")) as d:
+        shared_contract(d)

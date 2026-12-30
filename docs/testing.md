@@ -187,7 +187,7 @@ PAGE01/codex 核对中断和失败后只返回本页较早答复的引用，空�
 
 SEND13/codex 用共享服务协议夹具模拟超过 16 MiB 的全量历史。发送前不得下载历史，写前断线明确拒绝，写后丢回执、发言缺少轮次或追加回执指向另一轮均保持未知，相同请求 ID 不重复派发。原生消息先于回执到达时，确认文本附件会更新 watch 游标，让客户端用卡片替换附件正文。真实共享服务的三个版本再验证追加、停止、审批和正常发言。
 
-AG09 至 AG11 单独运行 `python3 tests/shared.py`，见[共享终端验证边界](components/antigravity.md)。
+AG09 至 AG11 通过 `python3 tests/shared.py` 显式运行。只有脚本入口启动空账号下的真实 CLI 检查，导入模块不触发命令。范围见[共享终端验证边界](components/antigravity.md)。
 
 [移动端工作流](../.github/workflows/mobile.yml) 另有两项安装后的 Android 13 模拟器检查，见 [Android 入口](../ci/android_ui.sh) 和[真实终端断言](../tests/android_ui.py)。分别验证 Codex 和 Claude Code 已启动时，机主界面配对、消息与回复、撤权清屏和原草稿提交，Codex 还覆盖模型切换。双架构打包、签名、资源、JNI 导出及 macOS 的 iPhone 无签名构建也在移动端工作流执行。移动端任务单独报告，不计入桌面准入总数。复现见 [移动端](../mobile/README.md)。使用 `python3 tests/phone_cli.py` 复现 LIVE03，确保真实终端先启动、机主手机后加入，服务退出后原输入框仍能提交。
 
