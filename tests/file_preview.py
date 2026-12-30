@@ -706,6 +706,18 @@ async def preview_contract(pc,app,device,capture):
         await copy("复制原文")
         assert await copied()==md
         await close.click()
+        # A deep reference must stay visible without losing the surrounding
+        # source text, even when the reader lays out lines in separate blocks.
+        lines=[f"{i:05d} 日志内容 / log" for i in range(4500)]
+        await page.evaluate("""data=>{
+          const local=new File([data],"large.log");
+          messageFiles.open({name:local.name,local,line:4097});
+        }""","\r\n".join(lines))
+        source=popup.locator("pre.filePreview")
+        await expect(source.locator("mark")).to_have_text(lines[4096])
+        await expect(source.locator("mark")).to_be_in_viewport()
+        assert await source.text_content()=="\n".join(lines)
+        await close.click()
         # A long preview can be a single unwrapped line in source view.
         for name,body in [("折行.html","<p>"+"内容"*900+"</p>"),("折行.md","内容"*900)]:
             await show(name,body.encode())

@@ -537,11 +537,21 @@ const messageFiles=(()=>{
     const live=()=>epoch===cacheVersion;
     const show=src=>{
       if(!live()||!box.isConnected)return;
-      const img=el("img");img.alt="";img.onload=()=>{if(live()&&box.isConnected)box.replaceChildren(img);};img.src=src;
+      const img=el("img");img.alt="";img.decoding="async";
+      // Keep large local images out of JS strings. Revoke even if the chip
+      // was removed or the file became unavailable during decoding.
+      const local=src instanceof Blob;
+      const url=local?URL.createObjectURL(src):src;
+      img.onload=img.onerror=event=>{
+        img.onload=img.onerror=null;
+        if(local)URL.revokeObjectURL(url);
+        if(event.type==="load"&&live()&&box.isConnected)box.replaceChildren(img);
+      };
+      img.src=url;
     };
     const start=async started=>{
       if(!live()||!box.isConnected)return;
-      if(f.local){const reader=new FileReader();reader.onload=()=>show(reader.result);reader.readAsDataURL(f.local);return;}
+      if(f.local)return show(f.local);
       const key=json([f.session,f.id]);
       if(thumbs.has(key))return show(thumbs.get(key));
       let job=pendingThumbs.get(key);
@@ -859,10 +869,34 @@ const messageFiles=(()=>{
       if(next<0)break;
       start=next+1;number++;
     }
-    if(line&&number===line){
-      const next=text.indexOf("\n",start),end=next<0?text.length:next;
-      const focus=el("mark",text.slice(start,end));
-      pre.append(text.slice(0,start),focus,text.slice(end));
+    const found=line&&number===line;
+    const next=found?text.indexOf("\n",start):-1,end=next<0?text.length:next;
+    const focus=found&&el("mark",text.slice(start,end));
+    function append(node,from,to){
+      if(focus&&from<=start&&(start<to||start===text.length&&to===start))
+        node.append(text.slice(from,start),focus,text.slice(end,to));
+      else node.textContent=text.slice(from,to);
+    }
+    // Keep complete, selectable source text, but only lay out nearby lines.
+    // Bound the node count even for a newline-heavy file. A single line is
+    // never split, so tabs, blank lines and the target mark stay intact.
+    if(text.length>65536&&CSS.supports("contain-intrinsic-block-size","auto 1lh")){
+      const group=Math.max(128,Math.ceil(text.length/4096));
+      for(let from=0,to=0;from<text.length;from=to){
+        let lines=0;
+        while(to<text.length&&lines<group){
+          const newline=text.indexOf("\n",to);
+          to=newline<0?text.length:newline+1;
+          lines++;
+        }
+        const block=el("span",null,"sourceLines");
+        block.style.containIntrinsicBlockSize="auto "+lines+"lh";
+        append(block,from,to);
+        pre.append(block);
+      }
+      if(focus&&!focus.parentNode)pre.append(focus);
+    }else append(pre,0,text.length);
+    if(focus){
       // Keep the requested line in view on rotation, until the reader takes over.
       const center=()=>{if(focus.isConnected)focus.scrollIntoView({block:"center",inline:"nearest"});};
       if(window.ResizeObserver){
@@ -873,8 +907,7 @@ const messageFiles=(()=>{
       }else requestAnimationFrame(center);
     }else{
       if(line)detail.push("无法定位，当前文件只有 "+number+" 行");
-      if(text)pre.textContent=text;
-      else pre.setAttribute("aria-label","空文件");
+      if(!text)pre.setAttribute("aria-label","空文件");
     }
     return pre;
   }
@@ -1257,6 +1290,9 @@ const messageFiles=(()=>{
       const stream=!parent&&archivePreview.streamName.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
+      const saved=f.saved||parent?.saved;
+      const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
+      const direct=!mobile&&canExport&&intent==="save";
       const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
       let blob,kind;
       if(parent){
@@ -1273,12 +1309,19 @@ const messageFiles=(()=>{
         kind={mime:"application/zip"};
       }else{
         blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
-        kind=blob?await inspect(blob):{mime:"application/zip"};
+        if(!direct)kind=blob?await inspect(blob):{mime:"application/zip"};
       }
       if(!folder&&!blob&&office&&f.local&&source.size<=filePreview.cardLimit)
         blob=f.local;
       if(!live())return;
       if(f.path&&!folder)displays.refresh(f,{blob,size:source.size,version:source.version});
+      // A direct Web download still uses the authorized versioned reader.
+      // Do not mount Markdown, images, or a large text layout just to save.
+      if(direct){
+        await save(blob||await source.read(0,undefined,live,progress),f.name,live);
+        if(live())close();
+        return;
+      }
       const {mime,text}=kind;
       let archive;
       if(!parent&&mime==="application/zip"){
@@ -1299,8 +1342,6 @@ const messageFiles=(()=>{
       // A source-line hint is meaningful only for a decoded text view.
       const line=text!==undefined&&!archive?f.line:null;
       const title=$("fileTitle"),path=f.path||f.saved?.row.path||f.name,detail=info({...f,line,size:source.size});
-      const saved=f.saved||parent?.saved;
-      const canExport=!saved?.row.limited&&!(projectPreview&&catalog?.file_policy?.preview_only);
       if(saved)detail.unshift("本机副本",computers.title(false,saved.peer),new Date(saved.row.time).toLocaleString());
       if(!canExport)detail.push("仅预览");
       if(origin)detail.push(origin);
