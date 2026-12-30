@@ -999,28 +999,38 @@ async def check_project_models(b,link,browser):
         ("turn_context",dict(model="gpt-5.7",effort="high"))]))
     await b.call("create","--id","register-other","--project",str(other))
     agy=b.project/"bin"/"agy"
-    uninstalled=agy.rename(b.project/"pending-agy")
     page=await browser.new_page()
-    requests=[]
+    requests,quota_reads=[],[]
     def capture(request):
         if request.url.endswith("/rpc"):
             body=request.post_data_json
+            if body["op"]=="quota":quota_reads.append(body["harness"])
             if body["op"] in ("catalog","create","send") and not body.get("scope_only"):
                 requests.append(body)
     page.on("request",capture)
     try:
         await page.goto(link)
         await page.wait_for_function("()=>online&&catalog?.workspace&&current")
-        # A newly installed CLI should clear its own failed quota even when
-        # the next discovery is a normal catalog, not a settings scan.
+        # Settings can observe an uninstall between two otherwise identical
+        # catalogs. The next normal discovery should clear only that failed quota.
+        assert await page.evaluate("!!catalog.installations.antigravity.selected")
+        uninstalled=agy.rename(b.project/"pending-agy")
+        await page.locator("#settings").click()
+        await page.locator("#engineCheck").click()
+        await expect(page.locator(".detectedEngine").filter(has_text="Antigravity")).to_contain_text("未找到 agy")
+        assert await page.evaluate('Object.values(catalog.installations).every(item=>!("path" in item))')
+        await page.locator("#close").click()
         card=page.locator('.quotaList [data-harness="antigravity"]')
         await page.locator("aside .quotaRing").click()
         await expect(card).to_contain_text("未安装")
+        await expect(page.locator(".quotaList")).not_to_contain_text("正在读取")
         await page.locator("#close").click()
+        before=len(quota_reads)
         uninstalled.rename(agy)
         await page.evaluate("loadCatalog()")
         await page.locator("aside .quotaRing").click()
         await expect(card).to_contain_text("剩余 61%")
+        assert quota_reads[before:]==["antigravity"],quota_reads
         await page.locator("#close").click()
         # A collapsed picker defers project discovery, not installation changes.
         codex=b.project/"bin"/"codex"
@@ -1193,6 +1203,7 @@ async def check_project_models(b,link,browser):
             await page.unroute_all(behavior="wait")
         # Project-specific models arrive with a computer-wide installation report.
         await expect(page.locator("#taskPicker")).to_be_visible()
+        assert await page.evaluate("!!catalog.installations.antigravity.selected")
         await page.locator("#harness").select_option("antigravity")
         await expect(go).to_be_enabled()
         await page.locator("#harness").select_option("codex")

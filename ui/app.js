@@ -4191,6 +4191,13 @@ function engineSettings(){
   const active=()=>$("modal").open&&list.isConnected;
   async function inspect(){
     checkingInstallations??=rpc("engine_check").then(result=>{
+      // A reinstall can leave the next catalog identical to the one before
+      // this scan. Compare with what we just saw, without retaining local paths.
+      if(catalog){
+        const installations={...catalog.installations};
+        for(const [key,{path,...info}] of Object.entries(result))installations[key]=info;
+        catalog={...catalog,installations};
+      }
       quota.recheckInstallations();
       return result;
     }).finally(()=>{
@@ -5659,9 +5666,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(result.installations){
             const keys=Object.keys(result.installations);
             if(catalogRequest)catalogRequest.projectRead=result;
-            if(keys.some(key=>json(installed?.[key])!==json(result.installations[key])))catalogAt=null;
+            const changed=keys.some(key=>json(installed?.[key])!==json(result.installations[key]));
             quota.recheckInstallations(result.installations,installed);
             installed={...installed,...result.installations};
+            if(changed){
+              catalogAt=null;
+              catalog={...catalog,installations:installed};
+            }
             for(const key of keys)if(force||key==="codex")installationErrors.delete(key);
           }
           if(force){
