@@ -444,7 +444,23 @@ function repeatedVoiceTap(event){
   return last?.composer==="cancelVoice"&&(last.held||repeatTap(last,event))||
     last?.voice?.held||repeatTap(last?.voice,event);
 }
+const removeAction="#attachments .chip button.quiet,.fileGrantOptions .row button.quiet";
+function composerButton(control){
+  return control?.matches("#send,#stop,#finishVoice,#cancelVoice,#mic")?control.id:null;
+}
+function repeatComposer(action,last){
+  // Starting another dictation is intentional unless Send or Stop disappeared.
+  return action==="mic"?["send","stop"].includes(last?.composer):action&&last?.composer;
+}
 document.addEventListener("mousedown",event=>{
+  const button=event.target.closest?.("button"),last=lastSurfaceTap;
+  // A second press must not put keyboard focus on the replacement Stop or
+  // Remove button. Pressing Enter there would bypass the click guard.
+  if(!tour.active()&&last&&(last.held||repeatTap(last,event))&&
+      (repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)))
+    event.preventDefault();
+  if(!mobile&&document.activeElement===$("text")&&button?.matches("#send,#stop,#attachments .chip button.quiet"))
+    event.preventDefault();
   // Suppress the native focus change as well as the click. Otherwise Enter
   // can submit the form after a rejected double click moved focus to Save.
   if(event.target.closest?.("#composer")&&repeatedVoiceTap(event)||
@@ -502,7 +518,7 @@ document.addEventListener("click",event=>{
   // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
   // The guide already restricts clicks to its highlighted control, which
   // may intentionally overlap the next step in a small window.
-  const composer=control?.matches("#send,#stop,#finishVoice,#cancelVoice,#mic")?control.id:null,guided=tour.active();
+  const composer=composerButton(control),guided=tour.active();
   const last=guided?null:lastSurfaceTap;
   // Consecutive navigation inside the same dialog is intentional. Archive
   // folders share a page, but Retry replaces it with a fresh list.
@@ -513,9 +529,7 @@ document.addEventListener("click",event=>{
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";
-  // Starting another dictation is intentional. Only guard Mic when a turn
-  // action vanishes and leaves the microphone under the finger.
-  const repeatCommand=composer==="mic"?["send","stop"].includes(last?.composer):composer&&last?.composer;
+  const repeatCommand=repeatComposer(composer,last);
   // A deferred or incomplete answer dispatches nothing. A new approval
   // may still arrive under the same finger before the next tap.
   const deciding=control?.matches(".decision .row button");
@@ -525,7 +539,7 @@ document.addEventListener("click",event=>{
   // A successful retry can move Create or Save under the pointer.
   const repeatTask=last?.editingTask&&control?.id==="startTask";
   // Removing one attachment or directory can put another under the same finger.
-  const removing=control?.matches("#attachments .chip button.quiet,.fileGrantOptions .row button.quiet");
+  const removing=control?.matches(removeAction);
   // A fast rejection can put the same submission back under the finger.
   // Editing its field already clears lastSurfaceTap.
   const submission=control?.matches("#forkWriter,[data-control]");
@@ -535,7 +549,7 @@ document.addEventListener("click",event=>{
     resetTaskFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
-  lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
+  lastSurfaceTap={layer,page:sheetPage,guided,touch:pressed?.touch,adding:control?.classList.contains("addComputer"),
     checkingEngines:control?.id==="recheckEngines",
     checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate,#phoneRecheck"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
@@ -3366,7 +3380,11 @@ function chooseFiles(id){
   const picker=$("picker");
   picker.oncancel=()=>clearPicker(picker);
   picker.onchange=()=>{
-    if(picker.isConnected&&id===version)addLocalFiles(picker.files);
+    if(picker.isConnected&&id===version){
+      if(!mobile&&document.activeElement===$("attach")&&!document.querySelector("dialog[open]"))
+        $("text").focus({preventScroll:true});
+      addLocalFiles(picker.files);
+    }
     clearPicker(picker);
   };
   picker.click();
@@ -3405,18 +3423,22 @@ function attachmentOptions(){
   projectChoice.id="browseAttachment";projectChoice.hidden=!projectFiles();
   composerModal("添加到对话",...items,projectChoice);
 }
-async function upload(session,file,checkDraft,prior){
+async function upload(session,file,checkDraft,prior,progress){
+  let reported=0;
   let token,offset=0;
   while(offset<file.size){
     const end=Math.min(offset+32768,file.size);
     const bytes=new Uint8Array(await file.slice(offset,end).arrayBuffer());
     checkDraft();
-    const data=btoa(String.fromCharCode(...bytes));
+    const data=bytes.toBase64?.()??btoa(String.fromCharCode(...bytes));
     const result=await rpc("upload",{session,name:file.name,offset,data,token,finish:end===file.size});
     // A new file starts its own reference. Every later chunk must confirm it.
     if(result?.offset!==end||result.finished!==(end===file.size)||typeof result.token!=="string"||
        !result.token||(offset?result.token!==token:prior.includes(result.token)))throw Error("附件上传未完成");
     token=result.token;offset=end;
+    // Use acknowledged bytes, with at most twenty paints per file.
+    const percent=Math.floor(end*100/file.size);
+    if(end<file.size&&percent>=reported+5){reported=percent;progress?.(percent);}
   }
   return token;
 }
@@ -3755,6 +3777,8 @@ async function submit(op,reply){
   if(op!=="interrupt"&&((!text.trim()&&!selected.length)||!fitsMessage(text))){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
+  if(!mobile&&!reply&&document.activeElement?.matches("#send,#stop")&&!$("text").disabled)
+    $("text").focus({preventScroll:true});
   if(!reply&&op!=="interrupt"&&localCommand(text))return;
   if(!reply&&op!=="interrupt"&&withdrawnReview)return;
   if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
@@ -3896,9 +3920,13 @@ async function submit(op,reply){
     try{
       if(files.length)args.attachments=[];
       for(const file of uploads){
-        r.message="正在发送附件 "+(args.attachments.length+1)+" / "+files.length;
-        if(version===guard)syncOutgoing();
-        args.attachments.push(await upload(session,file,checkDraft,args.attachments));
+        const label="正在上传附件 "+(args.attachments.length+1)+" / "+files.length;
+        const progress=percent=>{
+          r.message=percent?label+" · "+percent+"%":label;
+          if(version===guard)syncOutgoing();
+        };
+        progress(0);
+        args.attachments.push(await upload(session,file,checkDraft,args.attachments,progress));
       }
       checkDraft();
     }catch(e){
@@ -5592,6 +5620,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
     };
     async function commit(text,path){
+      const focusDraft=!mobile&&!lastSurfaceTap?.touch;
       if(!online)throw Error("OFFLINE");
       const generation=cycle,spec=selection();
       fields.saving=true;
@@ -5656,6 +5685,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         await refresh();return;
       }
       dismiss();select(row,{initialText:text,initialModels:options.codex,createdAtRevision:revision});
+      if(focusDraft&&!document.hidden&&!document.querySelector("dialog[open]")&&
+        [$("new"),$("create"),document.body].includes(document.activeElement)){
+        $("scroll").focus({preventScroll:true});
+        keyboardTask=version;focusOpenedTask();
+      }
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{

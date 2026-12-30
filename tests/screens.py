@@ -4681,6 +4681,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#text").fill("只用一次")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("查询状态")
+        await expect(pc.locator("#text")).to_be_focused()
         await expect(pc.locator("#attachments .chip")).to_have_count(0)
         await pc.locator("#text").fill("继续原会话")
         await pc.locator("#send").click()
