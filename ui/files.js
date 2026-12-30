@@ -1341,7 +1341,7 @@ function directoryWindow(scroll,list,item){
     }
   });
   const insetOf=name=>buttons.get(name)?.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
-  return {paint,insetOf,set(entries,top=scroll.scrollTop,target,inset,focus=true){
+  return {paint,insetOf,get count(){return data.length;},set(entries,top=scroll.scrollTop,target,inset,focus=true){
     data=entries;index=new Map();
     data.forEach((entry,i)=>index.set(entry.name,i));
     measure();
@@ -1354,15 +1354,37 @@ function directoryWindow(scroll,list,item){
 // for reads still requires a positive reply for this exact scope and version.
 function directoryCache(){
   const saved=new Map();
+  const key=(directory,options)=>json([directory,options]);
+  const get=(directory,options)=>saved.get(key(directory,options));
   let count=0;
-  function drop(key){
-    const value=saved.get(key);
-    if(value){count-=value.items.length;saved.delete(key);}
+  function drop(id){
+    const value=saved.get(id);
+    if(value){count-=value.items.length;saved.delete(id);}
   }
-  return {get:key=>saved.get(key),drop,put(key,value){
-    drop(key);
-    if(value.items.length>5000)return;
-    saved.set(key,value);count+=value.items.length;
+  function forget(directory){
+    for(const [id,page] of saved)if(page.directory===directory)drop(id);
+  }
+  // A completed search can be empty. Widen it from the latest compatible
+  // listing of this directory, without borrowing its cursor or revision.
+  function preview(directory,{sort,query=""},current){
+    const term=query.toLowerCase();
+    const latest=[...saved.values()].reverse().find(page=>
+      page.directory===directory&&term.includes(page.query?.toLowerCase()||""));
+    // A different sort may have loaded only its first page.
+    const source=latest&&(get(directory,{sort,query:latest.query})||latest);
+    const items=(source?.items||[...current.values()]).filter(entry=>entry.name.toLowerCase().includes(term));
+    if(sort&&source?.sort!==sort){
+      const value=entry=>sort==="name"?0:entry[sort]||0;
+      items.sort((a,b)=>Number(b.directory)-Number(a.directory)||value(b)-value(a)||
+        (a.name<b.name?-1:a.name>b.name?1:0));
+    }
+    return items;
+  }
+  return {get,forget,preview,put(directory,options,page){
+    const id=key(directory,options);
+    drop(id);
+    if(page.items.length>5000)return;
+    saved.set(id,{directory,...options,...page});count+=page.items.length;
     while(count>5000||saved.size>16)drop(saved.keys().next().value);
   }};
 }
@@ -1479,7 +1501,7 @@ function fileBrowser({session,project,back,choose}={}){
       if(trail.childNodes.length)trail.append(icon("chevron"));
       const name=p.folder?p.folder.split("/").at(-1):rootLabel||location?.name||folderName(project)||"当前任务";
       const crumb=button(name,"quiet",()=>{
-        if(p===state)state.visit={top:scroll.scrollTop,count:byName.size};
+        if(p===state)state.visit={top:scroll.scrollTop,count:viewport.count};
         directory(p);
       });
       // Allow a swipe to reveal the distinguishing part of a long root label.
@@ -1533,13 +1555,14 @@ function fileBrowser({session,project,back,choose}={}){
     // On return, first-page rows must not appear under the pointer while
     // the next page containing the original folder is still on its way.
     const filters=()=>filtersAvailable?{sort:sort.value,query:search.value.trim()}:{};
-    const cacheKey=options=>json([catalog?.grant_revision,selector,folder,options]);
-    const prior=visit&&cache.get(cacheKey(filters()));
-    if(prior){
-      byName=new Map(prior.items.map(entry=>[entry.name,entry]));
+    const directoryKey=()=>json([catalog?.grant_revision,selector,folder]);
+    const preview=()=>cache.preview(directoryKey(),filters(),byName);
+    if(visit){
+      const prior=preview();
+      byName=new Map(prior.map(entry=>[entry.name,entry]));
       // Return to the same visual anchor even if earlier rows wrapped.
       // Wait for confirmation before moving keyboard focus to the row.
-      viewport.set(prior.items,visit.top,visit.name,visit.inset,false);
+      viewport.set(prior,visit.top,visit.name,visit.inset,false);
       visit.restoredTop=scroll.scrollTop;
     }
     delete state.visit;
@@ -1560,7 +1583,7 @@ function fileBrowser({session,project,back,choose}={}){
       const open=row(entry.name,detail,entry.directory,()=>{
         if(!live()||$("choicePanel").open)return;
         if(!entry.directory)return messageFiles.open(file);
-        state.visit={top:scroll.scrollTop,name:entry.name,count:byName.size,
+        state.visit={top:scroll.scrollTop,name:entry.name,count:viewport.count,
           inset:open.getBoundingClientRect().top-scroll.getBoundingClientRect().top};
         directory({folder:path,location,parent:state,sort:sort.value});
       });
@@ -1579,11 +1602,15 @@ function fileBrowser({session,project,back,choose}={}){
         ++sheetPage;
         trigger.setAttribute("aria-disabled","true");trigger.textContent=progress;
       }else foot.replaceChildren(el("p",progress));
-      const options=filters(),grant=catalog,key=cacheKey(options);
+      const options=filters(),grant=catalog;
       if(visit&&!after){visit.pending=new Map();visit.extended=false;}
-      const saved=!after&&cache.get(key);
-      const read=()=>rpc("files",{...selector,folder,after,...options,
-        ...(saved?.listing_revision&&{listing_base:saved.listing_revision})});
+      let scopeKey,saved;
+      const read=()=>{
+        scopeKey=directoryKey();
+        saved=!after&&cache.get(scopeKey,options);
+        return rpc("files",{...selector,folder,after,...options,
+          ...(saved?.listing_revision&&{listing_base:saved.listing_revision})});
+      };
       let checked=false;
       try{
         let page;
@@ -1648,7 +1675,7 @@ function fileBrowser({session,project,back,choose}={}){
         }
         byName=received;
         const items=[...byName.values()];
-        cache.put(key,{items,next,listing_revision:revision});
+        cache.put(scopeKey,options,{items,next,listing_revision:revision});
         // Measuring wrapped names and removing the retry footer can move
         // scrollTop even though the reader stayed on exactly the same row.
         const resume=visit&&document.activeElement===$("dialogTitle")&&
@@ -1668,12 +1695,13 @@ function fileBrowser({session,project,back,choose}={}){
         visit=null;
       }catch(e){
         if(!live()||request!==seq)return;
-        if(!connectionInterrupted(e)&&(!after||visit||e.message==="DENIED")){
-          cache.drop(key);byName.clear();revision=null;visit=null;
+        const unavailable=["DENIED","PROJECT_UNAVAILABLE"].includes(e.message);
+        if(!connectionInterrupted(e)&&(!after||visit||unavailable)){
+          cache.forget(scopeKey);byName.clear();revision=null;visit=null;after=undefined;
           viewport.set([]);
         }
         if(visit)visit.pending=null;
-        if(pick&&["DENIED","PROJECT_UNAVAILABLE"].includes(e.message))pick.disabled=true;
+        if(pick&&unavailable)pick.disabled=true;
         const retry=atTrigger()||(visit&&document.activeElement===$("dialogTitle")&&!scroll.scrollTop);
         error(foot,e,()=>load(visit?undefined:after),checked);
         if(retry)foot.querySelector("button")?.focus({preventScroll:!!visit});
@@ -1682,11 +1710,8 @@ function fileBrowser({session,project,back,choose}={}){
     function filter(debounce){
       clearTimeout(timer);++seq;next=null;
       state.sort=sort.value;state.query=search.value;visit=null;
-      // Backspace must be able to widen a failed search. Only a confirmed
-      // first page replaces the source set, never a provisional filter.
-      const term=search.value.trim().toLowerCase();
       foot.replaceChildren(el("p",progress));
-      viewport.set([...byName.values()].filter(entry=>entry.name.toLowerCase().includes(term)),0);
+      viewport.set(preview(),0);
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
     search.oninput=()=>filter(true);

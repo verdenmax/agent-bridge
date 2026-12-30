@@ -5622,6 +5622,27 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(retry).to_be_visible()
             await expect(app.locator('.fileEntry[title="plan.md"]')).to_be_visible()
             await expect(row).to_have_count(0 if term else 1)
+        # Even a successful empty search must leave the original rows
+        # available when a disconnect interrupts clearing the field.
+        search=app.get_by_label("搜索当前目录")
+        await search.fill("no-such-fixture.txt")
+        await expect(app.locator(".fileStatus")).to_have_text("没有匹配的项目")
+        store["offline_directory"]=True
+        await search.press("Escape")
+        await expect(retry).to_be_visible()
+        await expect(row).to_contain_text("超过 64 MiB")
+        # An explicit denial retires every filter for this directory.
+        denied=asyncio.Event()
+        denied.set()
+        store["deny_search"]=asyncio.Event(),denied
+        await search.fill("plan.md")
+        await expect(app.locator(".fileStatus")).to_contain_text("不在授权范围内")
+        store["offline_directory"]=True
+        await search.press("Escape")
+        await expect(retry).to_be_visible()
+        await expect(app.locator(".filePane .fileEntry")).to_have_count(0)
+        await retry.press("Enter")
+        await expect(row).to_contain_text("超过 64 MiB")
         # With size already known, do not read even if the file has since shrunk.
         large.write_bytes(b"new")
         await app.wait_for_function("()=>sessionReady()&&!$('text').disabled")
