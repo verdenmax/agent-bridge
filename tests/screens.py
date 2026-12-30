@@ -1397,6 +1397,14 @@ async def check_composer(page):
                 throw Error("stream restart displaced or duplicated the partial reply");
               snapshot=before;
             }
+            if(text===plain){
+              // The rolling feed drops the prefix, then the final reply
+              // restores it. The line being read belongs to both windows.
+              const clipped=text.slice(text.indexOf("reading-12"))+"\\nmore";
+              await tick(stream,{parts:[{...first,clipped:true,text:clipped}]});
+              if(Math.abs(distance(mark($("flow"))))>36||!mobile&&selection.toString()!==needle)
+                throw Error("feed clipping displaced a surviving line");
+            }
             const record={...older,text:reconnect?text+"\\nmore":text,position:3,message_ref:first.message_ref};
             await tick(watch,{snapshot:{events:[...snapshot.events,record]}});check(false);
             const row=$("messages").lastElementChild;

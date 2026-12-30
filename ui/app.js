@@ -1362,12 +1362,19 @@ function renderFlow(parts,trackReplies=false){
   const preview=!was&&liveAssistant&&watchHandoff(visible,bottom,true);
   if(was!==liveAssistant&&snapshot?.events.some(e=>e.streaming||e.kind==="tool"))draw(snapshot);
   const prior=new Map(Array.from(pane.children,row=>[row.partKey,row]));
+  const shifted=[];
   const rows=visible.map(item=>{
     const key=json([item.role,item.message_ref||item.id]),old=prior.get(key);
     const row=old&&old.flowPart.turn===item.turn?old:deltaRow(item.role);
     if(!row.partKey){
       row.partKey=key;
       if(toolPart(item))row.dataset.tool=item.id;
+    }else if(!held&&item.role==="assistant"&&item.clipped&&!item.append&&item.turn&&
+        item.message_ref&&row.flowPart.message_ref===item.message_ref&&(!bottom||!getSelection()?.isCollapsed)){
+      const live=row.lastElementChild;
+      const shift=clippedShift(live.replySource,item.text);
+      const apply=shift&&replyReading(live,item.text,bottom,{shift});
+      if(apply)shifted.push(()=>apply(live));
     }
     row.flowPart=item;
     return row;
@@ -1393,6 +1400,7 @@ function renderFlow(parts,trackReplies=false){
     // A formula can close in the same update that removes an earlier row.
     for(const apply of afterRows)apply();
   }
+  for(const apply of shifted)apply();
   if(preview)preview(rows);
   // Appending below a reader can create overflow without a scroll event.
   if(!bottom&&pages.following)trackTranscript();
@@ -1509,7 +1517,7 @@ function projectFiles(){
     (!current?!!catalog.workspace:catalog.machine||!current.project||current.project===catalog.project);
 }
 async function stream(session,active,signal){
-  let since,parts=[],revision=flowRevision;
+  let since,parts=[],revision=flowRevision,checkedTurn;
   while(active()){
     if(revision!==flowRevision){revision=flowRevision;since=undefined;parts=[];}
     if(!has("stream")&&(streamReady||flowPaused)){
@@ -1530,6 +1538,16 @@ async function stream(session,active,signal){
         // A delayed frame with the old values still owns its text deltas.
         if(!superseded)liveOptions(frame);
         parts=mergeParts(parts,frame.parts);renderFlow(parts,true);
+        // The roster may have reported an active task before turn/start
+        // acknowledged its controls. Ask once on actual output. Only the
+        // refreshed host capability list can enable steering.
+        const turn=snapshot?.active_turn;
+        if(turn&&turn!==checkedTurn&&current.managed&&current.engine==="codex"&&
+          !refreshing&&online&&!document.hidden&&has("interrupt")&&!has("steer")&&
+          frame.parts.some(p=>p.turn===turn&&p.text)){
+          checkedTurn=turn;
+          refresh();
+        }
       }
       // Re-read the feed once if a concurrent watch superseded its settings.
       since=superseded?undefined:frame.cursor;
