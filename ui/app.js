@@ -556,7 +556,7 @@ document.addEventListener("click",event=>{
     composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
-let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
+let modalBack,editorAllowed,retireEditor,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -685,12 +685,16 @@ function visibleWithin(item,container=$("dialogBody")){
   const row=item.getBoundingClientRect(),view=container.getBoundingClientRect();
   return row.top<view.bottom&&row.bottom>view.top;
 }
+function leaveEditor(){
+  retireEditor?.();retireEditor=null;
+  editorAllowed=null;draftDialog=false;
+}
 function modal(title,...children) {
   messageActions.cancelShare();
   sheetPage++;
   if(drawer)drawerVisit=saveDrawer();
   else if($("modal").classList.contains("navDrawer"))rememberPreview(drawerVisit);
-  editorAllowed=null;draftDialog=false;
+  leaveEditor();
   dialogSession=null;
   parentPage(null);
   drawer=null;
@@ -722,7 +726,7 @@ function dismiss(){
   const reading=mobile&&!current&&online&&roster.length&&$("modal").open&&
     $("dialogBody").querySelector(".copyList");
   messageActions.cancelShare();
-  editorAllowed=null;draftDialog=false;
+  leaveEditor();
   rememberTaskRows();
   drawer=null;drawerVisit=null;
   pickers.close();
@@ -1631,7 +1635,15 @@ $("modelPicker").onclick=async()=>{
       const pending=()=>historyModels===scope&&scope.read===read;
       controls();
       try{
-        const data=await projectCatalog(scope.project,viewSignal());
+        // Leaving the button cancels opening the menu, not a read that
+        // another click on the same view can still join.
+        if(scope.probe?.revision!==revision){
+          const promise=projectCatalog(scope.project,viewSignal()).finally(()=>{
+            if(scope.probe?.promise===promise)scope.probe=null;
+          });
+          scope.probe={revision,promise};
+        }
+        const data=await scope.probe.promise;
         if(!pending()||!active())return;
         if(!data.harnesses.codex.length)throw Error("CODEX_MODELS_FAILED");
         scope.options=data.harnesses.codex;
@@ -2683,7 +2695,10 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   if(row&&row.state!=="history"){
     // Reuse the form’s confirmed project models, even for an empty task.
     // A second app-server can race the first turn on a cold Windows host.
-    if(row.engine==="codex"&&(initialText||initialModels?.length&&createdAtRevision===firstSendKey())){
+    // Claude starts with the same aliases. The first negotiated
+    // model_revision still replaces them on watch.
+    const fromForm=row.engine!=="antigravity"&&initialModels?.length&&createdAtRevision===firstSendKey();
+    if(fromForm||row.engine==="codex"&&initialText){
       if(initialModels?.length)installModels(initialModels);
       else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
     }else if(row.engine!=="antigravity"){
@@ -2714,6 +2729,10 @@ let watchSequence=0,watchRetry;
 // foreground reads to the view, never commands or receipt recovery.
 let viewReader,watchReader;
 function retireReaders(){
+  if(!mobile&&modelRead){
+    clearTimeout(modelRead.timer);
+    modelRead={id:modelRead.id,paused:true};
+  }
   watchReader?.abort();
   viewReader?.abort();
   watchReader=viewReader=undefined;
@@ -2768,18 +2787,19 @@ function models(session,id,defer=false){
   if(modelRead?.id===id&&modelRead.promise)return modelRead.promise;
   clearTimeout(modelRead?.timer);
   const pending=modelRead={id};
+  if(!mobile&&document.hidden){pending.paused=true;return;}
   if(defer){
     pending.timer=setTimeout(()=>models(session,id),180);
     return;
   }
-  pending.promise=readModels(session,id);
+  pending.promise=readModels(session,id,pending);
   return pending.promise;
 }
-async function readModels(session,id){
+async function readModels(session,id,pending){
   const requested=snapshot?.model_revision;
   try{
     const list=await rpc("models",{session},viewSignal());
-    if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
+    if(modelRead!==pending||id!==version||!has("models")||requested!==snapshot?.model_revision)return;
     // A failed native Codex enumeration may return an empty model list.
     // Let the user retry without reselecting or losing the draft.
     modelReadFailed=!list.models.length&&current.engine==="codex"?id:undefined;
@@ -2787,13 +2807,13 @@ async function readModels(session,id){
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
   }catch{
-    if(id===version&&requested===snapshot?.model_revision&&!modelOptions.length){
+    if(modelRead===pending&&id===version&&requested===snapshot?.model_revision&&!modelOptions.length){
       modelReadFailed=id;
       controls();
     }
   }
   finally{
-    if(modelRead?.id===id){
+    if(modelRead===pending){
       modelRead=undefined;
       if(id===version&&requested!==snapshot?.model_revision)models(session,id);
     }
@@ -3085,7 +3105,8 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       const load=!has("models")&&next.actions.includes("models");
       reconcileReviewer(next);
       if(!next.title&&current.title)next.title=current.title;
-      current=next;header();if(load)models(current.session,version);
+      current=next;header();
+      if(load||modelRead?.paused&&modelRead.id===version)models(current.session,version,!load);
     }else if(!reading&&$("empty").hidden)select(null);
     // Start with the final selection. Selecting the first live task changes
     // version and would immediately retire this initial activity read.
@@ -5161,16 +5182,16 @@ function efforts(select,options,model,preferred=""){
   if(values.includes(preferred))select.value=preferred;
   select.disabled=values.length===0;
 }
-function knownProjects(data,preferred){
-  return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
+function knownProjects(data,preferred,visible=[]){
+  return [...new Set([preferred,...(data?.projects||[]),...visible,...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
 // Native option labels collapse spaces. Keep the path value literal.
 function projectOptionLabel(label){
   return label.replace(/^ +| {2,}| $/g,spaces=>"\u00a0".repeat(spaces.length));
 }
-function projectField(data,preferred,manual=false){
+function projectField(data,preferred,manual=false,visible=[]){
   if(!data.machine)return {nodes:[el("p",data.project,"fixedProject")],value:()=>data.project};
-  const paths=knownProjects(data,!manual&&preferred||data.project),labels=projectLabels(paths);
+  const paths=knownProjects(data,!manual&&preferred||data.project,visible),labels=projectLabels(paths);
   const control=el("select");control.id="taskProject";
   // Native selects clip long common prefixes. Use the rail's distinguishing
   // names and leave the exact destination visible outside the select.
@@ -5206,7 +5227,9 @@ function projectField(data,preferred,manual=false){
 async function taskDialog(settings=false,initialText="",origin=null,recovery=null,
   projectHint=recovery?.creation.project||(drawer?.panel?.project()??sidebar?.project())||current?.project||null){
   const top=el("p"),prompt=el("textarea");
-  const fields=el("div",null,settings?"taskDefaults":"taskSetup");
+  const fields=el("fieldset",null,"dialogFields "+(settings?"taskDefaults":"taskSetup"));
+  // The activity list may know newer projects than a warm model catalog.
+  const visibleProjects=(drawer?.panel||sidebar)?.projects?.()||[],projectScope=catalog&&grantKey(catalog);
   const loading=el("p",null,"taskLoading");
   loading.setAttribute("role","status");
   const form=el("fieldset",null,"dialogFields");
@@ -5302,7 +5325,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(!data.workspace||!data.write)throw Error("DENIED");
     let options=data.harnesses,installed=data.installations;
     const defaults=recovery?.creation.spec||data.defaults;
-    const project=settings?null:projectField(data,projectHint,recovery?.creation.manual);
+    const project=settings?null:projectField(data,projectHint,recovery?.creation.manual,
+      projectScope===grantKey(data)?visibleProjects:[]);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -5337,7 +5361,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Blurring the manual path starts discovery just before a tap lands.
       // The engine default can be submitted while its catalog is loading.
       const checking=probe==="loading"||probe==="editing"||probe==="offline";
-      go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||!!rejectedChoice()||
+      go.disabled=fields.disabled||!online||conflict||!missing.hidden||settings&&!fields.changed()||!!rejectedChoice()||
         (checking||probeError===projectError)&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
       const label=online&&checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
@@ -5423,7 +5447,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
             if(byProject)return await syncModels({force:true});
-            form.disabled=true;
+            fields.disabled=true;updateAction();
+            loading.textContent="正在重新检测引擎和模型…";
+            installHint.hidden=true;fields.append(loading);
             invalidateTaskCatalog();
             const latest=await loadCatalog();
             if(!open()||!latest.workspace||!latest.write)return;
@@ -5436,7 +5462,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             checkConflict(latest);
           }catch(e){if(open())throw e;}
           finally{
-            if(!byProject){form.disabled=false;updateAction();}
+            if(!byProject){
+              fields.disabled=false;loading.remove();
+              if(open())showAvailability();
+            }
             restore(installHint.querySelector("button")||(section.open&&!trigger.disabled?trigger:title));
           }
         },{keepFocus:true}));
@@ -5472,19 +5501,28 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     // Project probes belong to this form. Never install a target project's
     // options as the computer's defaults or reuse the previous path's models.
-    const probes=new Map();
+    let lookup;
+    function cancelLookup(){
+      lookup?.controller?.abort();
+      lookup=null;
+    }
+    retireEditor=()=>{++read;cancelLookup();};
     function probeProject(path,force){
       const key=json([path,connection,grantKey(catalog)]);
-      if(!force&&probes.has(key))return probes.get(key);
-      const pending=projectCatalog(path).finally(()=>{
-        if(probes.get(key)===pending)probes.delete(key);
+      if(!force&&lookup?.key===key)return lookup.promise;
+      cancelLookup();
+      const controller=mobile?null:new AbortController();
+      const promise=projectCatalog(path,controller?.signal).finally(()=>{
+        if(lookup?.promise===promise)lookup=null;
       });
-      probes.set(key,pending);return pending;
+      lookup={key,path,controller,promise};
+      return promise;
     }
     async function syncModels({editing=false,force=false,settle=false}={}){
       const request=++read,saved=preferred();
       resumeRead=null;
       options=data.harnesses;probe=probeError="";
+      if(lookup&&project?.value()!==lookup.path)cancelLookup();
       if(!differentProject())return setModels(saved);
       const path=project.value();
       options={...options,codex:[]};
@@ -5689,7 +5727,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         keepFirstDraft(row.session,text);
         await refresh();return;
       }
-      dismiss();select(row,{initialText:text,initialModels:options.codex,createdAtRevision:revision});
+      dismiss();select(row,{initialText:text,initialModels:options[row.engine],createdAtRevision:revision});
       if(focusDraft&&!document.hidden&&!document.querySelector("dialog[open]")&&
         [$("new"),$("create"),document.body].includes(document.activeElement)){
         $("scroll").focus({preventScroll:true});
@@ -5705,8 +5743,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const restore=holdFocus();
       // Submitting with the engine default retires any pending project
       // probe. A late catalog must not hide the actual creation error.
+      cancelLookup();
       if(probe){
-        ++read;probes.clear();resumeRead=null;probe="";
+        ++read;resumeRead=null;probe="";
         installHint.hidden=true;
       }
       let retry;
@@ -5740,7 +5779,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(recovery?.failed)rejectedOption(recovery.rejection);
     syncModels();
     return latest=>{
-      if(!open()||form.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
+      if(!open()||form.disabled||fields.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
       checkConflict(latest);
       if(latest===data||json([data.harnesses,installed])===json([latest.harnesses,latest.installations]))return;
       // Keep the base catalog fresh without touching another project's
@@ -6624,7 +6663,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   }
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
   const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,preview,
-    marker:session=>markers.get(session),project:()=>project.value};
+    marker:session=>markers.get(session),project:()=>project.value,projects:()=>local?[]:projects};
   return panel;
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata

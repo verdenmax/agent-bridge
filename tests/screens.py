@@ -900,7 +900,14 @@ async def check_project_models(b,link,browser):
         picker=page.locator("#modelPicker")
         await expect(picker).to_have_attribute("title","GPT-5.7 · High")
         assert not requests
-        await picker.click()
+        # Escape dismisses the first invitation. Reopening in the same view
+        # before the result arrives must share the one project lookup.
+        await picker.focus()
+        await picker.evaluate("""button=>{
+          button.click();
+          button.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+          button.click();
+        }""")
         await page.locator("#choicePanel .pickerModel").click()
         await expect(page.locator("#choicePanel [data-model]")).to_have_attribute("data-model","gpt-5.7")
         await page.locator("#choicePanel [data-model]").click()
@@ -5039,7 +5046,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 body["data"]["harnesses"]["codex"]=[]
             await route.fulfill(response=result,json=body)
         await pc.route("**/rpc",refreshed)
-        await retry_models.click()
+        # Inspect synchronously before a fast host can reply.
+        await retry_models.evaluate("""button=>{
+          button.focus();button.click();
+          if($("prompt").matches(":disabled")||!$("startTask").disabled||
+              !document.querySelector(".taskLoading")?.textContent.includes("正在重新检测"))
+            throw Error("Cannot continue drafting during a model retry");
+        }""")
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
         await expect(retry_models).to_be_focused()
         await expect(pc.locator(".installHint")).to_contain_text("未读到 Codex 模型列表")

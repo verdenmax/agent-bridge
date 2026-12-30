@@ -8,7 +8,7 @@ function createAgentClient(dispatch){
     return dispatch(session===undefined?{...args,op}:{...args,op,session},signal);
   };
   return Object.freeze({
-    call:(op,args)=>invoke(op,args),
+    call:(op,args,signal)=>invoke(op,args,undefined,signal),
     session(id){
       if(typeof id!=="string"||!id)throw TypeError("Missing session");
       return Object.freeze({id,call:(op,args,signal)=>invoke(op,args,id,signal)});
