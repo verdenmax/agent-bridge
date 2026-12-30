@@ -3075,8 +3075,14 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       // The drawer may still be waiting for an older grant. Verify independently
       // before restoring pending work, even on hosts without revisions.
       const revision=list[0]?.grant_revision;
-      const fresh=computers.sealed()||revision&&revision!==catalog?.grant_revision;
-      grant=await (fresh?queryScope():readScope());
+      const changed=revision&&revision!==catalog?.grant_revision;
+      if(online&&changed&&catalog?.grant_revision&&!awaitingRoster()){
+        // This list already rules out the old grant. Keep the draft editable
+        // while checking the new scope and its matching session snapshot.
+        foregroundCycle=cycle;
+        controls();
+      }
+      grant=await (changed||computers.sealed()?queryScope():readScope());
       if(stale())return;
       if(revision&&catalog?.grant_revision&&revision!==catalog.grant_revision){
         // A grant change can overtake an already authorized list. Re-read
@@ -5019,23 +5025,23 @@ async function boot(){
   document.addEventListener("visibilitychange",()=>{
     if(hidden===document.hidden)return;
     hidden=document.hidden;
-    restartObservations(!hidden);
+    restartObservations();
   });
 }
 // A route change and a return from the background both supersede old reads.
 // Never restart a command or auto-send a first draft on this path.
-function restartObservations(foreground=false){
+function restartObservations(){
   retireReaders();
   ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   retireChildReads();
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
-  if(foreground){
-    foregroundCycle=cycle;
-    $("startTask")?.syncConnection();
-  }
-  if(current&&current.state!=="history"&&(foreground||needsReplyCheck())){
+  // The first watch on a new route may introduce a question before the
+  // roster confirms whether this device can still answer it.
+  foregroundCycle=cycle;
+  $("startTask")?.syncConnection();
+  if(current&&current.state!=="history"){
     recoveryCheck={version};
     controls();
   }

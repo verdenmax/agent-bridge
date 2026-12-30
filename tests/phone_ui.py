@@ -556,6 +556,58 @@ class Device:
             await expect(answer).to_have_count(0)
             await expect(send).to_be_enabled()
         await expect(draft).to_have_value("回到手机继续输入")
+        # A question can first appear on the new route. Its fresh snapshot
+        # cannot authorize an answer while the grant check is outstanding.
+        self.scope_gate,self.watch_gate=asyncio.Event(),asyncio.Event()
+        try:
+            await page.evaluate("""()=>{
+              const original=rpc;
+              const followup={id:"new-route",questions:[{question:"选择城市？"}]};
+              const events=[...snapshot.events,{kind:"text",role:"assistant",followup}];
+              try{
+                rpc=(op,...args)=>op==="watch"?Promise.resolve({snapshot:{...snapshot,events}}):original(op,...args);
+                changeRoute({...target});
+              }finally{rpc=original;}
+            }""")
+            answer=page.locator(".replyCard .primary")
+            await expect(answer).to_be_visible()
+            await expect(answer).to_be_disabled()
+            await expect(send).to_be_disabled()
+            await expect(draft).to_be_focused()
+            self.scope_gate.set()
+            await expect(answer).to_be_enabled()
+            await expect(send).to_be_enabled()
+        finally:
+            self.scope_gate.set()
+            self.watch_gate.set()
+            self.scope_gate=self.watch_gate=None
+        await expect(answer).to_have_count(0)
+        # An ordinary roster refresh should neither recheck an unchanged
+        # grant nor leave Send enabled while a different grant is read.
+        await page.wait_for_function("()=>!refreshing&&!scopeRequest")
+        reads=self.scope_reads
+        await page.evaluate("refresh()")
+        assert self.scope_reads==reads
+        self.scope_offline=True
+        try:
+            assert await page.evaluate("""async()=>{
+              const original=rpc;
+              let paused;
+              try{
+                rpc=(op,args,...rest)=>{
+                  if(op==="list")return Promise.resolve([{...current,grant_revision:"rotated"}]);
+                  if(op==="catalog"&&args?.scope_only)paused=$("send").disabled&&!$("text").disabled;
+                  return original(op,args,...rest);
+                };
+                await refresh({writerCheck:true});
+                return paused&&!online;
+              }finally{rpc=original;}
+            }""")
+        finally:
+            self.scope_offline=False
+        await page.evaluate("refresh()")
+        await expect(send).to_be_enabled()
+        await expect(draft).to_have_value("回到手机继续输入")
         await draft.fill("")
 
     async def failed_switch(self):
