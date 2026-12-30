@@ -2877,6 +2877,22 @@ async def check_acp_history(b, link, browser):
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("replayed")
         assert not await b.call("list")
+        # A newly occupied writer may no longer permit replay. Preserve only
+        # what this reader has already seen, and do not send the draft.
+        (root/"held").touch()
+        await page.locator("#text").fill("等待释放")
+        await page.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(page.locator("#writerNotice")).to_be_visible()
+        await expect(page.locator("#send")).to_be_disabled()
+        await page.locator("#retryWriter").press("Enter")
+        await expect(page.locator("#writerMessage")).to_contain_text("仍被占用")
+        await expect(page.locator("#retryWriter")).to_be_focused()
+        await expect(page.locator("#messages")).to_contain_text("replayed")
+        (root/"held").unlink()
+        await page.locator("#retryWriter").press("Enter")
+        await expect(page.locator("#send")).to_be_enabled()
+        await expect(page.locator("#text")).to_have_value("等待释放")
+        await page.locator("#text").fill("")
         # Observe real foreground polling through a resume and task switch.
         # The HTTP connection must be retired even if the host is still quiet.
         await page.evaluate("""()=>{

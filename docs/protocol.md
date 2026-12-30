@@ -95,6 +95,8 @@ Codex 的 transcript 与日志 watch 快照带 can_resume、can_fork。客户端
 
 Codex 主线程的历史页和日志 watch 快照通过 name 返回与 library.title 一致的显示名称。名称变化会更新该任务的 observation，其他任务改名不会改变它的游标。不要用显示名称查找写入目标。详情见[会话名称](components/codex.md#会话名称)。
 
+Antigravity 的归档观察游标包括原生占用和调用者当前可用的分支能力。即使更新时间相同也核对占用。占用中只返回 `writer_busy` 和能力信息，不加载被占用的原会话。释放后重新核对项目和唯一标识，再回放内容。
+
 Codex 的 transcript 和日志 watch 快照带 writer_busy，只表示检测到写入锁，不能据此确定持有者。受管任务正在接续原线程时，list 已为 active，确认前 history 没有 active_turn，也不提供发送、追加、停止或关闭操作。list 中相同 thread_ref 的现有可控终端仍可复用。独立写入遇到 WRITER_BUSY 时，保留草稿。重试只重读 list 和 transcript，释放后由用户再次发言。MISSING_HISTORY_BASE 表示继承的历史不可用。
 
 明确选择分支时调用 `{"op":"create","harness":"codex","project":"<原项目>","fork":"log-…","model":"","effort":"","id":"branch-1"}`。fork 也可传声明 fork 动作的 Codex 或 Claude Code 受管任务 ID 或终端绑定 ID，Antigravity 允许传支持 session/fork 的在线 ACP 绑定或经过验证的 1.6.4 历史键，不接受原生 ID。harness 和 project 须与原会话匹配。运行中可从已发布的历史分支，具体时点见[分支语义](components/tasks.md#占用与分支)。返回新绑定，需另行 send。用同一 ID 核对重复提交，结果未知先查 status。设备须具备相应工作区的写权限，单会话授权不能创建分支。

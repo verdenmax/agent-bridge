@@ -1917,10 +1917,14 @@ function controls(){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
     syncPlainText($("writerTitle"),running?"其他应用正在执行此对话":"其他应用仍占用此对话");
     const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行。";
-    const message=current.engine==="antigravity"?"请在原 Antigravity 客户端关闭此对话后重试。":
+    const checking=checkingWriter===version;
+    const message=current.engine==="antigravity"?
+      (rechecked===version?"仍被占用。":"")+"请在原 Antigravity 客户端关闭此对话后重试。"+
+        (snapshot.events?.length?"当前显示上次读取的记录。":""):
       "请在原客户端关闭此对话后重试。"+state;
-    syncPlainText($("writerMessage"),message);
-    $("retryWriter").disabled=lock||checkingWriter===version;
+    syncPlainText($("writerMessage"),checking?"正在核对原会话…":message);
+    $("retryWriter").disabled=lock;
+    $("retryWriter").setAttribute("aria-disabled",String(checking||lock));
     $("forkWriter").hidden=!canBranch(current);
     $("forkWriter").disabled=!ready||branchBlocked(current);
     const pending=pendingBranch(current);
@@ -3187,6 +3191,7 @@ function clearEmptyDraftWarnings(){
 }
 let editedBindingVersion;
 $("text").oninput=event=>{
+  if(current?.state==="history"&&current.engine==="antigravity")writerInterest=performance.now()+activityInterval;
   // An automatically selected live task may be edited before its first
   // explicit visit. Clearing that new edit must not revive an older log draft.
   if(drafts.size&&current?.thread_ref&&current.state!=="history"&&editedBindingVersion!==version){
@@ -6683,7 +6688,8 @@ function canBranch(row){
 $("retryWriter").onclick=async()=>{
   const id=version,row=current,stale=historyReadGuard();
   if(!row||checkingWriter===id||busy.has(row.session))return;
-  checkingWriter=id;controls();
+  // A manual check supersedes the older scheduled poll.
+  observing=null;checkingWriter=id;controls();
   let observed;
   try{
     // Only the regular roster path can restore connectivity and grants.
@@ -6692,15 +6698,21 @@ $("retryWriter").onclick=async()=>{
       observed=snapshot;
       const page=await readTranscript(row,stale);
       if(stale()||!online||snapshot!==observed)return;
-      watchError="";recovered("watch");snapshot=page;
-      observeDesktop(row,page);historyOptions(row,page);draw(page);
+      publishHistory(row,page);
     }
     rechecked=id;
   }catch(err){
     if(stale()||!online||snapshot!==observed)return;
     failedWatch(err);
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(!stale()){checkingWriter=null;controls();}}
+  }finally{
+    if(!stale()){
+      const focus=document.activeElement===$("retryWriter");
+      checkingWriter=null;controls();
+      if(focus&&$("writerNotice").hidden&&!document.hidden)
+        ($("text").disabled?$("scroll"):$("text")).focus({preventScroll:true});
+    }
+  }
 };
 function branchBlocked(row){
   const last=attempts.get(row.session);
@@ -6824,9 +6836,23 @@ function historyRow(row){
   const ended=desktopEnds.get(row.session)?.updated;
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
+// Occupied ACP sessions cannot be loaded. A previously read page may
+// remain visible only inside the very same reader and authorization.
+let historyContent,writerInterest=0;
+function publishHistory(row,page){
+  if(row.engine==="antigravity"&&(!snapshot||snapshot.writer_busy&&!page.writer_busy))
+    writerInterest=performance.now()+activityInterval;
+  if(row.engine==="antigravity"&&page.writer_busy&&historyContent?.version===version&&
+      historyContent.scope===watchScopeRevision&&snapshot?.events?.length&&!snapshot.readFailed){
+    page={...snapshot,...page,events:snapshot.events,partial:snapshot.partial};
+  }
+  historyContent={version,scope:watchScopeRevision};
+  watchError="";recovered("watch");snapshot=page;
+  observeDesktop(row,page);historyOptions(row,page);draw(page);
+}
 function observeDesktop(row,page){
   const attempt=attempts.get(row.session);
-  if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY"].includes(attempt?.rejection)&&
+  if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY","NO_HISTORY"].includes(attempt?.rejection)&&
       page.can_resume&&!page.resume_error)delete attempt.problem;
   for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
   const archived=page.resume_error==="ARCHIVED";
@@ -6881,26 +6907,27 @@ async function refreshDesktop(){
   const due=Date.now()>=nextActivity;
   // Controls repaint as soon as their read succeeds. An explicit refresh
   // still completes only after both the pins and the reader have caught up.
-  await Promise.all([due&&refreshActivity(row,outdated),refreshReader(row,due,outdated,stale)]);
+  await Promise.all([due&&refreshActivity(row,outdated),refreshReader(row,due,outdated)]);
 }
-async function refreshReader(row,due,outdated,stale){
+async function refreshReader(row,due,outdated){
   const id=version;
-  if(row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
-  const observed=snapshot;
+  if(row?.state!=="history"||!snapshot||snapshot.readFailed||checkingWriter===id||observing)return;
+  const observed=snapshot,read={};
   try{
     const newerReply=row.reply_at>(snapshot.reply_at||0);
-    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!due)return;
-    observing=id;
+    // ACP status needs a CLI invocation. Use the fast heartbeat only while
+    // typing, waiting on a writer or just returning to an editable task.
+    const attentive=row.engine==="antigravity"&&performance.now()<writerInterest;
+    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!snapshot.writer_busy&&!attentive&&!due)return;
+    observing=read;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation,...logWindow(row)},viewSignal());
-    if(outdated()||snapshot!==observed||!change.snapshot)return;
-    watchError="";recovered("watch");snapshot=change.snapshot;
-    observeDesktop(row,snapshot);
-    historyOptions(row,snapshot);draw(snapshot);controls();
+    if(observing!==read||outdated()||snapshot!==observed||!change.snapshot)return;
+    publishHistory(row,change.snapshot);controls();
   }catch(err){
-    if(outdated())return;
+    if(observing!==read||outdated())return;
     if(snapshot===observed){failedWatch(err);controls();}
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(observing===id&&!stale())observing=null;}
+  }finally{if(observing===read)observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.start();
@@ -7036,12 +7063,9 @@ async function readHistory(){
   }
   if(stale())return;
   const first=!snapshot||snapshot.readFailed;
-  watchError="";recovered("watch");snapshot=page;
-  observeDesktop(current,page);
-  historyOptions(current,page);
-  sidebar?.redraw();
   const reading=!!pages.local;
-  draw(snapshot);resize();
+  publishHistory(current,page);
+  sidebar?.redraw();resize();
   if(first&&!reading)end();
 }
 function historyOptions(row,page){
