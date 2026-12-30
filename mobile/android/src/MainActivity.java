@@ -311,11 +311,32 @@ public final class MainActivity extends Activity {
     }
     // The window paints through the bars. Only its contents move inside
     // the safe rectangle. Keep a single inset owner, including on rotation.
-    private static void systemBars(Window window,View root,int canvas){
+    private boolean sheetVisible;
+    private int bottomInset,canvasColor,sheetColor;
+    private void setSheetVisible(boolean visible){
+        if(sheetVisible==visible)return;
+        sheetVisible=visible;
+        if(Build.VERSION.SDK_INT<30)getWindow().setNavigationBarColor(visible?sheetColor:canvasColor);
+        else findViewById(android.R.id.content).invalidate();
+    }
+    private void systemBars(Window window,View root,int canvas){
         boolean light=canvas==Color.WHITE;
         boolean edge=Build.VERSION.SDK_INT>=30;
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(canvas));
-        root.setBackgroundColor(canvas);
+        canvasColor=canvas;
+        sheetColor=light?Color.WHITE:0xff303030;
+        // The root also paints the status bar and cutouts. Only extend the
+        // surface under the bottom system bar, never resize the WebView.
+        android.graphics.Paint fill=new android.graphics.Paint();
+        fill.setColor(sheetColor);
+        root.setBackground(new android.graphics.drawable.ColorDrawable(canvas){
+            @Override public void draw(android.graphics.Canvas target){
+                super.draw(target);
+                if(!sheetVisible||bottomInset==0)return;
+                android.graphics.Rect bounds=getBounds();
+                target.drawRect(bounds.left,bounds.bottom-bottomInset,bounds.right,bounds.bottom,fill);
+            }
+        });
         if(Build.VERSION.SDK_INT<35){
             int bar=edge?Color.TRANSPARENT:canvas;
             window.setStatusBarColor(bar);
@@ -343,6 +364,8 @@ public final class MainActivity extends Activity {
         int handled=WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime();
         root.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets i=insets.getInsets(handled);
+            int bottom=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()).bottom;
+            if(bottomInset!=bottom){bottomInset=bottom;v.invalidate();}
             v.setPadding(i.left,i.top,i.right,i.bottom);
             return new WindowInsets.Builder(insets).setInsets(handled,android.graphics.Insets.NONE).build();
         });
@@ -422,6 +445,7 @@ public final class MainActivity extends Activity {
     // so late transport replies cannot match request IDs in the new page.
     private void showRecovery(WebView lost){
         routeEpoch=null;web=null;
+        setSheetVisible(false);
         picker=null;notificationRequest=0;
         // A document picker may still be in front of the lost renderer.
         // Its result belongs to this activity and can finish without the page.
@@ -462,6 +486,10 @@ public final class MainActivity extends Activity {
         catch(Exception ignored){}
     }
     public final class Shell {
+        // Local appearance only. No transport call, pending request or color input.
+        @JavascriptInterface public void sheetVisible(boolean visible){
+            withPage(()->setSheetVisible(visible));
+        }
         @JavascriptInterface public void post(String raw) {
             // Large single-message exports are rendered locally. The
             // existing bound still applies to every other type of request.

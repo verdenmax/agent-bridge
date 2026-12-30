@@ -231,6 +231,7 @@ final class PendingRPCs {
 
 final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHandler, UIDocumentPickerDelegate {
     private var web: WKWebView!
+    let sheetInset = UIView()
     private var pageLost = false
     private var pendingRPCs=PendingRPCs()
     private let speech = Dictation()
@@ -314,6 +315,7 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                 injectionTime:.atDocumentStart,forMainFrameOnly:true))
         }
         config.userContentController.add(self, name:"bridge")
+        config.userContentController.add(self, name:"sheetVisible")
         web = WKWebView(frame:.zero, configuration:config)
         web.navigationDelegate = self
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -329,7 +331,20 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
         let safe = view.safeAreaLayoutGuide
+        // Paint below the safe area without extending the document or
+        // changing hit targets when a sheet opens over another sheet.
+        sheetInset.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(white:48.0/255,alpha:1) : .white
+        }
+        sheetInset.isUserInteractionEnabled = false
+        sheetInset.isHidden = true
+        sheetInset.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(sheetInset)
         NSLayoutConstraint.activate([
+            sheetInset.topAnchor.constraint(equalTo:safe.bottomAnchor),
+            sheetInset.bottomAnchor.constraint(equalTo:view.bottomAnchor),
+            sheetInset.leadingAnchor.constraint(equalTo:view.leadingAnchor),
+            sheetInset.trailingAnchor.constraint(equalTo:view.trailingAnchor),
             web.topAnchor.constraint(equalTo:safe.topAnchor),
             web.bottomAnchor.constraint(equalTo:safe.bottomAnchor),
             web.leadingAnchor.constraint(equalTo:safe.leadingAnchor),
@@ -347,6 +362,8 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
         pendingRPCs.cancel()
         transfer=DocumentTransfer()
         webView.configuration.userContentController.removeScriptMessageHandler(forName:"bridge")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName:"sheetVisible")
+        sheetInset.removeFromSuperview()
         background()
         if presentedViewController is Scanner {dismiss(animated:false)}
         webView.removeFromSuperview()
@@ -385,8 +402,12 @@ final class Console: UIViewController, WKNavigationDelegate, WKScriptMessageHand
                                 in:nil, in:.page, completionHandler:nil)
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard !pageLost, message.frameInfo.isMainFrame, web.url == page,
-              let text = message.body as? String, text.utf8.count <= 642*1024,
+        guard !pageLost, message.frameInfo.isMainFrame, web.url == page else {return}
+        if message.name == "sheetVisible" {
+            if let visible = message.body as? Bool {sheetInset.isHidden = !visible}
+            return
+        }
+        guard message.name == "bridge", let text = message.body as? String, text.utf8.count <= 642*1024,
               let request = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
               let id = request["id"] as? Int, let action = request["action"] as? String else {return}
         guard text.utf8.count <= 100000 || action=="historyCache" || action=="fileCache" || (action=="shareMessage" && request["format"] as? String == "pdf") else {

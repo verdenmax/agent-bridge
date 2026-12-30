@@ -3931,7 +3931,7 @@ def nearly_full_cache(files,seed):
 
 async def open_phone(app,link,native):
     await app.expose_function("osTransport",native)
-    await app.add_init_script("""window.BridgeNative={post:async raw=>{
+    await app.add_init_script("""window.BridgeNative={sheetVisible:v=>window.sheetOpen=v,post:async raw=>{
         const result=await window.osTransport(raw);
         window.bridgeResult(JSON.parse(raw).id,result);
     }}""")
@@ -8415,11 +8415,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await photo_button.evaluate("b=>b.scrollIntoView({block:'center'})")
         await photo_button.click()
         await expect(app.locator(".fileCanvas img")).to_be_visible()
+        await check_surface(app,"#fileViewer",dark=True)
+        assert await app.evaluate("window.sheetOpen===true")
         await capture(app,"phone-image-dark")
         await app.get_by_text("保存到设备",exact=True).click()
         await expect(app.locator("#fileViewer .primary")).to_be_enabled()
         assert device_ui.exports["图.png"]==photo
         await app.locator("#fileClose").click()
+        assert await app.evaluate("window.sheetOpen===false")
         # Close during native transfer, then export the same name again.
         device_ui.hold_export=True
         export="""byte=>messageFiles.open({name:'测'.repeat(100)+'.txt',

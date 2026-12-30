@@ -58,6 +58,30 @@ public final class Probe extends Instrumentation {
                 throw new AssertionError("system bar background differs from page");
         });
     }
+    // Sample the root layer underneath the transparent bars. The WebView
+    // must retain its frame while only the bottom strip changes color.
+    private void checkSheet(Activity app)throws Exception{
+        if(Build.VERSION.SDK_INT<30)return;
+        View root=app.findViewById(android.R.id.content);
+        int height=Integer.parseInt(js("innerHeight"));
+        for(boolean open:new boolean[]{true,false}){
+            String expected=js("(()=>{const d=document.getElementById('fileViewer');"+
+                (open?"d.showModal();":"d.close();")+"return getComputedStyle("+
+                (open?"d":"document.body")+").backgroundColor})()");
+            runOnMainSync(()->{
+                int h=root.getHeight();
+                android.graphics.Bitmap line=android.graphics.Bitmap.createBitmap(1,h,android.graphics.Bitmap.Config.ARGB_8888);
+                root.getBackground().draw(new android.graphics.Canvas(line));
+                int bottom=line.getPixel(0,h-1),top=line.getPixel(0,0);
+                line.recycle();
+                String rgb="rgb("+android.graphics.Color.red(bottom)+", "+android.graphics.Color.green(bottom)+", "+android.graphics.Color.blue(bottom)+")";
+                if(top!=((android.graphics.drawable.ColorDrawable)root.getBackground()).getColor()||
+                    root.getPaddingBottom()>0&&!JSONObject.quote(rgb).equals(expected))
+                    throw new AssertionError("sheet background missed the safe area");
+            });
+            if(height!=Integer.parseInt(js("innerHeight")))throw new AssertionError("sheet resized the page");
+        }
+    }
     // Deterministic on headless AVDs with hardware keyboards. Exercise real
     // WindowInsets dispatch and WebView measurement without installing an IME.
     private void keyboard(Activity app)throws Exception{
@@ -194,6 +218,7 @@ public final class Probe extends Instrumentation {
             runOnMainSync(()->web=(WebView)((ViewGroup)app.findViewById(android.R.id.content)).getChildAt(0));
             until("window.BridgeNative && window.bridgeResult && !document.getElementById('welcome').hidden",180);
             checkSystemBars(app);
+            checkSheet(app);
             runOnMainSync(()->{
                 if(!web.getSettings().getBuiltInZoomControls()||web.getSettings().getDisplayZoomControls())
                     throw new AssertionError("pinch zoom without overlay buttons");

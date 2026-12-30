@@ -213,6 +213,24 @@ final class ConsoleTests: XCTestCase {
         let shade=Int((white*255).rounded())
         let pageColor=try await web.evaluateJavaScript("getComputedStyle(document.getElementById('welcome')).backgroundColor")
         XCTAssertEqual(pageColor as? String,"rgb(\(shade), \(shade), \(shade))")
+        let inset = try XCTUnwrap((window.rootViewController as? Console)?.sheetInset)
+        XCTAssertTrue(inset.isHidden)
+        let sheetColor = try await web.evaluateJavaScript("""
+            (()=>{const viewer=document.getElementById("fileViewer");
+            viewer.showModal();return getComputedStyle(viewer).backgroundColor})()
+            """)
+        for _ in 0..<50 where inset.isHidden { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertFalse(inset.isHidden)
+        XCTAssertEqual(inset.frame.minY,safe.maxY,accuracy:1)
+        XCTAssertEqual(inset.frame.maxY,view.bounds.maxY,accuracy:1)
+        XCTAssertEqual(web.frame.maxY,safe.maxY,accuracy:1)
+        let surface = try XCTUnwrap(inset.backgroundColor).resolvedColor(with:view.traitCollection)
+        XCTAssertTrue(surface.getWhite(&white,alpha:nil))
+        let tone = Int((white*255).rounded())
+        XCTAssertEqual(sheetColor as? String,"rgb(\(tone), \(tone), \(tone))")
+        _ = try await web.evaluateJavaScript("document.getElementById('fileViewer').close()")
+        for _ in 0..<50 where !inset.isHidden { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertTrue(inset.isHidden)
         for contract in ["menu_contract", "math_contract", "cache_contract"] {
             let file = try XCTUnwrap(Bundle(for: ConsoleTests.self).url(forResource: contract, withExtension: "js"))
             let script = try String(contentsOf: file, encoding: .utf8)

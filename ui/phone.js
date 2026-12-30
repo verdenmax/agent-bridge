@@ -291,7 +291,23 @@ const phone=(()=>{
       if(e.target===$("text"))requestAnimationFrame(fit);
     });
   }
+  // The WebView ends above the home indicator. Tell the local shell only
+  // whether a full-width sheet reaches that edge. A nested picker, drawer
+  // or a transition between two sheets must not reset the native backdrop.
+  function followSheets(){
+    let visible=false;
+    const sheets=[$("modal"),$("fileViewer"),$("agentDialog"),$("agents")];
+    const observer=new MutationObserver(()=>{
+      const open=sheets.some(s=>s.open&&!s.classList.contains("navDrawer"));
+      if(visible===open)return;
+      visible=open;
+      if(ios)window.webkit.messageHandlers.sheetVisible?.postMessage(open);
+      else window.BridgeNative?.sheetVisible?.(open);
+    });
+    for(const sheet of sheets)observer.observe(sheet,{attributeFilter:["open","class"]});
+  }
   function init(){
+    followSheets();
     // Receipts grow upwards. Keep the toolbar under the user's thumb and
     // put retry actions before the draft in the accessibility order too.
     $("composer").before($("receipt"));
