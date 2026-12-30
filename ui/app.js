@@ -701,11 +701,15 @@ function sessionEditor(allowed,...args){
 function composerModal(...args){
   sessionModal(...args);draftDialog=true;
 }
+function rememberTaskRows(){
+  if(mobile&&drawer?.panel&&!drawer.local)historyCache.retain($("dialogBody").querySelectorAll(".entry"));
+}
 function dismiss(){
   const reading=mobile&&!current&&online&&roster.length&&$("modal").open&&
     $("dialogBody").querySelector(".copyList");
   messageActions.cancelShare();
   editorAllowed=null;draftDialog=false;
+  rememberTaskRows();
   drawer=null;drawerVisit=null;
   pickers.close();
   phoneAccess.cancel();
@@ -5627,8 +5631,8 @@ function saveDrawer(){
   const body=$("dialogBody"),pending=drawer.restoring;
   rememberPreview(pending);
   const {top,anchor}=pending||drawerPosition(body);
-  const held=mobile&&drawer.panel?(drawerVisit.held??=historyCache.retain(body.querySelectorAll(".entry"))):null;
-  return {cycle,filter:pending?.filter||drawer.panel?.filter(),top,anchor,held};
+  rememberTaskRows();
+  return {cycle,filter:pending?.filter||drawer.panel?.filter(),top,anchor};
 }
 // Position the read-only preview too. A scroll or a new focus during the
 // wait wins over the old position. A sticky search can keep its selection.
@@ -6142,7 +6146,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       readingAnchor(pane.querySelectorAll(".entry"),pane,true):null;
     const filtering=pendingKeys&&(filters.contains(document.activeElement)||document.activeElement===sort);
     if(!loading){pendingKeys=null;opening=false;}
-    if(!local&&!loading&&!loadError&&drawer?.panel===panel&&drawerVisit)drawerVisit.held=null;
+    if(!local&&!loading&&!loadError&&drawer?.panel===panel)historyCache.releaseDrawer();
     drawRows();if(atTop())renderList(liveFocus?anchor:null);
     if(paging?.pageOffset!=null&&paging===list.lastElementChild)pane.scrollTop=pane.scrollHeight;
     else if(top){pane.scrollTop=top;anchor?.();}
@@ -6285,7 +6289,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // Clearing a local search can still reveal the full pre-outage list.
     if(!local)initialDepth=0;
     if(!root.panel){
-      drawerVisit={cycle,top:0,filter:filter(),held:drawerVisit?.held};
+      drawerVisit={cycle,top:0,filter:filter()};
       if(previewAllowed&&!isConnecting()&&!computers.sealed())preview();
       return;
     }

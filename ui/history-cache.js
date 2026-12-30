@@ -132,12 +132,12 @@ const historyCache=(()=>{
     return {...identity(item),title:title&&cacheTitle(title),updated,pinned,thread_origin:threadOrigin(item),
       rank:priority(item),origin:item.state==="history"?"history":undefined};
   }
-  // A first-page activity poll can rotate the visit cache before the
-  // drawer reconnects. Keep references to every displayed summary, not
-  // just the rows that happened to be outside the cache at disconnect.
+  // The last displayed directory belongs to the verified visit, not the
+  // dialog. Opening a conversation must not discard the other titles.
+  // Keep just one set, updated by polls and replaced by a fresh drawer.
   function retain(buttons){
     const s=state;
-    if(!s?.directory||s.clearingDirectory||!validTime(s.until))return;
+    if(!s?.directory||s.held||s.clearingDirectory||!validTime(s.until))return;
     const rows=new Map();
     for(const {task} of buttons){
       if(!task||task.local||
@@ -147,18 +147,16 @@ const historyCache=(()=>{
       const row=s.known.get(task.session);
       if(row||s.directoryRows.has(task))rows.set(task.session,row||summary(task));
     }
-    if(rows.size)return {directory:s.known,rows};
+    if(rows.size)s.held=rows;
   }
-  function retained(s){
-    const held=drawerVisit?.held;
-    return held?.directory===s.known?held.rows:null;
-  }
+  function releaseDrawer(){if(state)state.held=null;}
+  const hasTitles=s=>s?.known.size||s?.held?.size;
   // Unopened titles belong only to this verified visit. Persist display
   // hints for viewed pages only. Never copy a roster, grants or actions.
   function titles(list,complete,{visibleOnly=false,pins}={}){
     const s=state;
     if(!s?.directory||s.clearingDirectory||!validTime(s.until))return;
-    const held=retained(s);
+    const held=s.held;
     // An authoritative empty result retires its own titles. A search or
     // a partial page cannot tell us that another task has disappeared.
     if(complete){
@@ -201,7 +199,7 @@ const historyCache=(()=>{
     const binding=({project,engine,session,thread})=>pinBinding({project,engine,session,thread_ref:thread});
     const pins=new Map();
     for(const row of updates.values())if(typeof row.pinned==="boolean")pins.set(binding(row),row.pinned);
-    for(const rows of [s.known,retained(s)])if(rows)applyRosterPins(rows.values(),pins,binding);
+    for(const rows of [s.known,s.held])if(rows)applyRosterPins(rows.values(),pins,binding);
     const book=s.book;
     if(!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))return;
     let changed=applyRosterPins(book.rows.filter(r=>r.before===null),pins,binding);
@@ -218,7 +216,7 @@ const historyCache=(()=>{
   }
   function forgetDirectory(s){
     s.known=new Map();s.directoryRows=new WeakSet();s.indexed=false;
-    if(drawerVisit)drawerVisit.held=null;
+    s.held=null;
     // A drawer awaiting its grant has not joined the polling panels yet.
     // Remove only its presentation rows, even if that request never returns.
     for(const b of document.querySelectorAll("#modal.navDrawer .entry"))if(b.task?.preview)b.remove();
@@ -240,7 +238,7 @@ const historyCache=(()=>{
     if(!visible&&!copies&&isConnecting())return false;
     $("empty").hidden=false;
     $("create").hidden=true;
-    $("showSessions").hidden=!visible&&!state.known.size;
+    $("showSessions").hidden=!visible&&!hasTitles(state);
     const reason=state.busy||state.error||(!state.enabled?"离线阅读已关闭":"暂无离线记录");
     syncPlainText($("emptyTitle"),visible?`${count} 个会话可离线查看`:copiesFailed?"暂时无法读取离线文件":copies?"已保存到手机":reason);
     const hint=visible||copies?"本机只读":state.error?"请在设置中检查离线阅读。":"可从左上角菜单的设置中切换电脑";
@@ -364,7 +362,7 @@ const historyCache=(()=>{
     clearTimeout(expiry);
     if(!s.book){
       if(s.directory&&validTime(s.until))expiry=setTimeout(()=>expire(s),Math.min(s.until-Date.now(),3600000));
-      else if(s.known.size){forgetDirectory(s);if(pages.local?.prompt)clearView();refresh();}
+      else if(hasTitles(s)){forgetDirectory(s);if(pages.local?.prompt)clearView();refresh();}
       return;
     }
     const left=s.book.until-Date.now();
@@ -784,7 +782,7 @@ const historyCache=(()=>{
         updated:r.updated||r.time,pinned:r.pinned,local:true,source:labels.get(r)||""};
     }
     const rows=items.map(display);
-    if(!s?.known.size||!s.directory||!validTime(s.until))return rows;
+    if(!hasTitles(s)||!s.directory||!validTime(s.until))return rows;
     // A second saved copy has its own reader. Never use an alias to pick
     // between copies, or to carry a search across project boundaries.
     const seen=new Map();
@@ -795,7 +793,7 @@ const historyCache=(()=>{
     // A roster refresh moves its entries to the end of the recency map.
     // Keep the normal binding preference independent of arrival order.
     const candidates=[...s.known.values()];
-    for(const r of retained(s)?.values()||[])if(!s.known.has(r.session))candidates.push(r);
+    for(const r of s.held?.values()||[])if(!s.known.has(r.session))candidates.push(r);
     for(const r of candidates.sort((a,b)=>b.rank-a.rank)){
       const row=display(r),key=threadKey(row),visible=seen.get(key);
       if(!seen.has(key)){rows.push(row);seen.set(key,row);}
@@ -887,7 +885,7 @@ const historyCache=(()=>{
     }
     const events=row?await read(s,row):null;
     if(!active())return;
-    const hint=s.known.get(key.session)||retained(s)?.get(key.session);
+    const hint=s.known.get(key.session)||s.held?.get(key.session);
     const valid=row?heads().includes(row):hint&&same(hint,key)&&validTime(s.until);
     if(!valid||online&&!item.preview)return flash("会话已更新，请重新选择。");
     cancelNotice();dismiss();
@@ -957,5 +955,5 @@ const historyCache=(()=>{
       pages.paging=true;
     }
   }
-  return {mount,detach,scope,erase,request,policy,refresh,titles,retain,allowFiles,tasks,open,older,reconnect,handoff};
+  return {mount,detach,scope,erase,request,policy,refresh,titles,retain,releaseDrawer,allowFiles,tasks,open,older,reconnect,handoff};
 })();

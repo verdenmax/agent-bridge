@@ -3575,6 +3575,14 @@ async def offline_history(b,link):
                 release.set()
                 index_gate=None
             await app.locator("#close").click()
+            # Closing the drawer to read a task must not truncate its previous pages.
+            await app.locator("#switcher").click()
+            await search.fill("Batch record")
+            for depth in (60,120):
+                await expect(batch).to_have_count(depth)
+                await more.click()
+            await expect(batch).to_have_count(121)
+            await app.locator("#close").click()
             await b.call("close",live)
             # A live stream may still be waiting on the host. A reload
             # would strand its native callback in the old document.
