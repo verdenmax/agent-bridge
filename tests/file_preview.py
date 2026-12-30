@@ -861,7 +861,30 @@ async def preview_contract(pc,app,device,capture):
         await popup.get_by_text("index.html",exact=True).click()
         await check_picture(popup)
         await close.click()
-        await show("库存.xlsx",workbook.getvalue())
+        # Enter through the composer. A workbook is a local preview, even
+        # when a draft and an uploadable attachment are already present.
+        await page.locator("#text").fill("核对库存")
+        await page.evaluate("addLocalFiles([new File(['draft'],'草稿.txt')])")
+        workbook_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        async def paste_workbook(mixed):
+            await page.evaluate("""([data,type,mixed])=>{
+              const clipboardData=new DataTransfer();
+              const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+              clipboardData.items.add(new File([bytes],"库存.xlsx",{type}));
+              if(mixed)clipboardData.items.add(new File(["other"],"其他.txt"));
+              pasteMessage({currentTarget:$("text"),clipboardData,preventDefault(){}});
+            }""",[base64.b64encode(workbook.getvalue()).decode(),workbook_type,mixed])
+        await paste_workbook(True)
+        await expect(page.locator("#dialogBody")).to_contain_text("请单独选择")
+        await page.locator("#close").click()
+        if page is app:
+            await app.locator("#attach").click()
+            await expect(app.locator("#dialogBody")).to_contain_text("XLSX")
+            async with app.expect_file_chooser() as choice:
+                await app.get_by_text("添加图片或文件",exact=True).click()
+            await (await choice.value).set_files(dict(name="库存.xlsx",mimeType=workbook_type,buffer=workbook.getvalue()))
+        else:await paste_workbook(False)
+        await expect(popup).to_contain_text("未添加到消息")
         table=popup.locator(".workbookTable")
         await expect(table.locator("tr")).to_have_text(["库存","21"])
         await copy("复制表格")
@@ -895,6 +918,10 @@ async def preview_contract(pc,app,device,capture):
         finally:
             await page.set_viewport_size(viewport)
         await close.click()
+        await expect(page.locator("#text")).to_have_value("核对库存")
+        await expect(page.locator("#attachments .chip")).to_have_count(1)
+        await page.get_by_role("button",name="移除 草稿.txt",exact=True).click()
+        await page.locator("#text").fill("")
         csv='标题,内容\n"含,逗号","双""引号"\n记录,"第一行\n第二行"\n""'
         await show("数据.csv",csv.encode())
         await expect(popup.locator("td")).to_have_text(["含,逗号",'双"引号',"记录","第一行\n第二行",""])

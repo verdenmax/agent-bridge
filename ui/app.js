@@ -3507,7 +3507,7 @@ async function addLocalFiles(files){
     else sessionModal("无法添加附件",el("p",reason));
   }
   // Preview-only documents must never silently enter a message or split a batch.
-  const documentFile=batch.find(f=>/\.(pdf|zip|tar|gz|tgz|docx?|pptx?)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
+  const documentFile=batch.find(f=>filePreview.officeName.test(f.name)||/\.(pdf|zip|tar|gz|tgz)$/i.test(f.name)||/^application\/(pdf|zip|x-zip-compressed)$/.test(f.type)||
     f.size>256*1024&&(/^text\//i.test(f.type)||/\.(html?|md|markdown|mdown|mkd|txt|csv|tsv|json|xml|svg|ya?ml|toml|ini|log|css|[cm]?js|jsx|tsx?|py|rs|go|java|kt|swift|cpp|c|h|sh|sql)$/i.test(f.name)));
   if(documentFile){
     const kind=/\.pdf$/i.test(documentFile.name)||documentFile.type==="application/pdf"?"PDF":"此文件";
@@ -3579,7 +3579,7 @@ function attachmentOptions(){
   const items=[button("添加图片或文件","border wide",()=>{
     if(id!==version||!has("upload"))throw Error("STALE_BINDING");
     dismiss();chooseFiles(id);
-  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF、Word、PPT、ZIP、TAR 或 GZ 可在本机预览，不会添加到消息。")];
+  }),el("p","支持常用图片和 UTF-8 文本。单个文本不超过 256 KiB，最多 4 个附件，共 8 MiB。发送后内容会交给当前模型。单选 PDF、Word、PPT、XLSX、ZIP、TAR 或 GZ 仅在本机预览，不会添加到消息。")];
   const projectChoice=button("浏览项目文件","border wide",()=>browse({fromAttach:true},id));
   projectChoice.id="browseAttachment";projectChoice.hidden=!projectFiles();
   composerModal("添加到对话",...items,projectChoice);
