@@ -2505,12 +2505,12 @@ function syncFollowup(card,blocked,locked){
   if((blocked||status.hasAttribute("data-blocked"))&&status.textContent!==blocked)status.textContent=blocked;
   status.toggleAttribute("data-blocked",!!blocked);
 }
-// A preceding approval can grow without resizing the panel. Anchor only
-// a visible answer, so scrolling away from a focused field stays possible.
-function answerAnchor(rows){
+// Tool details and other requests may arrive in one update. Both layout
+// passes follow the same visible control. Receipts can replace the action.
+function answerAnchor({rows,actions=false}={}){
   const field=document.activeElement;
-  if(field?.closest("#decisions .answerField")&&(!rows||rows.includes(field.closest(".decision"))))
-    return readingAnchor([field],$("decisions"));
+  if(!field?.closest("#decisions .answerField")&&!(actions&&keyboardDecision(field)))return;
+  if(!rows||rows.includes(field.closest(".decision")))return readingAnchor([field],$("decisions"));
 }
 // Cards can be replaced while a reply is in flight. The binding and request
 // identify the only card we may update. Do not retain its DOM or answer values.
@@ -2549,8 +2549,7 @@ function syncApprovalTools(panel,items){
     const tool=snapshot?.events?.find(e=>e.kind==="tool"&&e.id===q.item);
     const prior=approvalTools.get(card),key=json(tool);
     if(prior?.key===key)continue;
-    const focus=document.activeElement;
-    restore??=keyboardDecision(focus)?readingAnchor([focus],panel):answerAnchor();
+    restore??=answerAnchor({actions:true});
     if(!tool){prior?.node.remove();approvalTools.delete(card);continue;}
     // The request owns this tool row. Replacing it resets the output's own
     // scroll position and breaks focus restoration when a phone sheet closes.
@@ -2692,7 +2691,7 @@ function decisions(items,followup,waiting,replies){
   }
   // Keep a surviving request in place as earlier cards disappear. A new
   // set starts at its title instead of inheriting the previous actions' offset.
-  const restore=answerAnchor(rows)||readingAnchor(rows,panel);
+  const restore=answerAnchor({rows,actions:true})||readingAnchor(rows,panel);
   updateRows(panel,rows);
   syncApprovalTools(panel,items);
   // An unrelated request must not replace a focused status query.

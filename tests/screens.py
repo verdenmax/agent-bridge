@@ -3306,16 +3306,17 @@ async def check_composer(page):
           approve.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true}));
           approve.focus();approve.scrollIntoView({block:"center"});
           const y=()=>approve.getBoundingClientRect().top-box.getBoundingClientRect().top,priorY=y();
-          snapshot.events=[{kind:"tool",id:"late",status:"running",name:"fileChange",output:"data ".repeat(200)}];
-          draw(snapshot);
-          if(Math.abs(y()-priorY)>1||document.activeElement!==approve)throw Error("late tool moved approval");
-          snapshot.events=[];draw(snapshot);
+          const late={kind:"tool",id:"late",status:"running",name:"fileChange",output:"data ".repeat(200)};
+          for(const requests of [pending,[...pending,{kind:"approval",title:"Read",request:"new"}]]){
+            snapshot={...snapshot,pending:requests,events:[late]};draw(snapshot);
+            if(Math.abs(y()-priorY)>1||document.activeElement!==approve)throw Error("late tool moved approval");
+            snapshot={...snapshot,pending,events:[]};draw(snapshot);
+          }
           const field=box.querySelector("textarea");
           field.value="blue";field.focus();field.setSelectionRange(1,3);
           field.scrollIntoView({block:"center"});
           const offset=()=>field.getBoundingClientRect().top-box.getBoundingClientRect().top,top=offset();
-          snapshot.events=[{kind:"tool",id:"late",status:"running",name:"fileChange",output:"data ".repeat(200)}];
-          draw(snapshot);
+          snapshot.events=[late];draw(snapshot);
           if(Math.abs(offset()-top)>1||document.activeElement!==field||field.selectionStart!==1||field.selectionEnd!==3)
             throw Error("late tool moved the answer");
           // A rejected answer or a missing receipt appears below the buttons.
