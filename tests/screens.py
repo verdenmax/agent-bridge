@@ -8574,6 +8574,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 await retry.press("Enter")
                 await expect(viewer.locator(".toast")).to_contain_text("已复制")
                 await expect(viewer.locator(".problem")).to_be_empty()
+            # A failed directory copy must not leave the last success visible.
+            await app.locator("#fileClose").click()
+            entry=app.locator('.fileEntry[title="plan.md"]')
+            tip=app.locator("#modal>.toast")
+            for allowed in (True,False):
+                await app.evaluate("ok=>document.execCommand=()=>ok",allowed)
+                await entry.press("Shift+F10")
+                await app.locator("#choicePanel").get_by_role("button",name="复制路径",exact=True).press("Enter")
+                if allowed:await expect(tip).to_have_text("已复制相对路径")
+            await expect(app.locator("#dialogError")).to_contain_text("剪贴板")
+            assert not await tip.count()
+            await entry.press("Enter")
+            await expect(viewer).to_be_visible()
         finally:
             await restore.evaluate("run=>run()")
             await restore.dispose()

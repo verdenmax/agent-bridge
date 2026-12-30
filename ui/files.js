@@ -1211,6 +1211,13 @@ const messageFiles=(()=>{
     // Keyboard focus can restore the old scroll position over the new path.
     revealDraft(box);watchDraft(box);
   }
+  // A second copy may target another file before the first notice expires.
+  let pathTip;
+  async function copyPath(f,parent,live,host){
+    pathTip?.remove();
+    await copyText(f.path,parent,live);
+    if(live())pathTip=flash("已复制相对路径",host);
+  }
   function bindMenu(row,f,live){
     const available=()=>live()&&row.isConnected&&!row.closest("[hidden]");
     // Fresh directory metadata supersedes a limit learned from a message.
@@ -1220,10 +1227,8 @@ const messageFiles=(()=>{
       // A touch hold opens the menu before the file receives a native click.
       row.focus({preventScroll:true});
       const limited=limitedFile();
-      const items=[["document",limited?"文件信息":"预览",()=>open(f)],["copy","复制路径",async()=>{
-        await copyText(f.path,row);
-        if(available())flash("已复制相对路径");
-      }]];
+      const items=[["document",limited?"文件信息":"预览",()=>open(f)],
+        ["copy","复制路径",()=>copyPath(f,row,available)]];
       // The directory may recover before the conversation watch. Keep
       // Copy and Preview stable while the same draft becomes writable.
       const permitted=()=>!!taskPath(f)&&catalog?.write!==false;
@@ -1432,7 +1437,7 @@ const messageFiles=(()=>{
         // A new path copy supersedes even the last PNG part still being decoded.
         preview?.clearCopy();
         copyError();
-        try{await copyText(f.path,actions);if(live())flash("已复制相对路径",viewer);}
+        try{await copyPath(f,actions,live,viewer);}
         catch(e){if(live()&&e!==staleCopy)copyError(e.message);}
       },{keepFocus:true}));
       if(canReveal(f)){
