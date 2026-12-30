@@ -53,9 +53,20 @@ const phone=(()=>{
       if(selection?.anchorNode===$("composer"))selection.removeAllRanges();
       box.setRangeText(transcript,ctx.start,ctx.end,"end");
       resize();
-      // Keep the unchanged suffix at the same distance below the editor.
-      // A long replacement can otherwise leave the new caret off screen.
-      box.scrollTop=caretNearEnd(box)?box.scrollHeight:box.scrollHeight-box.clientHeight-ctx.below;
+      if(box.selectionEnd===box.value.length)box.scrollTop=box.scrollHeight;
+      else if(box.scrollHeight>box.clientHeight){
+        // The keyboard, rotation or a turn change can rewrap the draft.
+        // Measure up to the insertion point without refocusing the editor.
+        const prefix=el("textarea"),style=getComputedStyle(box);
+        prefix.rows=1;prefix.inert=true;
+        Object.assign(prefix.style,{position:"absolute",visibility:"hidden",minHeight:"0",
+          width:style.width,padding:style.padding,fontSize:style.fontSize,lineHeight:style.lineHeight});
+        prefix.value=box.value.slice(0,box.selectionEnd);
+        box.after(prefix);
+        const bottom=prefix.scrollHeight,top=bottom-prefix.clientHeight;
+        prefix.remove();
+        box.scrollTop=Math.max(bottom-box.clientHeight,Math.min(box.scrollTop,top));
+      }
     }else if(ctx.consumed&&ctx.id===version&&$("text").value===ctx.draft){
       // The command completed during dictation. On cancel or failure the
       // old command is gone, and retry starts in the now-empty editor.
@@ -100,7 +111,7 @@ const phone=(()=>{
     const retry=$("modal").open&&$("dialogBody").querySelector(".voiceRetry")?.voice;
     if(retry?.id===version&&retry.draft===$("text").value){
       retry.draft="";
-      retry.start=retry.end=retry.below=0;
+      retry.start=retry.end=0;
     }
     return false;
   }
@@ -123,7 +134,7 @@ const phone=(()=>{
       if(ctx.id!==version||box.value!==ctx.draft)throw Error("草稿已变化，请返回对话核对。");
       if(box.disabled||voice&&($("mic").disabled||$("mic").hidden))throw Error("暂时无法输入，请稍后重试。");
       dismiss();
-      box.setSelectionRange(ctx.start,ctx.end);
+      box.setSelectionRange(ctx.start,ctx.end,ctx.direction);
     }
     const retry=(label,system,offline)=>button(label,"border wide",()=>{
       const keyboard=document.activeElement.matches("button:focus-visible");
@@ -156,8 +167,8 @@ const phone=(()=>{
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
-    const ctx={token:nonce(),system,offline,id:version,draft:box.value,start:box.selectionStart,end:box.selectionEnd,
-      below:box.scrollHeight-box.clientHeight-box.scrollTop};
+    const ctx={token:nonce(),system,offline,id:version,draft:box.value,
+      start:box.selectionStart,end:box.selectionEnd,direction:box.selectionDirection};
     dictation=ctx;
     $("composer").classList.add("listening");$("dictation").hidden=false;
     $("voiceState").textContent="正在启动麦克风…";$("finishVoice").disabled=true;

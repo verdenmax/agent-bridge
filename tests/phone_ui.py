@@ -1355,6 +1355,7 @@ class Device:
             await page.locator("#finishVoice").click()
             await expect(box).to_have_value("请核对手机端。")
             await expect(page.locator("#send")).to_be_disabled()
+            await box.evaluate('e=>e.setSelectionRange(1,3,"backward")')
             self.speech_error="SPEECH_PERMISSION"
             await page.locator("#mic").click()
             again=page.get_by_text("重新听写",exact=True)
@@ -1364,6 +1365,7 @@ class Device:
             await again.click()
             await expect(page.locator("#hearing")).to_have_text("请核对")
             assert await page.evaluate("bridgeBack()")
+            assert await box.evaluate('e=>e.selectionStart===1&&e.selectionEnd===3&&e.selectionDirection==="backward"')
             await expect(page.locator("#send")).to_be_disabled()
         finally:
             self.list_offline=False
@@ -1569,12 +1571,14 @@ class Device:
     async def local_voice_edit(self):
         page=self.page
         box=page.locator("#text")
-        draft="原文\n"*54
+        viewport=page.viewport_size
+        draft="原文\n"*54+"旋转时后面的长段落会重新换行。"*30
         await box.fill(draft)
         start=draft.index("原文",90)
-        old=await box.evaluate("""(e,start)=>{
+        old=await box.evaluate(r"""(e,start)=>{
           e.focus();e.setSelectionRange(start,start+2);
-          e.scrollTop=e.scrollHeight/2;
+          const line=e.value.slice(0,start).split("\n").length;
+          e.scrollTop=parseFloat(getComputedStyle(e).lineHeight)*(line-2);
           return e.scrollTop;
         }""",start)
         await page.locator("#mic").tap()
@@ -1582,12 +1586,18 @@ class Device:
         try:
             await page.evaluate("()=>{failedWatch(Error('OFFLINE'));controls();}")
             await expect(page.locator("#dictation")).to_be_visible()
+            await page.set_viewport_size({"width":640,"height":360})
             result="分段转写\n"*9+"结尾"
             await page.evaluate("text=>touchTest.answer(text)",result)
             await expect(box).to_have_value(draft[:start]+result+draft[start+2:])
-            assert await box.evaluate("(e,old)=>e.scrollTop>old+100",old)
+            assert await box.evaluate(r"""(e,old)=>{
+              const line=parseFloat(getComputedStyle(e).lineHeight);
+              const bottom=e.value.slice(0,e.selectionEnd).split("\n").length*line-e.scrollTop;
+              return e.scrollTop>old+100&&bottom>=line-1&&bottom<e.clientHeight+line;
+            }""",old)
             await expect(page.locator("#send")).to_be_disabled()
         finally:
+            await page.set_viewport_size(viewport)
             await page.evaluate("()=>{watchError='';recovered('watch');controls();}")
         assert await page.evaluate("touchTest.writes")==["send"]
 
