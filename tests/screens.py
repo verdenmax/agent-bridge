@@ -1056,7 +1056,7 @@ async def check_late_roster(b,link,browser):
         await page.close()
 
 
-async def check_lost_close(b,link,browser,*,revisit=False):
+async def check_lost_close(b,link,browser,*,revisit=None):
     # A poll can remove the original row before the response is lost. A new
     # roster must recover the draft once, without guessing a history binding.
     if revisit:
@@ -1073,9 +1073,11 @@ async def check_lost_close(b,link,browser,*,revisit=False):
         session=(await b.call("new"))["session"]
     page=await browser.new_page()
     closed,release=asyncio.Event(),asyncio.Event()
+    resume_list=asyncio.Event()
     async def delay(route):
-        if route.request.post_data_json["op"]!="close":
-            return await route.continue_()
+        op=route.request.post_data_json["op"]
+        if op=="list" and release.is_set():await resume_list.wait()
+        if op!="close":return await route.continue_()
         result=await (await route.fetch()).json()
         assert result["data"]["closed"]
         closed.set()
@@ -1100,20 +1102,27 @@ async def check_lost_close(b,link,browser,*,revisit=False):
         await page.wait_for_function("()=>closing&&!roster.length")
         if revisit:
             # The matching title and thread now belong to the log row.
-            # Opening it before the close receipt must not claim the draft.
+            # Opening it on either side of the lost response cannot claim
+            # the draft, even if the follow-up roster has not yet arrived.
             await page.keyboard.press("Escape")
+            if revisit=="after":
+                release.set()
+                await page.wait_for_function("()=>!closing&&pendingBindings.has(current.session)")
+                await expect(page.locator("#send")).to_be_disabled()
             await page.locator("#recent .log").press("Enter")
             await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=history["session"])
             await expect(page.locator("#text")).to_be_focused()
             await expect(page.locator("#text")).to_have_value("")
             await page.keyboard.insert_text("历史页的新草稿")
         release.set()
+        resume_list.set()
         await page.wait_for_function("()=>!closing&&!current?.managed&&!pendingBindings.size")
         if revisit:await expect(page.locator("#text")).to_have_value("历史页的新草稿")
         if await page.locator("#modal").is_visible():await page.keyboard.press("Escape")
         await page.get_by_role("button",name="查看已断开任务的草稿").click()
         await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
         assert not await b.call("list")
+        if revisit:return
 
         # The opposite race: lose the send receipt, then close an empty
         # task elsewhere. Only a confirmed refusal may restore that text.
@@ -1138,6 +1147,7 @@ async def check_lost_close(b,link,browser,*,revisit=False):
         assert not (b.project/"unexpected-turn").exists()
     finally:
         release.set()
+        resume_list.set()
         await page.close()
 
 
@@ -4603,8 +4613,8 @@ async def preview_screens(b,link):
         await main(lambda host,url:check_acp_history(host,url,browser))
         await main(lambda host,url:check_project_models(host,url,browser))
         await main(lambda host,url:check_late_roster(host,url,browser))
-        await main(lambda host,url:check_lost_close(host,url,browser))
-        await main(lambda host,url:check_lost_close(host,url,browser,revisit=True))
+        for revisit in (None,"before","after"):
+            await main(lambda host,url:check_lost_close(host,url,browser,revisit=revisit))
 
         key=(await b.call("new"))["session"]
         target=dict(v=1,to=await b.call("address"),relay=False)

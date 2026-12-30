@@ -1870,7 +1870,7 @@ function confirmRecovery(source){
   return true;
 }
 function sessionReady(){
-  return sessionReadable()&&!awaitingRoster()&&recoveryCheck?.version!==version;
+  return sessionReadable()&&!closingBinding(current.session)&&!awaitingRoster()&&recoveryCheck?.version!==version;
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
@@ -2211,6 +2211,10 @@ function keepFirstDraft(session,text){
 // Only the client that closed a binding receives the verified history
 // destination. Offer a copy, never guess from a title.
 const closedDrafts=new Map(),pendingBindings=new Map();
+// A lost Close still owns this binding until a fresh roster resolves it.
+function closingBinding(session){
+  return session===closing||!!pendingBindings.get(session)?.closing;
+}
 function unviewedDrafts(record,includeReplies=true){
   const items=new Map();
   // Two file batches may both have empty text. Their notices identify
@@ -2254,12 +2258,12 @@ function rememberManagedDrafts(saved,remaining,read){
     if(row.session!==closing&&!remaining?.has(row.session))preserveClosedDrafts(row,null,saved,read);
   }
   // A running binding can become idle and close between two reads.
-  for(const row of roster)if(row.managed)remember(row);
+  for(const row of roster)if(row.managed&&!pendingBindings.get(row.session)?.closing)remember(row);
   // A create can be acknowledged after close, and a close can disappear
   // from the roster before its receipt is lost. In either case only a list
   // started after that outcome can independently confirm absence.
   for(const [session,row] of pendingBindings){
-    if(remaining&&row.after>=rosterRead&&!remaining.has(session))continue;
+    if(remaining&&row.after>=rosterRead&&(row.closing||!remaining.has(session)))continue;
     remember(row);
     if(remaining)pendingBindings.delete(session);
   }
@@ -2272,7 +2276,7 @@ function observeClosedDrafts(list){
   for(const [key,item] of closedDrafts)if(remaining.has(item.session||key))closedDrafts.delete(key);
   rememberManagedDrafts(closedDrafts,remaining,session=>current?.session===session?
     firstDraft||$("text").value:drafts.get(session)?.text);
-  if(current?.managed&&!remaining.has(current.session)&&current.session!==closing)keepAnswers();
+  if(current?.managed&&!remaining.has(current.session)&&!closingBinding(current.session))keepAnswers();
   for(const [key,draft] of questionDrafts){
     if(!draft.managed||remaining.has(draft.managed))continue;
     questionDrafts.delete(key);
@@ -2639,7 +2643,7 @@ function failedWatch(err){
 function historyDraftBinding(row){
   if(row?.state!=="history")return;
   const live=connected(row);
-  if(live?.managed&&live.session!==closing&&live.project===row.project)return live;
+  if(live?.managed&&!closingBinding(live.session)&&live.project===row.project)return live;
 }
 // Keep explicit model overrides with the exact unsent message. Never move
 // an override to a resumed task, a different project or a new grant.
@@ -2719,7 +2723,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
       flash("返回时请重选附件",$("shell"));
     saveEditorDraft(current.session,draft);
     const linked=current.state==="history"&&attempts.get(current.session);
-    if(linked?.draftSource===current.session&&linked.session!==closing)moveHistoryDraft(linked);
+    if(linked?.draftSource===current.session&&!closingBinding(linked.session))moveHistoryDraft(linked);
     else if(draft&&!(linked?.resume&&(linked.check||linked.resumeTarget))){
       // History-to-history migration requires the host to have verified
       // the file transition and retained its key. A matching UUID alone
@@ -2727,9 +2731,9 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
       const sameThread=row&&threadKey(row)===threadKey(current);
       // The roster can already show a log or a replacement binding while
       // Close is in flight. Only its receipt can name the destination.
-      const next=current.session===closing?closedHistory:
+      const next=closingBinding(current.session)?closedHistory:
         sameThread?(current.state==="history"&&row.state==="history"?null:row):historyDraftBinding(current);
-      if(next&&next.session!==closing&&next.project===current.project&&next.session!==current.session){
+      if(next&&!closingBinding(next.session)&&next.project===current.project&&next.session!==current.session){
         // A late rejection may already have restored the older text there.
         // Keep that message in the receipt, even if another send is pending.
         const earlier=drafts.get(next.session)?.text;
@@ -3189,7 +3193,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
       controls();return true;
     }
     // close can finish before the refresh that raced it. Let its reply restore the log.
-    if(!next&&closing&&current?.session===closing)return;
+    if(!next&&current&&closingBinding(current.session))return;
     // A single-task grant opens its only conversation directly. The workspace
     // must not acknowledge the first unread task merely by restoring the list.
     const single=mobile&&catalog?.workspace===false;
@@ -7252,7 +7256,7 @@ function resumeIssue(row,page,ignoreActivity=false){
     "原会话正在运行，可从任务列表打开并追加指令。":"原会话正在运行，请等待本轮结束。";
   if(live&&!live.actions.some(a=>["send","send_peer","steer"].includes(a)))return "当前终端仅支持读取。";
   // Opening a newer reply changes the reader, not the outstanding submission.
-  if(!ignoreActivity&&live?.managed&&busy.has(live.session))return bindingPending;
+  if(!ignoreActivity&&live?.managed&&(busy.has(live.session)||closingBinding(live.session)))return bindingPending;
   return "";
 }
 // Only an explicit visit to a new live binding can claim a saved log draft.
@@ -7467,7 +7471,8 @@ function disconnectTarget(row){
   // explicitly offline engine, however, still needs its cleanup action.
   if(!sessionReady()&&!taskOffline(row))return;
   const handle=row.state==="history"?connected(row):row;
-  if(handle?.managed&&handle.actions.includes("close")&&!busy.has(handle.session)&&!attempts.get(handle.session)?.check)return handle;
+  if(handle?.managed&&handle.actions.includes("close")&&!closingBinding(handle.session)&&
+     !busy.has(handle.session)&&!attempts.get(handle.session)?.check)return handle;
 }
 function confirmDisconnect(row,valid){
   const session=row.session,acp=row.engine==="antigravity";
@@ -7513,7 +7518,7 @@ function confirmDisconnect(row,valid){
       // Polls skip the closing row until we know whether its draft
       // belongs to a confirmed history. An absent receipt cannot move it.
       if(!confirmed&&generation===cycle)
-        pendingBindings.set(session,{session,engine:row.engine,title:row.title,after:activityRead});
+        pendingBindings.set(session,{session,engine:row.engine,title:row.title,after:activityRead,closing:true});
       closing=null;busy.delete(source);busy.delete(session);controls();refresh();
     }
   }));
@@ -7533,7 +7538,7 @@ function titleError(value){
 }
 // Changes here invalidate the open picker, including a guided visit.
 function commandMenuState(){
-  return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned,
+  return json([online,sessionReady(),!!snapshot?.active_turn,current?.actions,!!current?.pinned,
     current&&pinning.has(pinKey(current.session))]);
 }
 const controlCommands={
@@ -7568,7 +7573,6 @@ function commandHelp(row){
 }
 function commandMenu(chosen,arg="",draft=""){
   const row=current,session=row.session;
-  const canAct=()=>sessionReady()&&closing!==session;
   const commands={...controlCommands};
   if(chosen==="mode"&&snapshot?.modes?.includes(arg)&&Object.hasOwn(acpModes,arg))
     commands.mode=["切换到"+acpModes[arg][0],acpModes[arg][1]+" 确认后立即对当前会话生效。"];
@@ -7587,7 +7591,7 @@ function commandMenu(chosen,arg="",draft=""){
       if(!inDialog(confirm)||current?.session!==session)throw Error("STALE_BINDING");
       if(prior?.checking)return;
       if(prior&&!prior.check)return resolved(prior);
-      if(!canAct())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
+      if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
       if(!has(chosen))throw Error(snapshot?.active_turn||["active","busy"].includes(current.state)?
         "当前任务正在执行，请等本轮结束后再试。":"当前会话的可用操作已变化，请重新打开会话菜单。");
       if(chosen==="mode"&&!snapshot?.modes?.includes(arg))throw Error("STALE_BINDING");
@@ -7606,7 +7610,7 @@ function commandMenu(chosen,arg="",draft=""){
         // Closing the editor does not cancel a native rename. Its rejection
         // belongs only to the same authorized conversation.
         if(generation===cycle&&view===version&&current?.session===session&&sameGrant()&&
-           canAct()&&has("rename")&&!document.querySelector("dialog[open]")&&$("banner").hidden)
+           sessionReady()&&has("rename")&&!document.querySelector("dialog[open]")&&$("banner").hidden)
           banner("重命名失败，"+failure(err),"rename");
       }
       if(chosen==="rename")recovered("rename");
@@ -7670,14 +7674,14 @@ function commandMenu(chosen,arg="",draft=""){
       notice.className="sessionInfo";
       notice.sync=()=>{
         if(!confirm.isConnected||submitting()||prior?.checking)return;
-        if(!canAct()||!has(chosen)||chosen==="mode"&&!snapshot?.modes?.includes(arg))dismiss();
+        if(!sessionReady()||!has(chosen)||chosen==="mode"&&!snapshot?.modes?.includes(arg))dismiss();
       };
       sessionModal(name,...body,guardRepeat(confirm));
     }
     return;
   }
   if(!["status","help"].includes(chosen)){
-    const anchor=$("commands"),id=version,ready=canAct();
+    const anchor=$("commands"),id=version,ready=sessionReady();
     const valid=()=>current?.session===session&&id===version;
     const copy=(label,read)=>["copy",label,async()=>{
       // Another client can rename this task while the copy submenu is open.
@@ -7692,7 +7696,7 @@ function commandMenu(chosen,arg="",draft=""){
     const back=()=>commandMenu();
     const first=[];
     const pinned=!!row.pinned;
-    if(online&&closing!==session&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(pinKey(session))){
+    if(online&&!closingBinding(session)&&row.can_pin&&catalog?.workspace&&catalog.write&&!pinning.has(pinKey(session))){
       first.push(["pin",pinned?"取消置顶":"置顶",()=>setPin(row,!pinned),mobile?null:"P"]);
     }
     if(ready&&has("rename"))first.push(["rename","重命名",()=>commandMenu("rename"),"R"]);
