@@ -240,6 +240,10 @@ pub enum Op {
     },
     /// Search this account's local transcripts, most recent first.
     Library {
+        /// Return local rows immediately and let the next poll collect ACP history.
+        #[arg(long)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        defer_acp: bool,
         /// Direct subagent threads of this authorized thread_ref.
         #[arg(long)]
         parent: Option<String>,

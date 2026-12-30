@@ -28,8 +28,111 @@ impl Saved {
     }
 }
 
-pub(crate) async fn directory(cfg: &Config) -> Result<Vec<Saved>> {
-    let (mut pipe, init) = Pipe::start(cfg).await?;
+const DIRECTORY_TIMEOUT: Duration = Duration::from_secs(15);
+type Rows = Arc<Vec<Saved>>;
+
+#[derive(Clone)]
+struct Snapshot {
+    rows: Rows,
+    until: std::time::Instant,
+    issue: Option<&'static str>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Directory {
+    snapshot: tokio::sync::watch::Sender<Option<Snapshot>>,
+    writer: Arc<Mutex<()>>,
+}
+
+impl Directory {
+    pub fn cached(&self) -> Rows {
+        self.snapshot
+            .borrow()
+            .as_ref()
+            .map(|s| s.rows.clone())
+            .unwrap_or_default()
+    }
+
+    fn recent(&self) -> Option<Snapshot> {
+        self.snapshot
+            .borrow()
+            .clone()
+            .filter(|s| std::time::Instant::now() < s.until)
+    }
+
+    // Only a complete list, including a genuine empty one, replaces the index.
+    // A stale listing never proves a session identity for replay or continuation.
+    async fn scan(&self, cfg: &Config) -> Result<Rows> {
+        let result = timeout(DIRECTORY_TIMEOUT, directory(cfg))
+            .await
+            .context("TIMEOUT")
+            .and_then(|r| r)
+            .map(Arc::new);
+        let (rows, issue, ttl) = match &result {
+            Ok(rows) => (rows.clone(), None, 45),
+            Err(e)
+                if matches!(
+                    e.to_string().as_str(),
+                    "AUTH_REQUIRED" | "HARNESS_UNAVAILABLE" | "UNSUPPORTED"
+                ) =>
+            {
+                (Rows::default(), Some("unavailable"), 45)
+            }
+            Err(_) => {
+                let rows = self.cached();
+                let issue = if rows.is_empty() { "retrying" } else { "stale" };
+                (rows, Some(issue), 5)
+            }
+        };
+        self.snapshot.send_replace(Some(Snapshot {
+            rows,
+            issue,
+            until: std::time::Instant::now() + Duration::from_secs(ttl),
+        }));
+        result
+    }
+
+    pub async fn verified(&self, cfg: &Config, refresh: bool) -> Result<Rows> {
+        let _writer = self.writer.lock().await;
+        if !refresh
+            && let Some(s) = self.recent()
+            && s.issue.is_none()
+        {
+            return Ok(s.rows);
+        }
+        self.scan(cfg).await
+    }
+
+    pub async fn list(&self, cfg: &Config, defer: bool) -> (Rows, Option<&'static str>) {
+        if let Some(s) = self.recent() {
+            return (s.rows, s.issue);
+        }
+        if defer {
+            // Roster polls must not queue behind ACP. The next index revision
+            // incorporates the completed scan, even for an empty search.
+            if let Ok(writer) = self.writer.clone().try_lock_owned()
+                && self.recent().is_none()
+            {
+                let (cache, cfg) = (self.clone(), cfg.clone());
+                tokio::spawn(async move {
+                    let _writer = writer;
+                    let _ = cache.scan(&cfg).await;
+                });
+            }
+        } else {
+            let _writer = self.writer.lock().await;
+            if self.recent().is_none() {
+                let _ = self.scan(cfg).await;
+            }
+        }
+        self.recent()
+            .map(|s| (s.rows, s.issue))
+            .unwrap_or_else(|| (self.cached(), Some("pending")))
+    }
+}
+
+async fn directory(cfg: &Config) -> Result<Vec<Saved>> {
+    let (mut pipe, init) = Pipe::start_with_timeout(cfg, DIRECTORY_TIMEOUT).await?;
     ensure!(init.history(), "UNSUPPORTED");
     let mut entries = HashMap::new();
     let mut seen = HashSet::new();

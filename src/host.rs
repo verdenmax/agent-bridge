@@ -1268,6 +1268,7 @@ impl Host {
             // project-files grant. Old clients ignore this capability.
             v["attachment_ranges"] = json!(true);
             v["conversation_navigation"] = json!(true);
+            v["defer_acp"] = json!(true);
             if a.peer != LOCAL {
                 v["grant_revision"] = json!(digest(&a.revision));
                 v["event_cache"] = json!({"version":1,"expires":a.expires});

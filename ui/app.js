@@ -6682,6 +6682,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   filters.append(projectPicker.node);
   caption.classList.add("historyFilters");caption.append(pickers.field(sort).node);
   root.append(filters,caption,list);
+  let acpStatus;
   let seq=0,timer,rows=[],next=null,activeRows=[],total,loading=false,loadError="",firstRead=0;
   let projects=[],projectList="",labels=new Map(),pinPoll,groupBy=sort.value,namesRevision,itemsRevision;
   const pane=compact?$("sessionPane"):$("dialogBody");
@@ -6941,6 +6942,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     filters.hidden=!loading&&!filtered&&!promoted.size&&!nodes.length&&total===0;
     if(!loading)caption.hidden=!nodes.length;
     if(!nodes.length&&!promoted.size)nodes.push(loading?el("p","正在读取历史…","drawerHint"):
+      acpStatus==="pending"?el("p","正在读取 Antigravity 历史…","drawerHint"):
+      acpStatus==="retrying"?el("p","Antigravity 历史暂时无法读取，将自动重试。","drawerHint"):
       el("p",filtered?"没有匹配的会话":catalog?.write===false?"尚无会话，请先在电脑上新建任务。":"尚无历史会话"));
     replaceTaskRows(list,nodes);highlight();
     if(total!=null)syncPlainText(count,String(shown));
@@ -7080,6 +7083,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
       rows=page.items;next=page.next;total=page.total;namesRevision=page.names_revision;
+      acpStatus=page.antigravity_history;
       itemsRevision=page.mixed?null:page.items_revision;
       syncActivity(page);rememberLogs(rows,page.names_revision);rememberLogs(tasks,page.names_revision);
       if(filtersState&&(!mobile||!filter.query&&!filter.project&&filter.sort==="recent"))filtersState.depth=rows.length;
@@ -7188,7 +7192,8 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(!loading&&(retry?.depth>60||!recent&&activityChanged(activeRows,pinPoll)))return load(0,pageDepth(),true);
     if(!loading&&(restored||changed||!pane.scrollTop&&!root.contains(document.activeElement))&&
       !q.value.trim()&&!project.value&&sort.value==="recent"&&(restored||rows.length<=60)){
-      redraw||=next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
+      redraw||=acpStatus!==page.antigravity_history||next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
+      acpStatus=page.antigravity_history;
       groupBy="recent";retry=null;filterSource=null;namesRevision=page.names_revision;itemsRevision=page.items_revision;
       rows=page.items.slice();next=page.next;total=page.total;projects=page.projects;loadError="";
     }else if(changed)return load(0,pageDepth(),true);
@@ -7403,7 +7408,8 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
     // An older index must not undo a pin already confirmed by the live list.
     const pins=read<rosterRead?new Map(roster.map(r=>[pinBinding(r),r.pinned])):null;
     const complete=!filtered&&!page.mixed&&page.next==null&&page.total===fetched.length;
-    historyCache.titles(directory,complete?"history":null,{pins});
+    const partialAcp=["pending","retrying","stale"].includes(page.antigravity_history);
+    historyCache.titles(directory,complete?"history":null,{pins,partialAcp});
   }
   const tasks=page.desktop_tasks||page.items.filter(r=>r.desktop_running);
   // A filtered page can retire only the exact logs it rechecked. Another
@@ -7479,7 +7485,7 @@ async function refreshActivity(row,outdated){
   nextActivity=Date.now()+activityInterval;
   try{
     const read=++activityRead,seen=historyTitleRead();
-    const page=await rpc("library",{sort:"recent",offset:0});
+    const page=await directoryPage({sort:"recent",offset:0});
     if(outdated()||!online||!page.desktop_active)return;
     const tasks=trackDesktop(page,read,seen);
     if(tasks){

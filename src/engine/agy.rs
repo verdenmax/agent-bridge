@@ -161,6 +161,9 @@ impl Pipe {
         Ok(Some(v))
     }
     async fn start(cfg: &Config) -> Result<(Self, compat::Acp)> {
+        Self::start_with_timeout(cfg, Duration::from_secs(8)).await
+    }
+    async fn start_with_timeout(cfg: &Config, budget: Duration) -> Result<(Self, compat::Acp)> {
         let mut child = spawn_engine(
             engine_command(cfg.program("antigravity").await?)
                 .args(["acp", "--disable-telemetry"])
@@ -185,7 +188,7 @@ impl Pipe {
         // No session/new, resume or prompt has been sent yet. Later errors
         // keep the normal uncertain-delivery rules.
         let params = json!({"protocolVersion":1,"clientCapabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"agent-bridge","version":"0.1"}});
-        let v = timeout(Duration::from_secs(8), p.rpc("initialize", params))
+        let v = timeout(budget, p.rpc("initialize", params))
             .await
             .context("AGY_INIT_TIMEOUT")?
             .map_err(|err| match err.to_string().as_str() {

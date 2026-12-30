@@ -3,6 +3,9 @@
 // The controller owns session selection, stream cursors, permissions and all engine writes.
 // A single library cursor for both the task lists and the read-only child
 // viewer. Rebuild a moving boundary once. Never replay a write or mix filters.
+function directoryPage(args){
+  return rpc("library",catalog?.defer_acp?{...args,defer_acp:true}:args);
+}
 async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   const rows=new Map(previous?.items.map(r=>[r.session,r]));
   let cursor=previous?.next??0,total=previous?.total,names=previous?.names_revision,page;
@@ -10,7 +13,8 @@ async function libraryRange(filter,active,depth,previous=null,rebuild=true){
   do{
     // The root index survives task selection. Descendant pages belong
     // to the selected conversation and can release its browser slot.
-    page=await rpc("library",{...filter,offset:cursor},filter.parent?viewSignal():undefined);
+    const args={...filter,offset:cursor};
+    page=await (filter.parent?rpc("library",args,viewSignal()):directoryPage(args));
     if(!active())return;
     if(cursor&&(page.total!==total||names!=null&&page.names_revision!==names||page.items.some(r=>rows.has(r.session)))){
       if(!rebuild)throw Error("会话列表正在变化，请重新加载。");

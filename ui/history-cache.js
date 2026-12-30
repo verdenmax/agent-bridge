@@ -153,7 +153,7 @@ const historyCache=(()=>{
   const hasTitles=s=>s?.known.size||s?.held?.size;
   // Unopened titles belong only to this verified visit. Persist display
   // hints for viewed pages only. Never copy a roster, grants or actions.
-  function titles(list,complete,{visibleOnly=false,pins}={}){
+  function titles(list,complete,{visibleOnly=false,pins,partialAcp=false}={}){
     const s=state;
     if(!s?.directory||s.clearingDirectory||!validTime(s.until))return;
     const held=s.held;
@@ -165,7 +165,8 @@ const historyCache=(()=>{
       if(history)s.indexed=true;
       for(const rows of [s.known,held])if(rows){
         for(const [id,row] of rows)
-          if((row.origin==="history")===history&&!ids.has(id))rows.delete(id);
+          if((row.origin==="history")===history&&!ids.has(id)&&
+             !(partialAcp&&row.engine==="antigravity"))rows.delete(id);
       }
     }
     const updates=new Map();

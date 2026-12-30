@@ -222,7 +222,7 @@ fn manifest() -> Value {
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
         "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project | defer_models]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort if_revision]","create":"id [project harness model effort fork] | id resume",
-        "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before event_base tail_messages]",
+        "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent defer_acp]","transcript":"session [before event_base tail_messages]",
         "outline":"session [before query]", "around":"session target [before]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled event_base tail_messages]","history":"session",
         "models":"session","status":"id","send":"id session text [model effort reviewer permission attachments]","steer":"id session turn text [attachments]",
