@@ -204,7 +204,7 @@ function agentSummary(trigger,page){
   trigger.setAttribute("aria-label",trigger.title);
   taskActivity(trigger,{state:running?"active":"idle"});
 }
-const agentName=row=>row.title.replace(/^子 Agent · /,"");
+const agentName=row=>visibleTaskName(row.title.replace(/^子 Agent · /,""));
 // Malformed ancestry can point back to a live binding through its log row.
 function alreadyReading(row,reader){
   const same=r=>r&&(r.session===row.session||r.thread_ref&&r.thread_ref===row.thread_ref);
@@ -222,10 +222,10 @@ function pageButton(label,load,wide=false){
 // session hint and the title split used in the main list, never a row index.
 function agentLabels(items){
   const codes=new Map(),cuts=titleBreaks(items.map(agentName));
-  for(const peers of duplicates(items,r=>visibleTaskName(agentName(r))))sessionMarkers(peers,codes);
+  for(const peers of duplicates(items,agentName))sessionMarkers(peers,codes);
   return row=>{
     const name=agentName(row),code=codes.get(row.session);
-    return code?{text:name+" "+code,cut:name.length}:{text:name,cut:cuts.get(name)};
+    return code?{text:name+" "+code,cut:name.length,code}:{text:name,cut:cuts.get(name)};
   };
 }
 function agentRows(list,page,choose,more){
@@ -239,13 +239,13 @@ function agentRows(list,page,choose,more){
     open.dataset.session=r.session;
     open.task=r;
     const disabled=!!alreadyReading(r,list===$("agentRows")?null:childReading);
-    const {text,cut}=labels(r);
+    const {text,cut,code}=labels(r);
     const label=json([text,cut,r.agent_status,r.updated,disabled,online,displayedDay,displayedZone]);
     if(open.taskLabel===label)return open;
     open.taskLabel=label;
     open.replaceChildren();
     open.disabled=disabled;
-    const name=el("span");
+    const name=el("span",null,code?"agentCode":"");
     syncTaskTitle(name,text,cut);
     open.title=["子 Agent · "+text,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
     if(disabled){
@@ -293,7 +293,8 @@ function syncChildLinks(){
 // the original tool disclosures, pagination and image observers survive Back.
 function childTitle(reader){
   const siblings=reader.up?.page||childPage;
-  const {text,cut}=agentLabels(siblings?.items||[])(reader.row);
+  const {text,cut,code}=agentLabels(siblings?.items||[])(reader.row);
+  $("agentTitle").classList.toggle("agentCode",!!code);
   $("agentTitle").title="子 Agent · "+text;
   syncTaskTitle($("agentTitle"),text,cut);
 }

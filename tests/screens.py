@@ -487,9 +487,9 @@ async def check_nested_return(page,mobile):
     await page.evaluate("""async()=>{
       const reader=childReading,previous=reader.page,original=rpc,poll=childPoll;
       childPoll=Infinity;
-      const leaf={...reader.row,session:"log-leaf",thread_ref:"leaf",updated:1,
+      const leaf={...reader.row,session:"log-abcdef011",thread_ref:"leaf",updated:1,
         title:"子 Agent · 核对索引",agent_status:"running"};
-      const other={...leaf,session:"log-other",thread_ref:"other",updated:2};
+      const other={...leaf,session:"log-abcdef012",thread_ref:"other",updated:2};
       const nested={...leaf,session:"log-nested",thread_ref:"nested",title:"子 Agent · 对比表格"};
       let stopped=false,reads=0,lists=0,branches=0,offline=false;
       window.leafCheck={
@@ -534,14 +534,22 @@ async def check_nested_return(page,mobile):
     }""")
     try:
         await page.locator("#agentBranch").press("Enter")
-        leaf=page.locator('#dialogBody .agentRow[data-session="log-leaf"]')
+        leaf=page.locator('#dialogBody .agentRow[data-session="log-abcdef011"]')
         await expect(leaf).to_contain_text("运行中")
-        await expect(leaf).to_contain_text("核对索引 #leaf")
-        await expect(page.locator('#dialogBody .agentRow[data-session="log-other"]')).to_contain_text("核对索引 #other")
+        await expect(leaf).to_contain_text("核对索引 #abcdef011")
+        await expect(page.locator('#dialogBody .agentRow[data-session="log-abcdef012"]')).to_contain_text("核对索引 #abcdef012")
+        # The public hint can share all but its final digit.
+        assert await leaf.evaluate("""b=>{
+          const saved=b.style.cssText;
+          b.style.maxWidth="240px";b.style.fontSize="20px";
+          const hint=b.querySelector(".splitTitle>span:last-child");
+          const fits=hint&&hint.clientWidth>=hint.scrollWidth-1;
+          b.style.cssText=saved;return fits;
+        }""")
         await expect(page.locator("#dialogError")).to_contain_text("暂时连不上电脑")
         await page.evaluate("leafCheck.reconnect()")
         await leaf.press("Enter")
-        await expect(page.locator("#agentTitle")).to_have_text("核对索引 #leaf")
+        await expect(page.locator("#agentTitle")).to_have_text("核对索引 #abcdef011")
         await page.wait_for_function("()=>!!childReading?.page")
         await page.evaluate("leafCheck.interrupt()")
         await expect(page.locator("#agentError")).to_contain_text("暂时连不上电脑")
@@ -554,12 +562,12 @@ async def check_nested_return(page,mobile):
         else:await page.keyboard.press("Escape")
         await expect(leaf).to_be_focused()
         await expect(leaf).to_contain_text("已停止")
-        await expect(leaf).to_contain_text("核对索引 #leaf")
-        await expect(page.locator("#dialogBody .agentRow").first).to_have_attribute("data-session","log-leaf")
+        await expect(leaf).to_contain_text("核对索引 #abcdef011")
+        await expect(page.locator("#dialogBody .agentRow").first).to_have_attribute("data-session","log-abcdef011")
         await expect(page.locator("#agentBranch")).to_have_attribute("title","2 个子 Agent，1 个正在执行")
         await page.evaluate("leafCheck.complete()")
         await expect(page.locator("#dialogBody .agentRow").first).to_contain_text("已完成")
-        await expect(leaf).not_to_contain_text("#leaf")
+        await expect(leaf).not_to_contain_text("#abcdef011")
         await expect(leaf).to_be_focused()
         await expect(page.locator("#agentBranch")).to_have_attribute("title","2 个子 Agent")
         if mobile:assert await page.evaluate("bridgeBack()")

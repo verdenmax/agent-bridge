@@ -2072,6 +2072,13 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .cacheRows .settingsItem b{font-size:16px;font-weight:550}
 :is(.cacheRows .settingsItem,.entry) b.splitTitle,.agentRow>span.splitTitle,#agentTitle.splitTitle{display:grid;grid-template-columns:auto auto;justify-content:start}
 .splitTitle>span{min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:pre}
+.agentRow:has(>.agentCode){padding-block:5px}
+.agentRow>span.agentCode,#agentTitle.agentCode{display:flex;align-items:center;flex-wrap:wrap;column-gap:.35em}
+.agentCode>span{flex:none;max-width:100%}
+.agentCode>span:last-child{
+  white-space:nowrap;font:normal clamp(12px,.85em,15px) ui-monospace,Consolas,"Liberation Mono",monospace;
+  letter-spacing:-.035em;color:var(--secondary)
+}
 .copyList .settingsItem :is(b,small){white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem .copyFolder{white-space:pre-wrap;overflow-wrap:anywhere}
 .cacheRows .settingsItem small{color:var(--secondary);margin-top:4px;white-space:normal;overflow-wrap:anywhere}
