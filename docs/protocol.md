@@ -125,7 +125,7 @@ Codex 和受管 Antigravity 的 stream.parts 中，助手文字可携带 turn �
 
 匹配时，页内 `reused_events` 是沿用本地前缀的条数，`events` 只含新增部分。客户端拼接后才交给渲染器。未命中时直接返回该页的完整 events。before、权限和可操作状态始终以当次响应为准。watch 的 since 仍用于完整快照的变化检查，心跳不含快照。已缓存事件既不能替代新授权，也不能恢复未决审批。
 
-`transcript` 和 `watch` 对 Codex、Claude 的本地日志支持 `tail_messages`（CLI 为 `--tail-messages`），范围 1 至 96，默认 96。它限制最新页的用户和助手正文数，单行记录保持完整，工具和系统提示沿用原来的总行数和字节预算。向前翻页继续传服务端给出的 `before`，无需自行推算位置。窗口大小参与日志观察游标，连续观察应保持一致。实时绑定和 Antigravity 的回放保持原先的分页方式。
+`transcript` 和 `watch` 对 Codex、Claude 的本地日志支持 `tail_messages`（CLI 为 `--tail-messages`），范围 1 至 96，默认 96。它限制本次所读页面的用户和助手正文数，单行记录保持完整，工具和系统提示沿用原来的总行数和字节预算。向前翻页继续传服务端给出的 `before`，可按需调整每页条数。窗口大小参与日志观察游标，连续观察应保持一致。实时绑定和 Antigravity 的回放保持原先的分页方式。
 
 watch 校验 since 为 64 位十六进制串。运行实例对完整授权视图计算摘要，包括模型、工具和停止原因，轮询预算约三秒。log 使用 transcript.observation 比较文件状态。下次请求传返回的 cursor，别传嵌套 snapshot.revision。断线重新获取，无持久化事件回放。受管 ACP 另提供 current_model。
 

@@ -262,10 +262,6 @@ async function rpc(op,{session,...args}={},signal){
   if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args,signal);
   const row=current,id=version,seenTitle=row?.title;
   async function read(page){
-    // Desktop ships with its host. Keep the mobile cache and older pages
-    // on their original windows. Watch and transcript must agree on the cut.
-    if(!mobile&&row?.session===session&&row.state==="history"&&row.engine!=="antigravity"&&page.before==null)
-      page={...page,tail_messages:16};
     const data=await agent.call(op,page,signal);
     // Reconcile before saving. A delayed watch can still deliver new messages
     // with the previous name after the roster has observed a rename.
@@ -1120,6 +1116,14 @@ new ResizeObserver(()=>{
   const view=$("agentMessages");
   if(childReading&&reflowing(view,childReading))reflowReader(view,childReading);
 }).observe($("agentMessages"));
+// A newly loaded formula font can grow the transcript without resizing
+// its viewport. Never override a scroll that has not yet fired its event.
+document.fonts?.addEventListener("loadingdone",()=>{
+  for(const [view,state] of [[$("scroll"),pages],[$("agentMessages"),childReading]]){
+    if(state?.following&&view.scrollTop===state.top&&view.querySelector("bridge-formula"))
+      reflowReader(view,state);
+  }
+});
 // The received file list remains a sheet. The transcript always uses #scroll.
 if(mobile){
   const body=$("dialogBody"),screen={};
@@ -6425,13 +6429,22 @@ function historyReadGuard(){
   return ()=>id!==version||revision!==observationRevision||connection!==historyRevision||
     generation!==cycle||client!==agentClient;
 }
+// The desktop ships with its host. Don't change mobile cache windows,
+// live bindings or the larger automatic gap repair and file lookups.
+function logWindow(row){
+  return !mobile&&["codex","claude"].includes(row.engine)?{tail_messages:16}:{};
+}
+function readingPage(row,before){
+  const size=row.state==="history"?logWindow(row):{};
+  return rpc("transcript",{session:row.session,before,...size},viewSignal());
+}
 // A confirmed scope change can overtake a first read or a manual retry.
 // Re-read only while still viewing that task. Never retry a write here.
-async function readTranscript(session,stale){
+async function readTranscript(row,stale){
   for(;;){
     const permission=watchScopeRevision;
     try{
-      const page=await rpc("transcript",{session},viewSignal());
+      const page=await readingPage(row);
       if(permission===watchScopeRevision||stale())return page;
     }catch(err){
       if(permission===watchScopeRevision||stale())throw err;
@@ -6473,7 +6486,7 @@ $("retryWriter").onclick=async()=>{
     if(!await refresh({writerCheck:true})||stale())return;
     if(row.state==="history"){
       observed=snapshot;
-      const page=await readTranscript(row.session,stale);
+      const page=await readTranscript(row,stale);
       if(stale()||!online||snapshot!==observed)return;
       watchError="";recovered("watch");snapshot=page;
       observeDesktop(row,page);historyOptions(row,page);draw(page);
@@ -6650,7 +6663,7 @@ async function refreshDesktop(){
     const newerReply=row.reply_at>(snapshot.reply_at||0);
     if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page)return;
     observing=id;observed=snapshot;
-    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation},viewSignal());
+    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation,...logWindow(row)},viewSignal());
     if(outdated()||snapshot!==observed||!change.snapshot)return;
     watchError="";recovered("watch");snapshot=change.snapshot;
     observeDesktop(row,snapshot);
@@ -6722,7 +6735,7 @@ async function recoverHistoryDraft(row){
   }
   if(!valid())return;
   let change;
-  try{change=await rpc("watch",{session:source,since:history.since});}
+  try{change=await rpc("watch",{session:source,since:history.since,...logWindow(row)});}
   catch{return;} // Leave the original draft with its log if verification failed.
   if(!valid())return;
   const {snapshot:page,cursor}=change;
@@ -6771,7 +6784,7 @@ async function openTask(row,{keepDialog=false}={}){
 async function readHistory(){
   const stale=historyReadGuard();
   let page;
-  try{page=await readTranscript(current.session,stale);}
+  try{page=await readTranscript(current,stale);}
   catch(err){
     if(stale())return;
     if(mobile&&err.message==="DENIED"){

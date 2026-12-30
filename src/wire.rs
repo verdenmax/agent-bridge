@@ -258,7 +258,7 @@ pub enum Op {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         event_base: Option<String>,
-        /// Preferred number of messages in the latest file-backed log page (1–96).
+        /// Preferred number of messages per file-backed log page (1–96).
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         tail_messages: Option<u8>,

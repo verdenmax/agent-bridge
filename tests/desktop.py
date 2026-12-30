@@ -393,6 +393,8 @@ async def workspace(b,root,session,other,peer,remote):
     previous=await remote("transcript",key,"--before",str(compact["before"]))
     assert len(compact["events"])==16
     assert previous["events"]+compact["events"]==normal["events"]
+    older=await remote("transcript",key,"--before",str(compact["before"]),"--tail-messages","16")
+    assert older["events"]==previous["events"][-16:]
     same=await remote("watch",key,"--since",compact["observation"],"--tail-messages","16")
     assert "snapshot" not in same
     full_page=await remote("watch",key,"--since",compact["observation"])

@@ -1787,7 +1787,7 @@ impl Library {
                         let settings = page["engine_settings"].take();
                         let resume_error = page["resume_error"].take();
                         drop(page);
-                        page = read_window(&mut files, &entry, before)?;
+                        page = read_since(&mut files, &entry, before, 0, messages)?;
                         page["engine_settings"] = settings;
                         page["resume_error"] = resume_error;
                     }

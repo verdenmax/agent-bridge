@@ -765,11 +765,13 @@ async def check_live_pages(pc,append):
     await earlier.press("Enter")
     await pc.wait_for_function("()=>document.getElementById('scroll').scrollTop>1000")
     await expect(pc.locator("#previous :focus")).to_be_in_viewport()
-    # The compact initial window must survive watch updates. Older pages
-    # retain the normal size, including the short page at the beginning.
-    await scroll.evaluate("s=>s.scrollTop=0")
-    await expect(scroll.locator(".bubble")).to_have_count(211)
-    await scroll.evaluate("s=>s.scrollTop=0")
+    # Follow the server cursor until the short page at the beginning.
+    bubbles=scroll.locator(".bubble")
+    while await earlier.is_visible():
+        before=await bubbles.count()
+        assert before<219
+        await scroll.evaluate("s=>s.scrollTop=0")
+        await expect(bubbles).not_to_have_count(before)
     await expect(earlier).to_be_hidden()
     assert await scroll.locator(".bubble").all_text_contents()==[history_line(i) for i in range(219)]
 
@@ -783,11 +785,12 @@ async def check_live_pages(pc,append):
     assert picked and await pc.evaluate("getSelection().toString()")==picked
     await expect(pc.locator("#previous .messageMore").last).to_be_focused()
     await pc.evaluate("getSelection().removeAllRanges()")
-    # A suspended phone can miss a whole window of updates. The original
-    # reading position and the full sequence must both survive reconciliation.
-    await read_during_append([f"Burst {i}" for i in range(100)])
-    await expect(scroll.locator(".bubble")).to_have_count(320)
-    assert (await scroll.locator(".bubble").all_text_contents())[-100:]==[f"Burst {i}" for i in range(100)]
+    # A repair page may contain all or just part of the old live window.
+    # Neither shape may duplicate rows or displace the reader.
+    for start,stop in [(0,20),(20,120)]:
+        await read_during_append([f"Burst {i}" for i in range(start,stop)])
+        await expect(bubbles).to_have_count(220+stop)
+        assert (await bubbles.all_text_contents())[-stop:]==[f"Burst {i}" for i in range(stop)]
     size=pc.viewport_size
     for viewport in ({"width":510,"height":480},size):
         await pc.set_viewport_size(viewport)
