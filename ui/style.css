@@ -899,6 +899,7 @@ body:not(.mobile) #agents[open]{
 .mobile .writerActions button,.mobile .readStop{min-height:48px}
 @container(max-width:340px){
   #composer #modelPicker{padding-inline:4px;font-size:13px}
+  body:not(.mobile) #composer #modelPicker:has(small:not(:empty)){height:auto;min-height:34px}
   #composer #modelPicker:has(small:not(:empty)){
     flex-direction:column;gap:0;padding:2px 4px;line-height:1.25;
     border-block-width:3px;border-radius:18px

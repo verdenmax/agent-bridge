@@ -1241,7 +1241,8 @@ function revealDecisionField(){
   if(!group)return;
   const error=group.querySelector(".answerError");
   field.scrollIntoView({block:"nearest"});
-  if(error)error.scrollIntoView({block:"nearest"});
+  // Options and a group's error can be a whole viewport apart.
+  if(error&&!field.matches(".choice"))error.scrollIntoView({block:"nearest"});
 }
 $("decisions").addEventListener("focusin",e=>{
   if(e.target.matches(":focus-visible"))requestAnimationFrame(revealDecisionField);
