@@ -59,9 +59,22 @@ fn index(bytes: &[u8], name: &str, tar: bool) -> Result<(Vec<u8>, Vec<Range<usiz
             let item = item?;
             let ty = item.header().entry_type();
             let raw = item.path_bytes();
-            let path = std::str::from_utf8(&raw)
-                .unwrap_or_default()
-                .replace('\\', "/");
+            if raw.len() > 1024 {
+                skipped += 1;
+                continue;
+            }
+            // Match the local TAR and ZIP readers. Never replace an invalid
+            // byte with a placeholder that could merge two entry names.
+            let Some(decoded) = encoding_rs::UTF_8
+                .decode_without_bom_handling_and_without_replacement(&raw)
+                .or_else(|| {
+                    encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(&raw)
+                })
+            else {
+                skipped += 1;
+                continue;
+            };
+            let path = decoded.replace('\\', "/");
             let path = path.trim_start_matches("./").trim_end_matches('/');
             let dir = ty.is_dir();
             if dir && (path == "." || path.is_empty()) {

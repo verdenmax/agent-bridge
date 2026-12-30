@@ -257,7 +257,10 @@ async def archive_chunks(call,project):
             if fmt=="gz":
                 path.write_bytes(gzip.compress(text))
             else:
-                with tarfile.open(path,"w:"+fmt.partition(".")[2]) as pack:
+                # Older Chinese tools can write a USTAR filename without
+                # declaring its encoding. The same item must remain readable.
+                legacy=dict(format=tarfile.USTAR_FORMAT,encoding="gb18030") if fmt=="tar" else {}
+                with tarfile.open(path,"w:"+fmt.partition(".")[2],**legacy) as pack:
                     for name,data in [("目录/报告.txt",text),("../skip",b"!"),("next",b"other")]:
                         info=tarfile.TarInfo(name)
                         info.size=len(data)
