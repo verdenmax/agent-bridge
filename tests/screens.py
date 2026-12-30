@@ -6494,7 +6494,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
           const main=editor.closest("main");
           editor.setSelectionRange(1,3);
           other.click();
-          if(!main.inert||!last?.isConnected||editor!==$("text")||$("sessionTitle").textContent!=="Start 0")
+          if(!main.inert||sessionReady()||!last?.isConnected||editor!==$("text")||$("sessionTitle").textContent!=="Start 0")
             throw Error("blank, mixed, or actionable frame during switch");
           source.click();
           if(main.inert||!last.isConnected||editor!==$("text")||editor.selectionStart!==1||editor.selectionEnd!==3)

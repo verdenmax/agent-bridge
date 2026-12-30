@@ -2031,8 +2031,10 @@ function stopSubmitted(){
   if(!current?.managed||!snapshot?.active_turn)return false;
   return attempts.get(current.session)?.acceptedStop===snapshot.active_turn;
 }
-function sessionReady(){
-  return sessionReadable()&&!closingBinding(current.session)&&!awaitingRoster()&&recoveryCheck?.version!==version&&!stopSubmitted();
+// A queued activation can outlive the click that made the old view inert.
+// Keep its visuals stable, but never start an action on the departing task.
+function sessionReady({display=false}={}){
+  return (display||!openingTask)&&sessionReadable()&&!closingBinding(current.session)&&!awaitingRoster()&&recoveryCheck?.version!==version&&!stopSubmitted();
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
@@ -2122,7 +2124,7 @@ function controls(){
   const waiting=occupied||!!snapshot&&!!issue&&(history?!resumeIssue(current,snapshot,true):external);
   const blockedIssue=waiting?"":issue;
   $("composer").classList.toggle("blocked",!!blockedIssue&&!!snapshot);
-  const ready=sessionReady(),readable=sessionReadable();
+  const ready=sessionReady({display:true}),readable=sessionReadable();
   // A subscription changes the action list even when the terminal is
   // waiting on exactly the same question and watch has no new snapshot.
   if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
