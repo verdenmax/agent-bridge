@@ -2238,6 +2238,10 @@ async def check_composer(page):
           const queued={kind:"question",title:"Color",request:"queue",questions:[{question:"Color"}]};
           snapshot={events:[],active_turn:"turn",pending:[queued]};draw(snapshot);controls();
           const field=$("decisions").querySelector("textarea"),submit=$("decisions").querySelector(".primary");
+          const saveAnswer=request=>{
+            keepAnswers();
+            return editableSavedAnswers().find(d=>d.blocking&&d.request===request);
+          };
           field.value="blue";calls.length=0;
           response=Error("BUSY");
           await submit.onclick({detail:0});
@@ -2249,7 +2253,23 @@ async def check_composer(page):
           response=Error("BUSY");await checkReceipt(pending);
           if(!pending.check||!field.disabled||!submit.disabled||calls.filter(c=>c.op==="resolve").length!==2)
             throw Error("busy status check unlocked an uncertain decision");
+          if(saveAnswer(queued.request))throw Error("pending answer saved as an editable draft");
           response={state:"submitted"};await checkReceipt(pending);
+          if(saveAnswer(queued.request))throw Error("confirmed answer saved before watch retired the card");
+          // Switching tasks can save the form between its receipt and the next
+          // watch. Only a still-editable answer should prompt the user to return.
+          for(const [action,result] of [["answer","submitted"],["deny","submitted"],
+                                        ["answer","STALE_REQUEST"],["answer","BAD_DECISION"]]){
+            const q={...queued,request:action+result};
+            snapshot={events:[],active_turn:"turn",pending:[q]};draw(snapshot);controls();
+            const panel=$("decisions");
+            panel.querySelector("textarea").value="蓝色";
+            response=result==="submitted"?{state:result}:Error(result);
+            await panel.querySelector(action==="answer"?".primary":".danger").onclick({detail:0});
+            const draft=saveAnswer(q.request);
+            if(result==="BAD_DECISION"?draft?.fields[0].text!=="蓝色":draft)
+              throw Error("incorrect saved answer after "+action+" / "+result);
+          }
           for(const state of ["submitted","unknown",null]){
             snapshot={events:[],active_turn:"turn",pending:[first]};draw(snapshot);
             response=state?{state}:{};

@@ -2321,6 +2321,9 @@ function syncReply(r){
   if(current?.session!==r.session)return;
   const card=[...$("decisions").children].find(node=>node.dataset.request===r.request);
   if(!card)return;
+  // The receipt can settle before watch removes the form. Leaving the task
+  // in that gap must not turn a finished request back into an unsent draft.
+  if(!r.check&&(r.accepted||r.rejection==="STALE_REQUEST"))delete card.keepAnswers;
   // A full writer queue rejects before dispatch. A busy status lookup,
   // however, says nothing about delivery of the original decision.
   const restore=answerAnchor(),editable=r.editable||!r.check&&["BAD_DECISION","BAD_INPUT","BUSY"].includes(r.rejection);
