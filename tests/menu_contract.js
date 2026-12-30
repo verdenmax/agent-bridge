@@ -352,8 +352,15 @@
     if(!box.querySelector(".terminalWait")||box.querySelector(".primary"))throw Error("invented approval");
     snapshot.waiting_on="approval";
     current.actions=["observe"];controls();
-    if(!box.querySelector(".terminalWait button"))throw Error("missing terminal subscription");
-    box.querySelector(".terminalWait button").click();controls();
+    const subscribe=box.querySelector(".terminalWait button"),height=box.style.maxHeight;
+    if(!subscribe)throw Error("missing terminal subscription");
+    try{
+      // The short panel above a landscape keyboard must expose the whole action.
+      box.style.maxHeight="90px";
+      const b=subscribe.getBoundingClientRect(),p=box.getBoundingClientRect();
+      if(!b.height||b.top<p.top-1||b.bottom>p.bottom+1)throw Error("terminal subscription clipped");
+    }finally{box.style.maxHeight=height;}
+    subscribe.click();controls();
     if(!$("modal").open)throw Error("poll dismissed subscription confirmation");
     online=false;controls();online=true;controls();
     if($("modal").open)throw Error("subscription confirmation survived an outage");

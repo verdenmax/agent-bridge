@@ -2641,9 +2641,10 @@ function decisions(items,followup,waiting,replies){
   const focused=dialogKeys&&document.activeElement?.closest("#decisions .decision:not(.replyCard)");
   decisionKey=key;panel.hidden=!items.length&&!followup&&!notice;
   if(notice){
-    const body=el("section",null,"decision terminalWait");
-    body.append(el("b","原终端正在等待"+notice),el("p","当前连接没有收到可回答的请求。请在原终端处理。"));
-    if(subscribe)body.append(button("接收审批与提问","border",()=>commandMenu("observe")));
+    const body=el("section",null,"decision terminalWait"),details=el("div");
+    details.append(el("b","等待"+notice),el("span","本次请在原终端处理"));
+    body.append(details);
+    if(subscribe)body.append(button("接收审批与提问","quiet",()=>commandMenu("observe")));
     rows.push(body);
   }
   for(const q of items){
