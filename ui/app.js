@@ -4411,6 +4411,10 @@ function engineSettings(){
     });
     const result=await checkingInstallations;
     if(!active())return;
+    // The reader may already be several rows into the WSL report.
+    // Follow a focused button or report only while it's still in view.
+    const focused=document.activeElement,body=$("dialogBody");
+    const offset=(focused===scan||focused===wsl)&&visibleWithin(focused)?body.scrollTop-list.offsetHeight:null;
     list.replaceChildren();
     for(const [name,info] of Object.entries(result).sort(([,a],[,b])=>Number(!!b.selected)-Number(!!a.selected))){
       const item=el("section",null,"detectedEngine"),title=el("b",names[name]);
@@ -4421,11 +4425,15 @@ function engineSettings(){
       if(extra.length&&info.selected)item.append(el("p","同时检测到"+extra.join("、")));
       list.append(item);
     }
+    if(offset!==null)body.scrollTop=offset+list.offsetHeight;
   }
   const scan=button("检查 WSL","border",async()=>{
     wsl.textContent="正在检查 WSL…";
     wsl.tabIndex=0;
-    if(document.activeElement===scan)wsl.focus({preventScroll:true});
+    if(document.activeElement===scan){
+      wsl.focus({preventScroll:true});
+      wsl.scrollIntoView({block:"nearest"});
+    }
     try{
       checkingWsl??=rpc("check_wsl").finally(()=>{checkingWsl=null;});
       const report=await checkingWsl;
@@ -4440,8 +4448,8 @@ function engineSettings(){
       if(report.items.some(r=>r.harnesses?.length))wsl.append(el("p","以上是候选程序。请在对应发行版内启动 Bridge，重新检测后使用 Linux 项目路径。"));
     }catch(e){wsl.textContent=failure(e);}
     // A reopened page can share this request. Don't move its reader or
-    // a user who has tabbed back to the installation results.
-    if(active()&&document.activeElement===wsl)wsl.scrollIntoView({block:"start"});
+    // a user who has tabbed or scrolled back to the installation results.
+    if(active()&&document.activeElement===wsl&&visibleWithin(wsl))wsl.scrollIntoView({block:"start"});
   });
   list.setAttribute("aria-live","polite");list.tabIndex=0;
   list.setAttribute("role","region");list.setAttribute("aria-labelledby","dialogTitle");

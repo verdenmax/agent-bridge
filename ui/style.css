@@ -1335,6 +1335,7 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 :is(.installHint,.defaultWarning):not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 2px;overflow-wrap:anywhere}
 .defaultWarning{color:var(--warning);font-size:14px}
 #dialogBody .wslNotice{margin:14px 0 8px}
+#checkWsl + [role=status]{white-space:break-spaces;overflow-wrap:anywhere}
 
 #footer #receipt.receiptIssue{color:var(--warning);font-size:13px;line-height:1.5}
 

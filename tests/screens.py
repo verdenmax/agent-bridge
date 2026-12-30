@@ -6210,6 +6210,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#close").click()
         await pc.get_by_role("button",name="放弃修改并退出").click()
         scan_ready,wsl_ready,release_scan=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        release_wsl=asyncio.Event()
+        cli_path="C:/Users/Example/npm/node_modules/@openai/codex/bin/codex.exe"
         scans=[]
         async def engine_check(route):
             op=route.request.post_data_json["op"]
@@ -6224,11 +6226,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 scan_ready.set()
                 await release_scan.wait()
                 data={"codex":dict(status="found",selected="npm",sources=["npm","desktop"],
-                                   path="C:/Users/Example/npm/node_modules/@openai/codex/bin/codex.exe")}
+                                   path=cli_path)}
             elif op=="check_wsl":
                 wsl_ready.set()
-                await release_scan.wait()
-                data={"items":[dict(distribution="Ubuntu",harnesses=["codex"])]}
+                await release_wsl.wait()
+                data={"items":[dict(distribution="Ubuntu",harnesses=["codex"]),
+                               dict(distribution="Ubuntu  24.04",harnesses=[])]}
             else:
                 return await route.continue_()
             await route.fulfill(json={"ok":True,"data":data})
@@ -6251,8 +6254,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(pc.get_by_text("检查 WSL",exact=True)).to_be_disabled()
         finally:
             release_scan.set()
+            release_wsl.set()
         await expect(pc.locator(".detectedEngine")).to_contain_text("npm")
         await expect(pc.locator("#dialogBody")).to_contain_text("Ubuntu · Codex")
+        wsl_report=pc.locator("#checkWsl + [role=status]")
+        assert "Ubuntu  24.04" in await wsl_report.inner_text()
         assert scans==["engine_check","check_wsl"]
         await capture(pc,"windows-engines")
         # The short pending view can place Check WSL beneath the second tap.
@@ -6263,6 +6269,32 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }""")
         await expect(pc.locator(".detectedEngine")).to_contain_text("npm")
         assert scans==["engine_check","check_wsl","engine_check"]
+        # A slow installation scan can insert long paths above the WSL report.
+        # Keep the reader's place unless they already scrolled back to the top.
+        size=pc.viewport_size
+        cli_path=cli_path.replace("npm/","packages/"*48+"npm/")
+        first_distro=wsl_report.locator("p").first
+        try:
+            for height,scrolled_away in [(500,False),(260,True)]:
+                await pc.set_viewport_size({"width":900,"height":height})
+                release_scan.clear()
+                await pc.locator("#recheckEngines").press("Enter")
+                await expect(pc.locator("#recheckEngines")).to_be_disabled()
+                await pc.locator("#checkWsl").press("Enter")
+                await expect(wsl_report).to_be_focused()
+                await expect(first_distro).to_be_in_viewport(ratio=.95)
+                if scrolled_away:
+                    await pc.locator("#dialogBody").evaluate("body=>body.scrollTop=0")
+                    await expect(wsl_report).not_to_be_in_viewport()
+                release_scan.set()
+                await expect(pc.locator(".detectedEngine code")).to_have_text(cli_path)
+                if scrolled_away:
+                    assert await pc.locator("#dialogBody").evaluate("body=>body.scrollTop===0")
+                else:
+                    await expect(first_distro).to_be_in_viewport(ratio=.95)
+        finally:
+            release_scan.set()
+            await pc.set_viewport_size(size)
         await pc.keyboard.press("Escape")
         await expect(pc.locator("#engineCheck")).to_be_visible()
         await pc.locator("#close").click()

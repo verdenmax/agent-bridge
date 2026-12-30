@@ -58,7 +58,7 @@ Codex 通过 thread/fork 立即取得新 ID。首轮模型和推理强度以引�
 1. 机主指定的 BRIDGE_CODEX_EXE、BRIDGE_CLAUDE_EXE、BRIDGE_AGY_EXE 或自定义 --agy 要给出绝对 exe 路径。指定错误时拒绝切换到其他程序。
 2. 未指定覆盖路径时依次选择独立 CLI、npm 包中的程序、桌面附带程序。PATH 直接指向 node_modules 下的程序目录或 Codex 桌面应用的 resources 目录时，仍按所属来源排序。同为 npm 来源时按 PATH 中的顺序选择，包含直接指向包内程序的目录和包装脚本对应的包，最后补查默认前缀。合并重复目录和识别已注册桌面应用时忽略路径的 ASCII 大小写差异。检查绝对 PATH、用户常用 bin、WinGet 链接、Volta、Bun 和 pnpm。`VOLTA_HOME/bin`、`BUN_INSTALL/bin` 及显式的 `PNPM_HOME` 在包管理器的默认目录前检查。补查 npm 包时，`npm_config_prefix`、`NVM_SYMLINK` 排在默认的用户 npm 目录前。Codex 独立安装和 agy 的专用目录只查各自的程序，见[安装位置](../releases/desktop.md)。npm 前缀只通过已知包布局查找真实程序，涵盖嵌套、提升及旧版 vendor 结构。Claude Code 的 `bin/claude.exe` 在 npm 安装结束前可能是文本占位文件。此入口额外读取文件头，未替换时只算安装痕迹。忽略相对 PATH，不从任务项目推断安装位置，不执行 cmd、ps1 或 npm 脚本。
 3. Codex 还检查当前用户注册的 OpenAI 桌面包和常用桌面安装位置。只接受资源目录中的 CLI，不把窗口程序当作 CLI。仅发现脚本或仅发现桌面应用时保留证据，拒绝分配空任务。发现 exe 不代表已登录、协议兼容或允许执行。程序启动失败区分缺失、拒绝和其他系统错误。
-4. 手动 check_wsl 仅限机主。它会启动所检查的发行版，在非登录 shell 中按与 Unix 共享的用户目录表和 WSL 常用系统位置检查可执行文件，不启动引擎。结果只用于诊断。Windows 主机不把项目、授权或用户消息自动移到 Linux，使用对应发行版的 Bridge 才能操作 WSL 会话。
+4. 手动 check_wsl 仅限机主。它会启动所检查的发行版，在非登录 shell 中按与 Unix 共享的用户目录表和 WSL 常用系统位置检查可执行文件，不启动引擎。结果保留发行版名称中的连续空格，只用于诊断。Windows 主机不把项目、授权或用户消息自动移到 Linux，使用对应发行版的 Bridge 才能操作 WSL 会话。
 
 Windows 本地盘符路径可能带有扩展前缀。新建任务、文件预览和项目授权与原生记录使用同一种盘符表示，再比较项目范围。目录规范化与文件访问检查仍然生效。
 
