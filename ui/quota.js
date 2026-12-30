@@ -22,9 +22,16 @@ const quota=(()=>{
   }
   const hasReading=data=>data?.status==="ok"||data?.status==="limited";
   const lastReading=data=>hasReading(data)&&!data.stale?{...data,stale:true}:data;
-  function fetchQuota(harness){
+  function fetchQuota(harness,verified=false){
     const old=cache.get(harness);
     if(old&&(!online||old.until>Date.now()))return old.promise;
+    // A fresh scope reply can arrive before the first roster. Opening
+    // a cached drawer during an outage is not evidence of a usable link.
+    if(!online&&!verified){
+      const view={status:"offline"},promise=Promise.resolve(view);
+      cache.set(harness,{view,promise,until:0});
+      return promise;
+    }
     // Start the client lifetime after receipt, so a slow probe cannot
     // refresh just before the host cache expires and miss another cycle.
     const next={until:Infinity,view:usable(old?.view)};
@@ -45,6 +52,7 @@ const quota=(()=>{
       for(const w of data.windows||[])if(w.resets)next.until=Math.min(next.until,w.resets*1000);
       if(data.observed)next.until=Math.min(next.until,(data.observed+86400)*1000);
       next.view=usable(data,now)||{status:"unavailable"};
+      if(!online)next.view=lastReading(next.view);
       if(cache.get(harness)===next&&harness===selected())paint(next.view);
       return next.view;
     });
@@ -68,11 +76,11 @@ const quota=(()=>{
   function sync(){
     const key=selected();
     paint(allowed()?usable(cache.get(key)?.view):null);
-    if(allowed()&&!$("modal").matches("[open].quotaPage")&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
+    if(online&&allowed()&&!$("modal").matches("[open].quotaPage")&&(!mobile||$("modal").matches("[open].navDrawer")))fetchQuota(key);
     // Either scope discovery or the first successful read after an outage
     // can supply the initial grant. Only fill the still-open waiting page.
     const waiting=mobile&&catalog&&document.querySelector("#modal[open].quotaPage .quotaGrant");
-    if(waiting)populate(waiting.parentElement);
+    if(waiting)populate(waiting.parentElement,true);
   }
   function render(node,data){
     const list=node.parentElement,body=$("dialogBody");
@@ -113,7 +121,7 @@ const quota=(()=>{
     if(data.status==="ok"&&(data.unlimited||Number.isFinite(data.credits)))line("额度",data.unlimited?"不限量":format(data.credits));
     if(data.observed){
       node.append(el("p","来自本地记录 · "+clockLabel(data.observed,true)+(problem?" · "+problem:"")));
-    }else if(data.checked&&["shared","standalone"].includes(data.source)){
+    }else if(!data.stale&&data.checked&&["shared","standalone"].includes(data.source)){
       const source=data.source==="shared"?"共享服务":"独立引擎";
       node.append(el("p",source+"实时查询 · "+clockLabel(data.checked,true)));
     }
@@ -138,23 +146,23 @@ const quota=(()=>{
     }
     populate(list);
   }
-  function populate(list){
+  function populate(list,verified=false){
     list.replaceChildren();
     if(!allowed()){list.append(el("p",messages.denied));return;}
-    for(const key of ["codex","claude","antigravity"])list.append(card(key));
+    for(const key of ["codex","claude","antigravity"]){
+      const node=el("section"),head=el("h3",names[key]);
+      node.dataset.harness=key;
+      head.prepend(badge(key));
+      node.append(head,el("p","正在读取…"));
+      list.append(node);
+      update(node,{opening:true,verified});
+    }
   }
-  function card(key){
-    const node=el("section"),head=el("h3",names[key]);
-    node.dataset.harness=key;
-    head.prepend(badge(key));
-    node.append(head,el("p","正在读取…"));
-    update(node,true);
-    return node;
-  }
-  function update(node,opening=false){
-    const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key);
+  function update(node,{opening=false,verified=false}={}){
+    const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key,verified);
     const pending=cache.get(key)?.view;
-    if(old!==pending||opening&&hasReading(pending))render(node,pending||{status:"updating"});
+    if(!online&&!verified&&!pending)renderCard(node,{status:"offline"});
+    else if(old!==pending||opening&&hasReading(pending))renderCard(node,pending||{status:"updating"});
     read.then(()=>{
       const entry=cache.get(key);
       if(id===cycle&&entry?.promise===read&&inDialog(node)&&allowed())render(node,entry.view);
@@ -164,9 +172,9 @@ const quota=(()=>{
   // Keep valid windows during an outage without starting any network reads.
   function expire(){
     for(const [key,entry] of cache){
-      const value=lastReading(usable(entry.view));
+      const value=lastReading(usable(entry.view))||{status:"offline"};
       if(value===entry.view)continue;
-      entry.view=value||{status:"offline"};
+      entry.view=value;
       if(key===selected())paint(entry.view);
       const row=visibleCard(key);
       if(row)render(row,entry.view);

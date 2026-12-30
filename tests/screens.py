@@ -2520,9 +2520,10 @@ async def offline_history(b,link):
     body_reads=[]
     saved=target
     offline=fail_clear=fail_index=fail_copies=False
+    offline_quota_reads=0
     index_gate=None
     async def native(raw):
-        nonlocal saved
+        nonlocal saved,offline_quota_reads
         v=json.loads(raw)
         action=v["action"]
         if action=="load":return dict(ok=True,data=saved)
@@ -2561,6 +2562,7 @@ async def offline_history(b,link):
         if action=="takeTour":return dict(ok=True,data=False)
         if action=="rpc":
             if v["body"]["op"]=="file_chunk":transfers.append(v["body"].get("length"))
+            if offline and v["body"]["op"]=="quota":offline_quota_reads+=1
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
             if op=="library" and index_gate:
@@ -3104,7 +3106,13 @@ async def offline_history(b,link):
             await app.wait_for_function("()=>drawer?.local")
             await expect(batch).to_have_count(121)
             assert await batch.evaluate_all("rows=>rows.every(b=>b.task.local&&!b.task.actions)")
+            # The roster has already confirmed the interruption. Opening
+            # an uncached panel must not wait on three more network timeouts.
+            await app.evaluate("quota.reset()")
+            before=offline_quota_reads
             await app.locator("#modal .quotaRing").click()
+            await expect(app.locator(".quotaList")).to_have_text("暂时连不上电脑")
+            assert offline_quota_reads==before
             await app.locator("#dialogBack").click()
             await expect(batch).to_have_count(121)
             await app.locator("#close").click()
