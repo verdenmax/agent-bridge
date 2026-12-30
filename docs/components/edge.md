@@ -21,7 +21,7 @@
 
 Linux 桌面快捷方式、systemd 用户服务、WSL 和 macOS 图形启动器可能没有读取交互式 shell 配置。能读本机历史、能看见已经打开的终端，都不能证明服务可以启动新的 CLI。
 
-[引擎启动入口](../../src/engine/mod.rs) 只为引擎子进程设置搜索路径。[Unix 平台层](../../src/platform/unix.rs) 保留服务 PATH 中的绝对目录及先后顺序，排除空项、相对目录，随后检查[用户常用目录](../../src/platform/engines.rs)和 npm、pnpm、Volta、Bun、Homebrew、nvm 的安装前缀。服务 PATH 有 `/bin` 或 `/usr/bin` 时，补查 `/usr/local/bin` 和平台常用目录（Linuxbrew、Snap 或 Apple Silicon Homebrew）。明确隔离的 PATH 不补全局目录。不会加载 shell 配置或更改系统环境。新建、恢复、分支、模型、额度和本地加入共用同一入口。Windows 原生版仍按[独立安装来源](tasks.md)选择可执行文件。
+[引擎启动入口](../../src/engine/mod.rs) 只为引擎子进程设置搜索路径。[Unix 平台层](../../src/platform/unix.rs) 保留服务 PATH 中的绝对目录及先后顺序，排除空项、相对目录，随后检查[用户常用目录](../../src/platform/engines.rs)和 npm、pnpm、Volta、Bun、Homebrew、nvm 的安装前缀。继承的 PATH 和用户独立程序目录仍在前。包管理器回退时，先尝试已指定的绝对目录，例如 `VOLTA_HOME`、`BUN_INSTALL`、`PNPM_HOME` 和 npm 前缀，避免选中默认位置的旧版本。服务 PATH 有 `/bin` 或 `/usr/bin` 时，补查 `/usr/local/bin` 和平台常用目录（Linuxbrew、Snap 或 Apple Silicon Homebrew）。明确隔离的 PATH 不补全局目录。不会加载 shell 配置或更改系统环境。新建、恢复、分支、模型、额度和本地加入共用同一入口。Windows 原生版仍按[独立安装来源](tasks.md)选择可执行文件。
 
 完整目录和新建任务都重新检查可执行文件，沿 PATH 跳过不可执行项。机主可在启动前用 `BRIDGE_CODEX_EXE`、`BRIDGE_CLAUDE_EXE`、`BRIDGE_AGY_EXE` 指定绝对文件路径。自定义 `--agy` 优先。Unix 上 `--agy cli/agy` 这样的相对路径在主机启动时按初始项目定位一次，后续切换项目沿用同一程序。无效覆盖路径不会回退。自动查找时 `CODEX_INSTALL_DIR` 只用于 Codex。nvm 使用 `NVM_DIR` 或默认的 `~/.nvm`。服务 PATH 未指定版本时，优先使用 `NVM_BIN`，再查当前安装树的 `current/bin`。常规目录未命中时，只有一个 Node 具备执行权限才补查其 bin。当选定的程序是 nvm 脚本，或文件、上级目录的链接最终指向当前用户 nvm 版本目录下的 bin 或 lib/node_modules 时，把对应的 bin 放在该子进程 PATH 首位，防止系统自带的旧 Node 启动新脚本。Claude 的 npm 占位检查会跟随多层符号链接，仍按用户选择的路径启动。macOS 最后查找用户和系统 Applications 中 Codex 或 ChatGPT 的 `Contents/Resources/codex`，系统目录遵循上述隔离规则。缺少程序时不创建空任务。保存默认设置、读取历史和连接已有终端不依赖这次探测。安装状态不证明账号已登录、协议可用或解释器齐全。
 

@@ -107,16 +107,22 @@ impl Layout {
             ("codex", programs.join("OpenAI/Codex/bin/codex.exe")),
             ("antigravity", local.join("agy/bin/agy.exe")),
         ]);
-        let pnpm = dir("PNPM_HOME").unwrap_or_else(|| local.join("pnpm"));
         self.search.extend([
             home.join(".local/bin"),
             home.join(".codex/bin"),
             home.join(".antigravity/bin"),
             local.join("Microsoft/WinGet/Links"),
-            home.join(".bun/bin"),
-            pnpm.join("bin"),
-            pnpm,
         ]);
+        for root in ["VOLTA_HOME", "BUN_INSTALL"].into_iter().filter_map(&dir) {
+            self.search.push(root.join("bin"));
+        }
+        let bun = home.join(".bun/bin");
+        if let Some(pnpm) = dir("PNPM_HOME") {
+            self.search.extend([pnpm.join("bin"), pnpm, bun]);
+        } else {
+            self.search
+                .extend([bun, local.join("pnpm/bin"), local.join("pnpm")]);
+        }
         for root in ["ProgramFiles", "ProgramFiles(x86)"]
             .into_iter()
             .filter_map(&dir)
@@ -124,8 +130,8 @@ impl Layout {
             self.search.push(root.join("WinGet/Links"));
         }
         self.npm.extend(dir("npm_config_prefix"));
-        self.npm.push(roaming.join("npm"));
         self.npm.extend(dir("NVM_SYMLINK"));
+        self.npm.push(roaming.join("npm"));
         for name in ["Codex", "ChatGPT"] {
             let app = programs.join(name);
             if app.is_absolute()

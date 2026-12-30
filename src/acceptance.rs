@@ -1455,6 +1455,38 @@ async fn windows_engine_discovery() {
     let link = local.join("Microsoft/WinGet/Links/claude.exe");
     create(&link);
     assert_eq!(user.inspect()["claude"].program().unwrap(), link);
+
+    // Keep inherited PATH first, then prefer active manager directories
+    // over executable leftovers at their default locations.
+    let home = tmp.path();
+    let mut layout = Layout::default();
+    layout.search.push(home.join("path"));
+    layout.add_user_paths(home, |name| {
+        matches!(
+            name,
+            "VOLTA_HOME" | "BUN_INSTALL" | "PNPM_HOME" | "NVM_SYMLINK" | "npm_config_prefix"
+        )
+        .then(|| home.join(name))
+    });
+    for dir in [
+        ".bun/bin",
+        "PNPM_HOME/bin",
+        "BUN_INSTALL/bin",
+        "VOLTA_HOME/bin",
+        "path",
+    ] {
+        let file = home.join(dir).join("agy.exe");
+        create(&file);
+        assert_eq!(layout.inspect()["antigravity"].program().unwrap(), file);
+    }
+    for dir in ["AppData/Roaming/npm", "NVM_SYMLINK", "npm_config_prefix"] {
+        let file = home
+            .join(dir)
+            .join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"MZ fixture").unwrap();
+        assert_eq!(layout.inspect()["claude"].program().unwrap(), file);
+    }
 }
 
 #[test]

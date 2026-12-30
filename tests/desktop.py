@@ -1530,15 +1530,38 @@ async def installation_paths(root):
     for file in [custom/"claude",expected["claude"],root/"agy"]:
         file.write_text("#!/bin/sh\nexit 75\n")
         file.chmod(0o700)
+    volta,bun=root/"active volta",root/"active bun"
     env=dict(HOME=str(root),PATH=".::"+str(tools),TMPDIR=str(root),
-             CODEX_INSTALL_DIR=str(custom),npm_config_prefix=str(prefix),PNPM_HOME=str(pnpm))
+             CODEX_INSTALL_DIR=str(custom),npm_config_prefix=str(prefix),PNPM_HOME=str(pnpm),
+             VOLTA_HOME=str(volta),BUN_INSTALL=str(bun))
     async def scan(b):
         return await b.call("action",stdin=b'{"op":"engine_check"}')
     async with Bridge(env,root,root/"state") as b:
+        # A desktop restart can inherit the active prefixes while the default
+        # directories still contain working executables from an old install.
+        stale=[root/".npm-global/bin/claude",root/".local/share/pnpm/agy",
+               root/".volta/bin/codex",root/".bun/bin/codex"]
+        for path in stale:
+            path.parent.mkdir(parents=True)
+            path.symlink_to(custom/"claude")
+        active=[volta/"bin/codex",bun/"bin/codex"]
+        for path in active:
+            path.parent.mkdir(parents=True)
+            path.symlink_to(expected["codex"])
+        (tools/"codex").symlink_to(expected["codex"])
+        for path in [tools/"codex",*active]:
+            rows=await scan(b)
+            assert rows["codex"]["path"]==str(path),rows
+            path.unlink()
+        assert (await scan(b))["codex"]["path"]==str(stale[2])
+        for path in stale[2:]:
+            path.unlink()
         rows=await scan(b)
         assert {k:v.get("path") for k,v in rows.items()}=={k:str(v) for k,v in expected.items()},rows
         assert (await b.call("quota","antigravity"))["status"]=="ok"
         assert (await b.call("probe"))["managed"]
+        for path in stale[:2]:
+            path.unlink()
         # ENOENT while launching an installed script need not mean the CLI
         # itself disappeared. Distinguish the missing interpreter on both paths.
         expected["claude"].write_text("#!/missing/bridge-test-interpreter\n")

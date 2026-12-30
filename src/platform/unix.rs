@@ -72,12 +72,13 @@ fn search_dirs() -> Vec<PathBuf> {
     for suffix in engines::USER_BINS {
         add(home.join(suffix));
     }
-    // The active version can differ from a stale 'current' symlink. A
-    // custom nvm tree replaces the default one, never the inherited PATH.
+    // Prefer the active manager prefixes to old installs in their default
+    // locations. An active Node can differ from the 'current' symlink.
     if let Some(bin) = engines::absolute_dir("NVM_BIN") {
         add(bin);
     }
-    if let Some(root) = node_home() {
+    let nvm = engines::absolute_dir("NVM_DIR");
+    if let Some(root) = &nvm {
         add(root.join("current/bin"));
     }
     for key in [
@@ -94,6 +95,12 @@ fn search_dirs() -> Vec<PathBuf> {
     if let Some(root) = engines::absolute_dir("PNPM_HOME") {
         add(root.join("bin"));
         add(root);
+    }
+    for suffix in engines::PACKAGE_BINS {
+        add(home.join(suffix));
+    }
+    if nvm.is_none() {
+        add(home.join(".nvm/current/bin"));
     }
     #[cfg(target_os = "macos")]
     {

@@ -156,6 +156,7 @@ async fn wsl(exe: &Path, args: &[&str]) -> Result<Vec<u8>> {
 fn wsl_inventory_script() -> String {
     let bins = engines::USER_BINS
         .iter()
+        .chain(engines::PACKAGE_BINS)
         .map(|suffix| format!(r#""$HOME/{suffix}""#))
         .collect::<Vec<_>>()
         .join(" ");

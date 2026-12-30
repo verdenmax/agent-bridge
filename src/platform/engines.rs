@@ -12,10 +12,8 @@ pub(super) const COMMANDS: [(&str, &str); 3] = [
     ("antigravity", "agy"),
 ];
 // Shared by the Unix launcher and the read-only WSL inventory on Windows.
-pub(super) const USER_BINS: &[&str] = &[
-    ".local/bin",
-    ".codex/bin",
-    ".antigravity/bin",
+pub(super) const USER_BINS: &[&str] = &[".local/bin", ".codex/bin", ".antigravity/bin"];
+pub(super) const PACKAGE_BINS: &[&str] = &[
     ".npm-global/bin",
     ".volta/bin",
     ".local/share/pnpm",
