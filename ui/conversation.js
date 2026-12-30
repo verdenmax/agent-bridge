@@ -1139,7 +1139,7 @@ function beginCopy(){return ++copyAttempt;}
 for(const type of ["copy","cut"])document.addEventListener(type,beginCopy,true);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)beginCopy();});
 const staleCopy=Error("复制已取消");
-async function copyText(text,parent){
+async function copyText(text,parent,valid=()=>true){
   // Only discard a prior clipboard error in the same reading surface.
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");
@@ -1147,7 +1147,7 @@ async function copyText(text,parent){
   const attempt=beginCopy(),page=sheetPage;
   function check(){
     const dialog=document.activeElement?.closest("dialog");
-    if(attempt!==copyAttempt||page!==sheetPage||document.hidden||!parent?.isConnected||
+    if(attempt!==copyAttempt||page!==sheetPage||document.hidden||!valid()||!parent?.isConnected||
        parent.closest("[hidden],dialog:not([open])")||dialog&&!dialog.contains(parent))throw staleCopy;
   }
   try{await navigator.clipboard.writeText(text);}

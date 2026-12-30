@@ -87,8 +87,11 @@ const pickers=(()=>{
     window.visualViewport?.addEventListener("scroll",position);
     document.addEventListener("visibilitychange",()=>{if(document.hidden)close();});
   }
-  function begin(trigger,allowed){
-    close();anchor=trigger;valid=allowed;
+  function begin(trigger,allowed,submenu=false){
+    // Page changes in a nested action menu keep the dialog and its focus
+    // boundary. Toggling showModal twice would re-layout the transcript.
+    if(!submenu||anchor!==trigger||!panel().open)close();
+    anchor=trigger;valid=allowed;
     trigger.setAttribute("aria-expanded","true");
   }
   function draw(title,items,previous=null){
@@ -289,13 +292,14 @@ const pickers=(()=>{
     draw("审批方式",items);
   }
   function actions(trigger,groups,allowed,title="会话操作",previous=null,at=null){
-    begin(trigger,allowed);
+    begin(trigger,allowed,!!(previous||back));
     point=at;
     const items=[],dynamic=[];
     function action([symbol,label,run,key]){
       const node=button("","actionRow",async()=>{
         if(!node.isConnected||!check())return;
-        close();await run();
+        if(key!=="›")close();
+        await run();
       },{anchor:trigger});
       node.disabled=!run;
       node.append(icon(symbol),el("span",label));

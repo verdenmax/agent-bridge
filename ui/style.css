@@ -555,7 +555,7 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 @supports (contain-intrinsic-block-size:auto 1lh){
   #recent .results>.entry.log{content-visibility:auto;contain-intrinsic-block-size:auto calc(1lh + 12px * 1.6 + 3px)}
 }
-.historyPanel .more[aria-disabled=true]{opacity:.45;cursor:progress}
+.historyPanel .more[aria-disabled=true],#dialogBody .danger[aria-disabled=true]{opacity:.45;cursor:progress}
 #draftError{overflow-wrap:anywhere;color:#b33626;font-size:13px;padding:2px 4px 9px}
 #composer #draftError[role=status]{color:var(--muted)}
 /* Let line wrapping resize the draft. Keep the default two rows when space permits. */

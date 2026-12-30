@@ -2304,7 +2304,7 @@ function recoverCreation(r,out){
         confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
 }
-function showReceipt(out,r,onSettled){
+function showReceipt(out,r,onSettled,retry){
   const inCard=out.classList.contains("replyStatus"),keepFocus=inCard||!!r?.creation;
   const refocus=keepFocus&&out.contains(document.activeElement);
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
@@ -2352,12 +2352,15 @@ function showReceipt(out,r,onSettled){
     if(r.check&&!r.checking)r.checking=checkReceipt(r,onSettled);
     if(r.checking){
       query.textContent="正在查询…";
-      await r.checking;
+      // A retry guard and a receipt check can overlap. Keep the native
+      // repeat-tap guard independent from this longer wait.
+      retry?.setAttribute("aria-disabled","true");
+      try{await r.checking;}finally{retry?.removeAttribute("aria-disabled");}
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
     if(!r.check&&(r.control||r.fork))onSettled?.(r);
-    if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled);
+    if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled,retry);
   }
 }
 // A receipt can be open in multiple views. Apply the result once; views
@@ -6779,7 +6782,7 @@ async function branchChat(confirmed){
     });
     const warning=el("p","上次操作可能已创建分支。请先查询状态，避免重复创建。");
     sessionModal("核对分支",warning,report,again);
-    showReceipt(report,prior,()=>{warning.remove();again.remove();});
+    showReceipt(report,prior,()=>{warning.remove();again.remove();},again);
     return;
   }
   const session=row.session;
@@ -7385,7 +7388,7 @@ function commandMenu(chosen,arg="",draft=""){
     if(prior){
       const report=el("div");
       body.push(el("p","上次操作可能已执行。请先查询状态，避免重复执行。","problem"),report);
-      showReceipt(report,prior,resolved);
+      showReceipt(report,prior,resolved,confirm);
     }
     if(chosen==="rename"){
       sessionEditor(scope=>scope.write,name,...body,input,confirm);
@@ -7417,7 +7420,7 @@ function commandMenu(chosen,arg="",draft=""){
     const copy=(label,read)=>["copy",label,async()=>{
       // Another client can rename this task while the copy submenu is open.
       const here=()=>valid()&&!document.querySelector("dialog[open]");
-      try{await copyText(read(),document.body);}
+      try{await copyText(read(),document.body,here);}
       catch(err){if(here())throw err;return;}
       if(here())flash("已复制"+label,document.body);
     }];
