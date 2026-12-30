@@ -302,6 +302,14 @@ async def check_history_reply(b,pc):
     await expect(draft).to_have_value("保留草稿")
     await draft.fill("接续前的草稿")
     await query.fill("Passive task")
+    # Losing the list while leaving the editor must not discard the last
+    # verified source. Its identity is checked again after reconnect.
+    await expect(pc.locator("#recent .entry")).to_be_visible()
+    await pc.evaluate("""async()=>{
+      const original=rpc;
+      rpc=(op,...args)=>op==="list"?Promise.reject(Error("OFFLINE")):original(op,...args);
+      try{await refresh({writerCheck:true});}finally{rpc=original;}
+    }""")
     await pc.locator("#recent .entry").click()
     binding=await b.call("create","--resume",source,"--id","resume-elsewhere")
     await pc.evaluate("refresh()")
@@ -856,6 +864,39 @@ async def check_editor_reconnect(page):
           throw Error("held task submission survived a roster outage");
       }finally{rpc=original;}
     }""")
+
+
+async def check_late_roster(b,link,browser):
+    # A short turn completes entirely between two idle snapshots. Release
+    # the older running roster last, without relying on a polling timeout.
+    (b.project/"startup").write_text("early-completion")
+    session=(await b.call("create","--harness","codex","--id","late-task"))["session"]
+    page=await browser.new_page()
+    try:
+        await page.goto(link)
+        await page.wait_for_function("id=>current?.session===id&&sessionReady()&&!refreshing",arg=session)
+        await page.locator("#text").fill("下一条草稿")
+        await page.evaluate("""()=>{
+          const call=rpc;
+          rpc=async(op,...args)=>{
+            if(op!=="list")return call(op,...args);
+            rpc=call;
+            const active={...current,state:"active",actions:["history","steer","interrupt"]};
+            return new Promise(resolve=>window.releaseRoster=()=>resolve([active]));
+          };
+          window.heldRoster=refresh({writerCheck:true});
+        }""")
+        await b.call("send",session,"快速完成","--id","late-list")
+        await expect(page.locator("#messages")).to_contain_text("current")
+        assert await page.evaluate("""async()=>{
+          releaseRoster();
+          await heldRoster;
+          return !!refreshing||current.state==="idle";
+        }""")
+        await expect(page.locator("#send")).to_be_enabled()
+        await expect(page.locator("#text")).to_have_value("下一条草稿")
+    finally:
+        await page.close()
 
 
 async def check_lost_close(b,link,browser):
@@ -4008,6 +4049,7 @@ async def screens(b, link):
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         await main(lambda host,url:check_acp_history(host,url,browser))
         await main(lambda host,url:check_project_models(host,url,browser))
+        await main(lambda host,url:check_late_roster(host,url,browser))
         await main(lambda host,url:check_lost_close(host,url,browser))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
