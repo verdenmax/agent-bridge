@@ -55,6 +55,76 @@ async def visibility(page,hidden):
     }""",hidden)
 
 
+async def check_copy_during_composition(pc):
+    # A delayed clipboard denial must not commit the IME's preedit by
+    # focusing a temporary textarea. Exercise Chromium's real composition.
+    cdp=await pc.context.new_cdp_session(pc)
+    draft=pc.locator("#text")
+    await pc.evaluate("""()=>{
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+        writeText:()=>new Promise((ok,no)=>window.rejectCopy=no)
+      }});
+      window.fallbackCopies=[];
+      document.execCommand=()=>{fallbackCopies.push(document.activeElement.value);return true;};
+    }""")
+    try:
+        await draft.fill("继续处理")
+        menu=pc.locator("#choicePanel")
+        for composing in (True,False):
+            await pc.locator("#commands").press("Enter")
+            await menu.locator(".actionRow[aria-haspopup]").press("ArrowRight")
+            await menu.get_by_role("button",name="项目路径",exact=True).press("Enter")
+            await expect(pc.locator("#commands")).to_be_focused()
+            if composing:
+                await draft.press("End")
+                await cdp.send("Input.imeSetComposition",dict(text="fangan",selectionStart=6,selectionEnd=6))
+            await pc.evaluate("()=>{window.rejectCopy();delete window.rejectCopy;}")
+            if composing:
+                await pc.keyboard.insert_text("方案")
+                await expect(draft).to_have_value("继续处理方案")
+                assert await pc.evaluate("fallbackCopies")==[]
+        assert await pc.evaluate("fallbackCopies.length===1&&fallbackCopies[0]===current.project")
+    finally:
+        await pc.evaluate("""()=>{
+          delete navigator.clipboard;delete document.execCommand;
+          delete window.rejectCopy;delete window.fallbackCopies;
+        }""")
+        await cdp.detach()
+
+
+async def check_draft_focus(pc):
+    # Each logical line takes the same number of rows. Reflow must keep
+    # the active end visible even when Tab has moved on to Attach.
+    size=pc.viewport_size
+    draft=pc.locator("#text")
+    try:
+        await draft.fill("\n".join(["段"*36]*36))
+        await draft.press("Control+End")
+        for _ in range(7):await pc.keyboard.press("ArrowUp")
+        await pc.keyboard.press("Shift+Home")
+        await pc.keyboard.press("Tab")
+        await expect(pc.locator("#attach")).to_be_focused()
+        await pc.set_viewport_size({"width":425,"height":715})
+        await pc.keyboard.press("Shift+Tab")
+        await expect(draft).to_be_focused()
+        await pc.wait_for_function("""()=>{
+          const field=$("text"),y=field.scrollHeight*28/36;
+          return field.selectionDirection==="backward"&&field.selectionStart===28*37&&
+            field.scrollTop<=y+2&&field.scrollTop+field.clientHeight>=y+10;
+        }""")
+        await draft.press("Control+End")
+        await draft.hover()
+        await pc.mouse.wheel(0,-720)
+        await pc.wait_for_function("()=>$('text').scrollTop<$('text').scrollHeight-600")
+        await pc.keyboard.press("Tab")
+        await pc.set_viewport_size(size)
+        await pc.keyboard.press("Shift+Tab")
+        await expect(draft).to_be_focused()
+        await pc.wait_for_function("()=>$('text').scrollTop<$('text').scrollHeight-200")
+    finally:
+        await pc.set_viewport_size(size)
+
+
 async def check_web_settings(pc, capture):
     # Real owner console. Substitute only GitHub's result so CI never needs
     # a public release, a particular installed tag or a network connection.
@@ -90,6 +160,8 @@ async def check_web_settings(pc, capture):
     status=pc.locator(".desktopRelease")
     draft=pc.locator("#text")
     try:
+        await check_copy_during_composition(pc)
+        await check_draft_focus(pc)
         await draft.fill("保留草稿")
         await pc.locator("#settings").click()
         await expect(pc.locator(".desktopVersion")).to_contain_text(re.compile(r"v\d+\.\d+\.\d+"))

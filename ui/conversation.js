@@ -1140,9 +1140,9 @@ const copyDenied="浏览器未允许复制，请检查剪贴板权限";
 // a later copy through the synchronous fallback.
 let copyAttempt=0;
 function beginCopy(){return ++copyAttempt;}
-// System selection commands also replace the clipboard. Do not recover
-// an older permission denial over a newer copy, cut or background visit.
-for(const type of ["copy","cut"])document.addEventListener(type,beginCopy,true);
+// A fallback steals focus to select its text. After the user starts an
+// IME conversion that would commit the preedit and turn Enter into Send.
+for(const type of ["copy","cut","compositionstart"])document.addEventListener(type,beginCopy,true);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)beginCopy();});
 const staleCopy=Error("复制已取消");
 async function copyText(text,parent,valid=()=>true){

@@ -1181,7 +1181,8 @@ function caretNearEnd(field){
 }
 function draftView(box){
   const {width,padding,fontSize,lineHeight,fontFamily,fontWeight,letterSpacing,overflowWrap,borderWidth}=getComputedStyle(box);
-  return {style:{width,padding,fontSize,lineHeight,fontFamily,fontWeight,letterSpacing,overflowWrap,borderWidth},width:box.clientWidth,height:box.clientHeight,top:box.scrollTop};
+  return {style:{width,padding,fontSize,lineHeight,fontFamily,fontWeight,letterSpacing,overflowWrap,borderWidth},
+    width:box.clientWidth,height:box.clientHeight,top:box.scrollTop,scrollHeight:box.scrollHeight};
 }
 // A keyboard, rotation or a turn change can rewrap a long draft.
 // Measure the active end without focusing the editor or opening the IME.
@@ -1200,7 +1201,13 @@ function revealDraft(box,prior,view=draftView(box)){
       // Do not follow a selection the user scrolled away from.
       Object.assign(prefix.style,prior.style);
       const end=prefix.scrollHeight-prior.top;
-      if(end<=0||end-prefix.clientHeight>=prior.height)return;
+      if(end<=0||end-prefix.clientHeight>=prior.height){
+        // Native reflow can jump to an offscreen caret. Keep the same
+        // reading position relative to the rewrapped text instead.
+        if(prior.scrollHeight>prior.height)
+          view.top=box.scrollTop=prior.top*view.scrollHeight/prior.scrollHeight;
+        return;
+      }
     }
     Object.assign(prefix.style,view.style);
     const bottom=prefix.scrollHeight,top=bottom-prefix.clientHeight;
@@ -1209,31 +1216,55 @@ function revealDraft(box,prior,view=draftView(box)){
 }
 // Follow the active end across keyboard, padding and width changes.
 // Keep a deliberate scroll away from the selection, even on the last line.
-{
-  let prior;
-  const size=new ResizeObserver(([{target:field}])=>{
-    if(field!==document.activeElement||!prior||!field.clientHeight)return;
-    const view=draftView(field);
-    if(prior.following&&field.selectionDirection!=="backward"&&caretNearEnd(field)){
-      if(view.height<prior.height||json(view.style)!==json(prior.style))
-        view.top=field.scrollTop=field.scrollHeight;
-    }else revealDraft(field,prior,view);
-    remember(field,view);
+const watchDraft=(()=>{
+  // A toolbar button or dialog can own focus while the composer rewraps.
+  // Keep its previous view separate from the dialog's own editor.
+  const views=new WeakMap();
+  const size=new ResizeObserver(entries=>{
+    for(const {target:field} of entries){
+      if(!field.isConnected){size.unobserve(field);continue;}
+      const prior=views.get(field);
+      if(!prior||!field.clientHeight)continue;
+      const view=draftView(field);
+      if(prior.following&&field.selectionDirection!=="backward"&&caretNearEnd(field)){
+        if(view.height<prior.height||json(view.style)!==json(prior.style))
+          view.top=field.scrollTop=field.scrollHeight;
+      }else revealDraft(field,prior,view);
+      remember(field,view);
+    }
   });
   function remember(field,view){
-    prior=view;
-    prior.top=field.scrollTop;
-    prior.following=field.scrollHeight-prior.top<=view.height+(parseFloat(view.style.lineHeight)||0);
+    view.top=field.scrollTop;
+    view.scrollHeight=field.scrollHeight;
+    view.following=view.scrollHeight-view.top<=view.height+(parseFloat(view.style.lineHeight)||0);
+    views.set(field,view);
+  }
+  function watch(field){
+    if(views.has(field))return;
+    remember(field,draftView(field));
+    size.observe(field);
   }
   document.addEventListener("focusin",({target})=>{
-    if(target.matches("textarea")){remember(target,draftView(target));size.observe(target);}
+    if(!target.matches("textarea"))return;
+    const prior=views.get(target);
+    // Tab can scroll a collapsed caret back into view before focusin.
+    // Leave a pointer's new insertion point and pending reflows alone.
+    if(dialogKeys&&prior&&prior.width===target.clientWidth&&prior.height===target.clientHeight&&
+       prior.scrollHeight===target.scrollHeight)target.scrollTop=prior.top;
+    watch(target);
   });
-  document.addEventListener("focusout",()=>{prior=null;size.disconnect();});
-  document.addEventListener("scroll",({target})=>{
-    if(prior&&target===document.activeElement&&target.matches("textarea")&&
-       target.clientWidth===prior.width&&target.clientHeight===prior.height)remember(target,prior);
-  },true);
-}
+  function trackScroll({target}){
+    const prior=views.get(target);
+    if(prior&&target.clientWidth===prior.width&&target.clientHeight===prior.height)remember(target,prior);
+  }
+  document.addEventListener("focusout",event=>{
+    // The final arrow-key scroll can still be queued when Tab moves on.
+    if(event.target.id==="text")trackScroll(event);
+    else if(views.delete(event.target))size.unobserve(event.target);
+  });
+  document.addEventListener("scroll",trackScroll,true);
+  return watch;
+})();
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
 // can also shrink the panel after focus was already placed.
 function revealDecisionField(){
@@ -2711,6 +2742,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     editor.setSelectionRange(...saved.cursor.range);
     editor.scrollTop=saved.cursor.view.top;
     revealDraft(editor,saved.cursor.view);
+    watchDraft(editor);
   }
   if(row&&row.state!=="history"){
     // Reuse the form’s confirmed project models, even for an empty task.
