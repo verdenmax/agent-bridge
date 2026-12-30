@@ -2076,8 +2076,10 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 }
 .fileExcerpt>b{display:block;color:var(--ink);text-overflow:ellipsis;white-space:nowrap;overflow:hidden;margin-bottom:4px}
 .fileExcerpt>span:not(.excerptLine){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.replyFile .fileOpen .excerptImage{grid-row:1;overflow:hidden;margin:-9px -5px 9px -12px;background:var(--chip)}
-.replyFile .excerptImage img{width:100%;height:auto;max-height:clamp(132px,29dvh,310px);object-fit:contain;display:block}
+.replyFile .fileOpen .excerptImage{grid-column:1/-1;grid-row:1;overflow:hidden;margin:-9px -5px 9px -12px;background:var(--chip)}
+.replyFile .excerptImage:empty::before,.replyFile .excerptImage img{display:block;width:100%;max-height:clamp(132px,29dvh,310px)}
+.replyFile .excerptImage:empty::before{content:"";aspect-ratio:var(--preview-ratio)}
+.replyFile .excerptImage img{height:auto;object-fit:contain}
 .replyFile[data-preview=image] .fileSave{top:auto;bottom:6px}
 .replyFile[data-preview=image] .fileMark{align-self:end}
 .replyFile[data-preview=pdf] .fileOpen{grid-template-columns:58px minmax(0,1fr) 44px;min-height:94px}

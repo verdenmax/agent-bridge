@@ -124,12 +124,18 @@ async def reply_cards(page,client,capture):
             # same cards still checks both files but does not parse again.
             check=await page.evaluate_handle("""()=>{
               const send=rpc,excerpt=filePreview.excerpt,reads=[],parsed=[];
+              let pendingHeight;
               rpc=(op,args,...rest)=>{
                 if(op==="file_chunk"&&["plan.md","test.png"].includes(args.path))reads.push([args.path,args.length]);
+                if(op==="file_chunk"&&args.path==="test.png"){
+                  const card=$("messages").querySelector(".replyFile:last-child");
+                  if(card.querySelector("img"))throw Error("unverified picture");
+                  pendingHeight=card.offsetHeight;
+                }
                 return send(op,args,...rest);
               };
               filePreview.excerpt=options=>{parsed.push(options.name);return excerpt(options);};
-              return ()=>{rpc=send;filePreview.excerpt=excerpt;return [reads.sort(),parsed];};
+              return ()=>{rpc=send;filePreview.excerpt=excerpt;return [reads.sort(),parsed,pendingHeight];};
             }""")
             try:
                 await choice.click()
@@ -138,8 +144,9 @@ async def reply_cards(page,client,capture):
                 await expect(image).to_have_attribute("src",original)
                 await expect(image).to_have_js_property("naturalWidth",32)
             finally:
-                operations=await check.evaluate("finish=>finish()")
-            assert operations==[[["plan.md",0],["test.png",0]],[]],operations
+                reads,parsed,pending=await check.evaluate("finish=>finish()")
+            assert reads==[["plan.md",0],["test.png",0]] and not parsed,(reads,parsed)
+            assert pending==await image.evaluate("img=>img.closest('.replyFile').offsetHeight")
 
 
 async def reply_references(page):

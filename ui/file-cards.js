@@ -69,6 +69,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       img.src=url;
       await img.decode();
       if(signal.aborted||!img.naturalWidth)return;
+      if(cache&&img.naturalHeight)cache.ratio=img.naturalWidth/img.naturalHeight;
       return imageCard(img,mime==="image/jpeg"||mime==="image/png"?cache:null);
     }finally{URL.revokeObjectURL(url);}
   }
@@ -82,7 +83,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         const img=fileSnapshots.takePicture(cache);
         if(img)return imageCard(img,cache);
       }else{
-        const saved=cache.get(variant);
+        const saved=cache.variants.get(variant);
         if(saved)return {...saved,node:saved.node.cloneNode(true)};
       }
     }
@@ -100,8 +101,9 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     const result=await filePreview.excerpt({blob,name:f.name,line:f.line,partial,signal});
     if(cache&&result&&live()){
       // Different source lines can have different highlights in two replies.
-      if(cache.size>=4)cache.delete(cache.keys().next().value);
-      cache.set(variant,{...result,node:result.node.cloneNode(true)});
+      const {variants}=cache;
+      if(variants.size>=4)variants.delete(variants.keys().next().value);
+      variants.set(variant,{...result,node:result.node.cloneNode(true)});
     }
     return result;
   }
@@ -199,8 +201,14 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       const tail=[!folder&&ext,!warning&&f.line?"第 "+f.line+" 行":detail,bytes!=null&&!f.line?size(bytes):null].filter(Boolean);
       extra.textContent=tail.join(" · ");
     }
-    let operation,target=box;
+    let operation,target=box,space;
+    function clearSpace(){
+      if(!space)return;
+      space.remove();space=null;
+      delete box.dataset.preview;
+    }
     function cancel(){
+      clearSpace();
       operation?.abort();
       operation=null;
       unschedule(target);
@@ -246,6 +254,14 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       if(!referenced&&hint&&!snapshot&&catalog?.file_policy?.ranges){
         target=hint;box.hidden=true;
       }
+      const ratio=photo&&!box.hidden&&fileSnapshots.pictureRatio(f);
+      if(ratio){
+        space=el("span",null,"excerptImage");
+        space.setAttribute("aria-hidden","true");
+        space.style.setProperty("--preview-ratio",ratio);
+        box.dataset.preview="image";
+        open.append(space);
+      }
       schedule(target,async started=>{
         sampled=true;
         const task=operation=new AbortController(),signal=task.signal;
@@ -259,12 +275,13 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           if(!live())return;
           const reader=snapshot||source(f);
           const blob=snapshot?snapshot.blob:metadataOnly?await reader.read(0,0,live):await reader.prefix(32768,live);
-          if(!blob||!live())return;
+          if(!live())return;
+          if(!blob){if(space)update(box,live,clearSpace);return;}
           const total=reader.size;
           version=reader.version;
           const result=!metadataOnly&&await excerpt(f,reader,blob,{photo,binary,limit,live,signal});
           update(box,live,()=>{
-            box.hidden=false;
+            clearSpace();box.hidden=false;
             info(result?.detail,total);
             if(result){
               box.dataset.preview=result.kind;
@@ -273,6 +290,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           });
         }catch(e){
           if(!live())return;
+          if(space)update(box,live,clearSpace);
           version=undefined;
           // A build can replace an image between its header and body.
           // Re-enter the visibility queue once with a fresh version.

@@ -17,8 +17,11 @@ const fileSnapshots=(()=>{
   // follows the resident snapshot, never a path or a particular DOM tree.
   function card(f,reader){
     const entry=entries.get(identity(f));
-    if(entry&&entry.stamp===reader.version&&entry.size===reader.size)return entry.card??=new Map();
+    if(entry&&entry.stamp===reader.version&&entry.size===reader.size)return entry.card??={variants:new Map()};
   }
+  // Layout can reuse a ratio while a fresh read verifies the snapshot.
+  // Never return a cached image or text to the caller before authorization.
+  const pictureRatio=f=>entries.get(identity(f))?.card?.ratio;
   // A picture belongs either to an independent card or to a full viewer.
   // Never move a live picture to another presentation of the same file.
   function takePicture(key){
@@ -267,5 +270,5 @@ const fileSnapshots=(()=>{
     }catch{/* Older copies can still be shown without a session label. */}
   }
   return {source,clear,key:identity,decode,copySession,projectOf,
-    card,takePicture,keepPicture,localCopy,discard};
+    card,pictureRatio,takePicture,keepPicture,localCopy,discard};
 })();
