@@ -1,4 +1,4 @@
-"""Two isolated browser contexts. OS services are substituted."""
+"""Isolated desktop and phone journeys. OS services are substituted."""
 import asyncio
 import base64
 import fcntl
@@ -9,6 +9,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 import shutil
+import signal
 import re
 import tempfile
 
@@ -3369,6 +3370,15 @@ def nearly_full_cache(files,seed):
     return parts
 
 
+async def open_phone(app,link,native):
+    await app.expose_function("osTransport",native)
+    await app.add_init_script("""window.BridgeNative={post:async raw=>{
+        const result=await window.osTransport(raw);
+        window.bridgeResult(JSON.parse(raw).id,result);
+    }}""")
+    await app.goto(link.split("#")[0])
+
+
 async def offline_history(b,link):
     """Real host and mobile transport. Only the OS page store is substituted."""
     folder=b.project/".codex"/"sessions"
@@ -3484,11 +3494,7 @@ async def offline_history(b,link):
             app=await browser.new_page(viewport={"width":377,"height":730},has_touch=True)
             app.set_default_timeout(8000)
             app.on("pageerror",lambda e:errors.append(str(e)))
-            await app.expose_function("osTransport",native)
-            await app.add_init_script("""window.BridgeNative={post:async raw=>{
-                const r=await window.osTransport(raw);window.bridgeResult(JSON.parse(raw).id,r);
-            }}""")
-            await app.goto(link.split("#")[0])
+            await open_phone(app,link,native)
             async def open_log(expected="Cached message 169."):
                 await app.wait_for_function("()=>online&&catalog?.grant_revision")
                 await app.locator("#switcher").click()
@@ -4395,28 +4401,75 @@ async def directory_return(page,project):
         await page.set_viewport_size(size)
 
 
-async def screens(b, link):
+async def capture(page,name):
+    if captures:=os.environ.get("CAPTURE_DIR"):
+        await page.screenshot(path=Path(captures)/(name+".png"),animations="disabled")
+    assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+@asynccontextmanager
+async def paired_views():
     errors = []
     phone = Phone()
-    store = {}
-    captures = os.environ.get("CAPTURE_DIR")
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
-        await main(lambda host,url:check_acp_history(host,url,browser))
-        await main(lambda host,url:check_project_models(host,url,browser))
-        await main(lambda host,url:check_lost_close(host,url,browser))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.set_default_timeout(14000)
             return page
 
-        async def capture(page, name):
-            if captures:
-                await page.screenshot(path=Path(captures)/(name+".png"),animations="disabled")
-            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        try:
+            pc, app = await view(1250,820), await view(390,844,touch=True)
+            yield pc,app,phone,view
+            assert not errors,errors
+        finally:
+            await browser.close()
+            assert (await asyncio.to_thread(phone.native,{"action":"disconnect"}))["ok"]
 
-        pc, app = await view(1250,820), await view(390,844,touch=True)
+
+async def preview_screens(b,link):
+    # The format samples only need one writable conversation. Keep both
+    # readers on that task and run them in order so they never race a copy.
+    async with paired_views() as (pc,app,phone,_):
+        browser=pc.context.browser
+        await main(lambda host,url:check_acp_history(host,url,browser))
+        await main(lambda host,url:check_project_models(host,url,browser))
+        await main(lambda host,url:check_lost_close(host,url,browser))
+
+        key=(await b.call("new"))["session"]
+        target=dict(v=1,to=await b.call("address"),relay=False)
+        peer=phone.native(dict(action="identity"))["data"]
+        await b.call("grant",peer,"--machine","--persistent","--write","--files")
+        device=Device(app)
+        async def native(raw):
+            request=json.loads(raw)
+            action=request["action"]
+            if action=="load":return dict(ok=True,data=target)
+            if action=="takeTour":return dict(ok=True,data=False)
+            if action=="save":return dict(ok=True,data=True)
+            local=await device.local(request)
+            if local is not None:return local
+            if action in ("rpc","identity","disconnect"):
+                return await asyncio.to_thread(phone.native,request)
+            return dict(ok=False,error="UNSUPPORTED")
+
+        await pc.goto(link)
+        await open_phone(app,link,native)
+        for page in (pc,app):
+            await page.wait_for_function("key=>online&&catalog&&current?.session===key&&!!snapshot",arg=key)
+            await expect(page.locator("#text")).to_be_enabled()
+        await preview_contract(pc,app,device,capture)
+        # Retire outstanding watches before closing the native binding.
+        await b.call("revoke",peer)
+        await app.evaluate("refresh({verifyScope:true})")
+        await expect(app.locator("#welcome")).to_be_visible()
+        await app.wait_for_function("()=>!pending.size&&!refreshing")
+
+
+async def screens(b, link):
+    store={}
+    async with paired_views() as (pc,app,phone,view):
         folder=b.project/".codex"/"sessions"/"2026"/"01"/"01"
         folder.mkdir(parents=True)
         other_label="second  app/"+b.project.name
@@ -6331,12 +6384,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 if approved==1: return {"ok":False,"error":"OFFLINE"}
             return result
 
-        await app.expose_function("osTransport",native)
-        await app.add_init_script("""window.BridgeNative={post:async(raw)=>{
-            const result=await window.osTransport(raw);
-            window.bridgeResult(JSON.parse(raw).id,result);
-        }}""")
-        await app.goto(link.split("#")[0])
+        await open_phone(app,link,native)
         await app.locator("#scan").wait_for()
         await capture(app,"phone-scan")
         await agent_contract(app)
@@ -7856,8 +7904,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.get_by_text("引用路径",exact=True).click()
         await expect(app.locator("#text")).to_have_value("@plan.md ")
         await app.locator("#text").fill("")
-        await preview_contract(pc,app,device_ui,capture)
-        print("PASS UI26")
         # The same project can be reopened under a different binding.
         await app.locator("#attach").click()
         await app.get_by_text("浏览项目文件",exact=True).click()
@@ -10006,18 +10052,27 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(source_task).to_be_visible()
         await expect(unread).to_have_count(0)
         await check_history_reply(b,pc)
-        assert not errors, errors
-        print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
-        await browser.close()
-        assert (await asyncio.to_thread(phone.native,{"action":"disconnect"}))["ok"]
+    print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
+
+
+async def independent_screens():
+    await main(preview_screens)
+    await main(offline_history)
 
 
 async def check_screens():
-    # Each main owns its temporary home, host and browser. Overlap the two
-    # independent journeys, cancelling and closing both if either fails.
-    async with asyncio.TaskGroup() as runs:
-        runs.create_task(main(offline_history))
-        runs.create_task(main(screens))
+    # The outer admission timeout sends SIGTERM. Cancel both journeys so
+    # their browser, phone and temporary host contexts can shut down.
+    loop=asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM,asyncio.current_task().cancel)
+    try:
+        async with asyncio.TaskGroup() as runs:
+            runs.create_task(independent_screens())
+            runs.create_task(main(screens))
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+    # UI26 covers both the paired transfer and the file format samples.
+    print("PASS UI26")
 
 
 if __name__ == "__main__":
