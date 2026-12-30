@@ -56,21 +56,44 @@ fn engine_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Comma
 // Match a short diagnostic only. A transport problem contacting a login
 // server and a "log index" failure do not mean the user must sign in.
 fn login_required(message: &str) -> bool {
-    let message = message
+    message
         .chars()
         .take(512)
         .collect::<String>()
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+        .split(['\n', '.', ';', '。', '；'])
+        .any(login_diagnostic)
+}
+
+fn login_diagnostic(message: &str) -> bool {
+    let words: Vec<_> = message
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '/')
+        .filter(|word| !word.is_empty())
+        .collect();
+    // HTTP 407/511 challenges concern the network, not the CLI account.
+    // Keep this exclusion local to a diagnostic, not the entire stderr stream.
+    if words.contains(&"proxy")
+        || message.contains("代理")
+        || message.contains("不需要登录")
+        || words.windows(2).any(|pair| {
+            matches!(
+                pair,
+                [
+                    "no" | "network",
+                    "authentication" | "auth" | "login" | "sign" | "log"
+                ] | ["required", "false"]
+                    | ["access", "network"]
+            )
+        })
+    {
+        return false;
+    }
     if ["未登录", "请登录", "请先登录", "需要登录", "请重新登录"]
         .iter()
         .any(|needle| message.contains(needle))
     {
         return true;
     }
-    let words: Vec<_> = message
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
     words.contains(&"unauthenticated")
         || words.windows(2).any(|pair| {
             matches!(
@@ -84,11 +107,38 @@ fn login_required(message: &str) -> bool {
             matches!(
                 phrase,
                 ["please", "log" | "sign", "in"]
+                    | ["please", "run", "/login"]
                     | ["not", "logged" | "signed", "in"]
                     | ["sign" | "log", "in", "required"]
             )
         })
 }
+
+#[test]
+fn login_diagnostics_distinguish_account_and_transport() {
+    for message in [
+        "Proxy Authentication Required",
+        "Network Authentication Required",
+        "No sign-in required",
+        "Authentication required: false",
+        "代理服务器需要登录",
+        "不需要登录",
+        "401",
+        "Cannot reach /login",
+        "Please run /login/check",
+    ] {
+        assert!(!login_required(message), "{message}");
+    }
+    for message in [
+        "Please run `/login`",
+        "Login required",
+        "proxy unavailable\nNot signed in",
+        "请先登录",
+    ] {
+        assert!(login_required(message), "{message}");
+    }
+}
+
 fn spawn_engine(command: &mut tokio::process::Command) -> Result<tokio::process::Child> {
     use std::io::ErrorKind;
     match command.spawn() {

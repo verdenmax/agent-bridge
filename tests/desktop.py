@@ -1438,6 +1438,9 @@ async def quota_sources(root):
     denied=await read(error=dict(code=403,message="quota denied"))
     assert denied["live_error"]=="forbidden" and "windows" not in denied,denied
     assert (await read(error=dict(code=-32000,message="Not signed in")))["status"]=="sign_in"
+    # A proxy challenge must not suppress the still-valid local reading.
+    proxy=await read(error=dict(code=407,message="Proxy Authentication Required"))
+    assert proxy.get("source")=="history" and proxy["live_error"]=="unavailable",proxy
     # A transport error mentioning the login server is not a login prompt.
     for name in ("claude","agy"):
         cli=root/name
@@ -1445,21 +1448,44 @@ async def quota_sources(root):
 import json, sys
 from pathlib import Path
 if Path("network").exists():
-    sys.exit("Connection timeout to login server")
+    sys.exit(Path("network").read_text())
 if sys.argv[1:]==["usage","--json"]:
     print(json.dumps({"error":"请先登录"}))
     sys.exit(1)
 frame=json.loads(sys.stdin.readline())
+if Path("sdk-result").exists():
+    print(Path("sdk-result").read_text())
+    sys.exit(1)
 print(json.dumps({"type":"control_response","response":{"request_id":frame["request_id"],
     "subtype":"error","error":"Login required"}}))
 """)
         cli.chmod(0o700)
         env[f"BRIDGE_{name.upper()}_EXE"]=str(cli)
-    for expected in ("sign_in","unavailable"):
-        async with Bridge(env,root,root/"svc") as b:
+    async with Bridge(env,root,root/"svc") as b:
+        async def recheck():
+            await b.call("action",stdin=b'{"op":"engine_check"}')
+        for diagnostic,expected in [
+                ("","sign_in"),("Connection timeout to login server","unavailable"),
+                ("407 Proxy Authentication Required","unavailable"),
+                ("No authentication required. Connection failed","unavailable"),
+                ("Please run /login","sign_in")]:
+            if diagnostic:
+                (root/"network").write_text(diagnostic)
+            await recheck()
             for name in ("claude","antigravity"):
-                assert (await b.call("quota",name))["status"]==expected
-        (root/"network").touch()
+                assert (await b.call("quota",name))["status"]==expected,(name,diagnostic)
+        (root/"network").unlink()
+        # Claude can end before acknowledging get_usage, just as during initialize.
+        for details,expected in [
+                (dict(subtype="error_during_execution",startup_failure_reason="org_signin_ended"),"sign_in"),
+                (dict(subtype="error_during_execution",startup_failure_reason="gateway_signin_required"),"sign_in"),
+                (dict(subtype="success",is_error=True,api_error_status=401),"sign_in"),
+                (dict(subtype="success",is_error=True,api_error_status=503),"unavailable"),
+                (dict(subtype="success",is_error=False,result="Please run /login"),"unavailable")]:
+            (root/"sdk-result").write_text(json.dumps(dict(type="result",private="not-public",**details)))
+            await recheck()
+            report=await b.call("quota","claude")
+            assert report["status"]==expected and "not-public" not in str(report),report
     assert not (root/"opened").exists() and not (root/"unexpected-turn").exists()
 
 

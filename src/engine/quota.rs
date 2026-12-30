@@ -193,11 +193,19 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
             let request=br#"{"type":"control_request","request_id":"quota","request":{"subtype":"get_usage","skip_behaviors":true}}
 "#;
             let (raw, success) = run(c, request).await?;
+            // The SDK may report a terminal login failure before acknowledging
+            // get_usage. Use the same structured evidence as initialization.
             let frame = raw
                 .split(|&b| b == b'\n')
                 .filter_map(|line| quota_json(line).ok())
-                .find(|v| v["type"] == "control_response" && v["response"]["request_id"] == "quota")
+                .find(|v| {
+                    v["type"] == "control_response" && v["response"]["request_id"] == "quota"
+                        || v["type"] == "result" && compat::claude_login_result(v)
+                })
                 .context("UNSUPPORTED")?;
+            if frame["type"] == "result" {
+                bail!("AUTH_REQUIRED")
+            }
             let result = &frame["response"];
             if result["subtype"] != "success" {
                 check_usage_error(&result["error"])?;
