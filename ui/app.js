@@ -354,7 +354,7 @@ function recovered(source){
 }
 // A press belongs to the original surface, enabled button and turn.
 // Avoid retaining detached approval forms while the contact is pending.
-let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand;
+let sheetPage=0,lastSurfaceTap,pressedSurface,spaceCommand,replyRevision=0;
 const pressedButtons=new WeakMap();
 // A file can disappear or be replaced by a namesake during a press.
 // Keep only its identity here so the press cannot retain revoked copies.
@@ -371,8 +371,11 @@ function pressCommand(button){
   if(button?.id==="attach")return json([version,button.id,button.onclick===attachmentOptions]);
   // Follow-up answers can stay mounted as the same turn becomes idle
   // or a different turn starts. They do not include the main draft's files.
-  if(button?.matches(".replyCard .primary"))
-    return json([version,snapshot?.active_turn,button.closest(".replyCard").dataset.request,sendAction()]);
+  if(button?.matches(".replyCard .primary,.decision fieldset button")){
+    const card=button.closest(".decision");
+    const turn=card.classList.contains("replyCard")?[snapshot?.active_turn,sendAction()]:null;
+    return json([version,replyRevision,card.dataset.request,turn]);
+  }
   if(button?.matches("#send,#stop,#redirect")){
     const mode=$("reviewer"),selectedModel=$("model").value;
     const inherited=!selectedModel&&button.id==="send"&&!snapshot?.active_turn?sessionSettings():null;
@@ -1755,6 +1758,8 @@ function controls(){
   // A subscription changes the action list even when the terminal is
   // waiting on exactly the same question and watch has no new snapshot.
   if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
+  // A held approval or answer must not survive a loss of readiness.
+  if(!ready)++replyRevision;
   // A connection lock is independent of each request's submission lock.
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);

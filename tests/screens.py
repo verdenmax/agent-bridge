@@ -6925,6 +6925,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await approval.scroll_into_view_if_needed()
         rect=await approval.bounding_box()
         point=(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+        # The same button may survive both an outage and recovery during contact.
+        await approval.evaluate("""b=>b.addEventListener("pointerdown",()=>{
+          online=false;controls();online=true;controls();
+        },{once:true})""")
+        await app.touchscreen.tap(*point)
+        await expect(approval).to_be_enabled()
         # Rebuild the card during contact, as when the pending set changes.
         await approval.evaluate("""b=>b.addEventListener("pointerdown",()=>{
           decisions([]);decisions(snapshot.pending);
