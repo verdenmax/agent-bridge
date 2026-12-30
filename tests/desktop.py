@@ -1494,6 +1494,21 @@ async def installation_paths(root):
         assert (await scan(b))["antigravity"]["status"]=="not_found"
         # The selected version's interpreter must beat an older system Node.
         (tools/"node").symlink_to(custom/"claude")
+        # A stable alias may follow npm's own symlink past bin into the
+        # package. It selects one installed version without a current link.
+        payload=node.parent/"lib/node_modules/@openai/codex/bin/codex.js"
+        payload.parent.mkdir(parents=True)
+        payload.write_text(expected["codex"].read_text().replace("env python3","env node"))
+        payload.chmod(0o755)
+        (node/"codex").symlink_to(payload)
+        alias=root/".local/bin/codex"
+        alias.parent.mkdir(parents=True,exist_ok=True)
+        alias.symlink_to(node/"codex")
+        (root/"quota-live").touch()
+        assert (await scan(b))["codex"]["path"]==str(alias)
+        assert (await b.call("quota","codex"))["status"]=="ok"
+        alias.unlink()
+        (node/"codex").unlink()
         (root/".nvm/current").symlink_to(node.parent)
         assert (await b.call("probe"))["managed"]
         if sys.platform=="darwin":

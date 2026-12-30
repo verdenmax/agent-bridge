@@ -115,26 +115,58 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn nvm_bin(bin: &Path) -> bool {
-    bin.parent()
+fn node_versions() -> Option<PathBuf> {
+    let root =
+        engines::absolute_dir("NVM_DIR").unwrap_or_else(|| PathBuf::from(home()).join(".nvm"));
+    root.is_absolute().then(|| root.join("versions/node"))
+}
+
+fn node_version(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .and_then(|s| s.strip_prefix('v'))
+        .is_some_and(|version| version.split('.').all(|n| n.parse::<u32>().is_ok()))
+}
+
+fn launcher_bin(program: &Path) -> Option<PathBuf> {
+    let bin = program.parent()?;
+    if bin
+        .parent()
         .and_then(Path::parent)
         .is_some_and(|root| root.ends_with("versions/node"))
         || bin.ends_with(".nvm/current/bin")
         || engines::absolute_dir("NVM_BIN").as_deref() == Some(bin)
         || engines::absolute_dir("NVM_DIR").is_some_and(|root| root.join("current/bin") == bin)
+    {
+        return Some(bin.to_owned());
+    }
+    // A stable alias can resolve through bin/codex to the script inside
+    // lib/node_modules. Only infer a sibling bin in the owner's nvm tree.
+    if !program.is_symlink() && !program.ancestors().any(|p| p.ends_with("versions/node")) {
+        return None;
+    }
+    let target = program.canonicalize().ok()?;
+    let root = node_versions()?.canonicalize().ok()?;
+    let relative = target.strip_prefix(&root).ok()?;
+    let name = relative.iter().next()?;
+    let script = relative.strip_prefix(name).ok()?;
+    if !node_version(name) || !(script.starts_with("lib/node_modules") || script.starts_with("bin"))
+    {
+        return None;
+    }
+    let bin = root.join(name).join("bin");
+    bin.join("node").is_file().then_some(bin)
 }
 
 pub fn engine_path(program: Option<&Path>) -> OsString {
     let mut dirs = search_dirs();
     // An npm launcher from nvm needs its matching interpreter, even when
     // another Node appears before this bin in the service's PATH.
-    if let Some(bin) = program.and_then(Path::parent)
+    if let Some(bin) = program.and_then(launcher_bin)
         && bin.is_absolute()
-        && std::env::join_paths([bin]).is_ok()
-        && nvm_bin(bin)
+        && std::env::join_paths([&bin]).is_ok()
     {
-        dirs.retain(|d| d != bin);
-        dirs.insert(0, bin.to_owned());
+        dirs.retain(|d| *d != bin);
+        dirs.insert(0, bin);
     }
     std::env::join_paths(dirs).expect("absolute PATH components")
 }
@@ -142,22 +174,15 @@ pub fn engine_path(program: Option<&Path>) -> OsString {
 // No shell startup, alias evaluation or arbitrary choice between Node versions.
 // Bound the scan and run it only when normal lookup missed a CLI.
 fn single_node_bin() -> Option<PathBuf> {
-    let nvm =
-        engines::absolute_dir("NVM_DIR").unwrap_or_else(|| PathBuf::from(home()).join(".nvm"));
-    if !nvm.is_absolute() || std::env::join_paths([&nvm]).is_err() {
-        return None;
-    }
+    let versions = node_versions()?;
+    std::env::join_paths([&versions]).ok()?;
     let mut only = None;
-    for (i, entry) in fs::read_dir(nvm.join("versions/node")).ok()?.enumerate() {
+    for (i, entry) in fs::read_dir(versions).ok()?.enumerate() {
         if i >= 64 {
             return None;
         }
         let entry = entry.ok()?;
-        let name = entry.file_name();
-        let Some(version) = name.to_str()?.strip_prefix('v') else {
-            continue;
-        };
-        if !version.split('.').all(|n| n.parse::<u32>().is_ok()) {
+        if !node_version(&entry.file_name()) {
             continue;
         }
         let bin = entry.path().join("bin");

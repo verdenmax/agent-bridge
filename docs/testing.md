@@ -87,7 +87,7 @@ RES02 对照真实 Codex 与 Claude Code 的历史设置及恢复后的实际模
 
 eng_instance_identity 区分独立分支和写回原终端。Windows 用隔离的安装记录通过创建预检，再验证项目移动后不会启动引擎。
 
-服务启动环境属于现有引擎准入。Codex 基线和 Claude 受管测试把真实 CLI 安装到隔离用户的 `.local/bin`，从服务 PATH 移除该程序，再覆盖新建和恢复。Codex 更新组合保留原 PATH。主机测试验证 Antigravity 的用户目录回退、已有 CLI 的优先级及项目内同名文件不会被选中。同一主机内移动安装位置，复查 Codex 自定义目录、多层链接的 npm 占位文件替换、pnpm、单个和多个 nvm 版本、已选版本与旧 Node 共存、显式指定与错误覆盖路径。用相对路径指定 agy 后切换项目新建任务，仍须启动原程序。AG11 验证本机共享加入遵循机主指定的程序。Linux 两种架构与 WSL2 内部启动脚本都要拿到实际测试模型目录。Windows x64 在重启后保持 PATH 缺失，核对用户目录中的程序、原线程标识和下一轮响应。
+服务启动环境属于现有引擎准入。Codex 基线和 Claude 受管测试把真实 CLI 安装到隔离用户的 `.local/bin`，从服务 PATH 移除该程序，再覆盖新建和恢复。Codex 更新组合保留原 PATH。主机测试验证 Antigravity 的用户目录回退、已有 CLI 的优先级及项目内同名文件不会被选中。同一主机内移动安装位置，复查 Codex 自定义目录、多层链接的 npm 占位文件替换、pnpm、单个和多个 nvm 版本、已选版本与旧 Node 共存、显式指定与错误覆盖路径。多版本场景还通过两层链接启动 npm 包内的模拟 Codex，检查额度查询使用对应的 Node。用相对路径指定 agy 后切换项目新建任务，仍须启动原程序。AG11 验证本机共享加入遵循机主指定的程序。Linux 两种架构与 WSL2 内部启动脚本都要拿到实际测试模型目录。Windows x64 在重启后保持 PATH 缺失，核对用户目录中的程序、原线程标识和下一轮响应。
 
 Linux 有 MinGW 工具链时可用 `cargo build --locked --release --target x86_64-pc-windows-gnu` 检查 Windows 链接。若仅调试构建在 Iroh 依赖上遇到 `export ordinal too large`，可单次运行 `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,--exclude-all-symbols" cargo build --locked --target x86_64-pc-windows-gnu`。交叉编译不能代替原生终端测试。
 
