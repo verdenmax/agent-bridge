@@ -1233,6 +1233,8 @@ for(const type of ["copy","cut","compositionstart"])document.addEventListener(ty
 document.addEventListener("visibilitychange",()=>{if(document.hidden)beginCopy();});
 const staleCopy=Error("复制已取消");
 async function copyText(text,parent,valid=()=>true){
+  // A retry can fail while the previous copy confirmation is still visible.
+  if(parent?.matches(".messageFooter,.messageEditActions"))parent.querySelector(":scope>.toast")?.remove();
   // Only discard a prior clipboard error in the same reading surface.
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");

@@ -2031,9 +2031,12 @@ class Device:
             await field.fill("等待复制时继续编辑")
             await page.evaluate("copies[3].ok()")
             await expect(field).to_have_value("等待复制时继续编辑")
+            copied=page.locator(".messageEditActions .toast")
+            await expect(copied).to_have_text("已复制点击时的内容")
             # A newer system copy also supersedes the old button's fallback.
             await field.evaluate("e=>e.setSelectionRange(0,2)")
             await copy.click()
+            assert not await copied.count()
             await field.evaluate("""e=>{
               e.focus();e.setSelectionRange(3,5);
               e.addEventListener("copy",event=>event.preventDefault(),{once:true});
