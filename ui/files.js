@@ -949,7 +949,7 @@ const messageFiles=(()=>{
     const reusable=mime==="image/jpeg"||mime==="image/png";
     // A new frame owns all gestures and viewport state. A loaded image
     // can survive URL revocation without keeping the old dialog alive.
-    const cached=reusable&&fileSnapshots.picture(blob);
+    const cached=reusable&&fileSnapshots.takePicture(blob);
     const img=cached||el("img",null,"filePreview");
     img.alt="图片预览";img.draggable=false;
     const url=!cached&&URL.createObjectURL(blob.slice(0,blob.size,mime));

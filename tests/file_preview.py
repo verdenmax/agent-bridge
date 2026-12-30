@@ -29,7 +29,9 @@ async def reply_cards(page,client,capture):
     hit=cards.locator(".excerptHit code")
     await expect(cards).to_have_count(2)
     await expect(hit).to_have_text("UI preview safe <script>demo</script>")
-    await expect(cards.locator(".excerptImage img")).to_be_visible()
+    image=cards.locator(".excerptImage img")
+    await expect(image).to_be_visible()
+    original=await image.get_attribute("src")
     if client=="desktop":
         # The console stays light. Follow the app theme for the badge
         # and highlighted line even if the system requests dark controls.
@@ -60,9 +62,7 @@ async def reply_cards(page,client,capture):
                 await expect(choice).to_have_attribute("aria-pressed","true")
             finally:
                 await page.set_viewport_size(viewport)
-        else:await choice.click()
-        await page.locator("#close").click()
-        if after=="compact":
+            await page.locator("#close").click()
             await expect(cards.locator(".fileExcerpt")).to_have_count(0)
             await expect(cards.locator(".fileSave")).to_have_count(2)
             await capture(page,client+"-compact-files")
@@ -87,7 +87,26 @@ async def reply_cards(page,client,capture):
               }
             }""")
         else:
-            await expect(hit).to_have_text("UI preview safe <script>demo</script>")
+            # Measure actual work, not a timing threshold. Rebuilding the
+            # same cards still checks both files but does not parse again.
+            check=await page.evaluate_handle("""()=>{
+              const send=rpc,excerpt=filePreview.excerpt,reads=[],parsed=[];
+              rpc=(op,args,...rest)=>{
+                if(op==="file_chunk"&&["plan.md","test.png"].includes(args.path))reads.push([args.path,args.length]);
+                return send(op,args,...rest);
+              };
+              filePreview.excerpt=options=>{parsed.push(options.name);return excerpt(options);};
+              return ()=>{rpc=send;filePreview.excerpt=excerpt;return [reads.sort(),parsed];};
+            }""")
+            try:
+                await choice.click()
+                await page.locator("#close").click()
+                await expect(hit).to_have_text("UI preview safe <script>demo</script>")
+                await expect(image).to_have_attribute("src",original)
+                await expect(image).to_have_js_property("naturalWidth",32)
+            finally:
+                operations=await check.evaluate("finish=>finish()")
+            assert operations==[[["plan.md",0],["test.png",0]],[]],operations
 
 
 async def reply_references(page):

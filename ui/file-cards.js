@@ -36,8 +36,30 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     mark.setAttribute("aria-hidden","true");
     mark.replaceChildren(["PDF","M↓"].includes(sign)?el("span",sign):icon(sign));
   }
+  // Only park a decoded image once its card truly leaves the document.
+  // A synchronous move (e.g. joining two tool groups) keeps the original.
+  customElements.define("bridge-card-image",class extends HTMLElement{
+    connectedCallback(){
+      // A detached reader can itself be restored later. Verify it again.
+      if(!this.firstElementChild)this.closest(".replyFile")?.syncFile?.();
+    }
+    disconnectedCallback(){
+      if(this.cache)queueMicrotask(()=>{
+        if(this.isConnected||!this.firstElementChild)return;
+        const img=this.firstElementChild;
+        img.remove();
+        fileSnapshots.keepPicture(this.cache,img);
+      });
+    }
+  });
+  function imageCard(img,cache){
+    const node=el("bridge-card-image",null,"fileExcerpt excerptImage");
+    node.cache=cache;
+    node.append(img);
+    return {kind:"image",node,detail:img.naturalWidth+" × "+img.naturalHeight};
+  }
   // Avoid assigning a project path to an image, including SVG and HTML.
-  async function picture(blob,signal){
+  async function picture(blob,signal,cache){
     const {mime}=await inspect(blob);
     if(signal.aborted||!mime.startsWith("image/"))return;
     const img=el("img");
@@ -47,10 +69,41 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       img.src=url;
       await img.decode();
       if(signal.aborted||!img.naturalWidth)return;
-      const node=el("span",null,"fileExcerpt excerptImage");
-      node.append(img);
-      return {kind:"image",node,detail:img.naturalWidth+" × "+img.naturalHeight};
+      return imageCard(img,mime==="image/jpeg"||mime==="image/png"?cache:null);
     }finally{URL.revokeObjectURL(url);}
+  }
+  // The caller has just verified the prefix. Reuse only the passive excerpt,
+  // never a button, a path action or the previous reader's authorization.
+  async function excerpt(f,reader,blob,{photo,binary,limit,live,signal}){
+    const total=reader.size,cache=fileSnapshots.card(f,reader);
+    const variant=json([f.name,f.line]);
+    if(cache){
+      if(photo){
+        const img=fileSnapshots.takePicture(cache);
+        if(img)return imageCard(img,cache);
+      }else{
+        const saved=cache.get(variant);
+        if(saved)return {...saved,node:saved.node.cloneNode(true)};
+      }
+    }
+    // Don't queue a complete illustrated Office file ahead of a click.
+    if(!mobile&&f.path&&catalog?.file_policy?.ranges&&reader.group&&total>768*1024&&
+       total<=limit&&/\.(docx|pptx)$/i.test(f.name)){
+      blob=reader.group();
+    }else if(binary&&total>blob.size&&total<=limit){
+      const tail=await reader.read(blob.size,total-blob.size,live);
+      blob=new Blob([blob,tail]);
+    }
+    const partial=total>blob.size;
+    if(!live()||binary&&partial)return;
+    if(photo)return picture(blob,signal,cache);
+    const result=await filePreview.excerpt({blob,name:f.name,line:f.line,partial,signal});
+    if(cache&&result&&live()){
+      // Different source lines can have different highlights in two replies.
+      if(cache.size>=4)cache.delete(cache.keys().next().value);
+      cache.set(variant,{...result,node:result.node.cloneNode(true)});
+    }
+    return result;
   }
   // Don't move a target under a finger. Bytes can finish loading, but
   // commit this reader's layout changes together after native activation.
@@ -202,27 +255,13 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         try{
           if(!live())return;
           const reader=snapshot||source(f);
-          let blob=snapshot?snapshot.blob:await reader.prefix(32768,live);
+          const blob=snapshot?snapshot.blob:await reader.prefix(32768,live);
           if(!blob||!live())return;
           const total=reader.size;
-          // A background excerpt must not queue a whole illustrated
-          // document ahead of a click. The viewer and the card can reuse
-          // ranges for this version, each with its own authorization check.
-          if(!mobile&&f.path&&catalog?.file_policy?.ranges&&reader.group&&total>768*1024&&
-             total<=limit&&/\.(docx|pptx)$/i.test(f.name)){
-            version=reader.version;
-            blob=reader.group();
-          }else if(binary&&total>blob.size&&total<=limit){
-            const tail=await reader.read(blob.size,total-blob.size,live);
-            blob=new Blob([blob,tail]);
-          }
-          if(!live())return;
-          const partial=total>blob.size;
-          const result=binary&&partial?null:photo?await picture(blob,signal):
-            await filePreview.excerpt({blob,name:f.name,line:f.line,partial,signal});
+          version=reader.version;
+          const result=await excerpt(f,reader,blob,{photo,binary,limit,live,signal});
           update(box,live,()=>{
             box.hidden=false;
-            version=reader.version;
             info(result?.detail,total);
             if(result){
               box.dataset.preview=result.kind;
@@ -231,6 +270,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
           });
         }catch(e){
           if(!live())return;
+          version=undefined;
           if(connectionInterrupted(e))target.dataset.retryPreview=started;
           if(e.message==="FILE_TOO_LARGE")update(box,live,()=>{
             if(f.path)refresh(f,{tooLarge:true});

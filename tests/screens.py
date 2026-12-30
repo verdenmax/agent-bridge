@@ -8196,7 +8196,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(drafts.locator(".chip")).to_have_count(2)
         thumbnail_lost=store["offline_thumbnail"]=asyncio.Event()
         await app.locator("#send").click()
-        for page,name in [(app,"phone"),(pc,"desktop")]:
+        # The phone journey replaces plan.md and restores its bytes with a
+        # new version. Verify both readers' warm cards before that edit.
+        for page,name in [(pc,"desktop"),(app,"phone")]:
             file_links=page.locator("#messages .fileLink")
             await expect(file_links).to_have_text(["查看计划","示例"])
             plan_link=file_links.first
