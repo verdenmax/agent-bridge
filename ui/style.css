@@ -1226,6 +1226,10 @@ body:not(.mobile) #modal.navDrawer .historyFilters select{min-height:48px;border
 .mobile .settingsRows :is(b,small){display:block;font-weight:500;line-height:1.45}
 .mobile .settingsRows small{color:var(--muted);font-weight:400;font-size:13px;margin-top:3px}
 .mobile .settingsRows small:empty{display:none}
+/* Reserve the wrapped offline label only when it needs a second line. */
+.mobile .settingsRows small.connectionPath{display:grid;grid-template-columns:minmax(0,1fr)}
+.mobile .settingsRows small.connectionPath::after{content:attr(data-reserve);visibility:hidden}
+.mobile .settingsRows small.connectionPath>span,.mobile .settingsRows small.connectionPath::after{grid-area:1/1}
 .mobile .settingsRows .settingsItem>span+svg:last-child{transform:rotate(-90deg)}
 .mobile .settingsRows :is(button,.systemPermission){position:relative}
 .mobile .settingsRows :is(button+button,.noticeSettings:not(:first-child)>button,.systemPermission+.systemPermission)::before{

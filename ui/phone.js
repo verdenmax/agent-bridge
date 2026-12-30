@@ -811,7 +811,11 @@ const phone=(()=>{
     }
     // Forgetting a computer is local, even when the network is unavailable.
     const old=target,id=cycle,scope=el("p","正在读取权限…","connectionGrant"),options=el("div",null,"connectionOptions");
-    const route=el(connection?"p":"small","正在检查连接…","connectionPath");
+    const unknownPath="暂未确认连接路径";
+    const route=el(connection?"p":"small",null,"connectionPath");
+    const pathText=el("span","正在检查连接…");
+    route.append(pathText);
+    if(!connection)route.dataset.reserve=unknownPath;
     const access=settingStatus("layers","正在核对电脑权限…");
     const active=()=>id===cycle&&target===old&&inDialog(route);
     const automatic=old.v===2&&old.fallback==="forward";
@@ -841,7 +845,7 @@ const phone=(()=>{
       const reason=({coordinator:"未收到协调服务回复",candidate:"未收到电脑的公网候选地址",peer:"未收到电脑的直连确认",route:"候选地址不可用",handshake:"直连握手未完成",validation:"直连授权检查未通过",network:"当前网络无法建立直连"})[data?.direct_probe];
       probe.hidden=!automatic||data?.connection_path!=="forward"||!reason;
       probe.textContent=probe.hidden?"":"上次直连尝试 · "+reason;
-      route.textContent=isConnecting()?"正在检查连接…":(connection?"本次连接 · ":"")+(label||"暂未确认连接路径");
+      pathText.textContent=isConnecting()?"正在检查连接…":(connection?"本次连接 · ":"")+(label||unknownPath);
     }
     const routeChoice=el("div",null,"routeChoice");
     if(connection){
