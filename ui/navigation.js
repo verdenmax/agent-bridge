@@ -488,22 +488,21 @@ const conversationNav=(()=>{
   }
   function showContext(item,page){
     const {rows,target}=buildRows(page,item.chunk.before);
-    const body=el("article"),next=el("button","继续向下阅读","earlier");
+    const body=el("article"),next=button("继续向下阅读","earlier",loadNext,{keepFocus:true});
     body.append(...rows);
     clearWindow();
     windowView.append(body,next);
     windowView.hidden=false;root.inert=true;
     if(page.saved)visit.saved.add(page.saved);
     let chunk=item.chunk;
-    next.onclick=async()=>{
-      if(next.disabled)return;
+    async function loadNext(){
       const at=chunks.indexOf(chunk),owner=visit;
       if(at<=0){
         clearWindow();root.scrollTop=0;trackTranscript();root.focus({preventScroll:true});
         return;
       }
       const newer=chunks[at-1];
-      next.disabled=true;
+      next.textContent="正在加载…";
       try{
         const before=newer.before,session=current?.session;
         const data=mobile&&await historyCache.navigationPage(before);
@@ -514,12 +513,19 @@ const conversationNav=(()=>{
         if(result.before!==chunk.before)throw Error("BAD_CURSOR");
         const events=result.events.map(e=>({...e,pageEnd:before}));
         const extra=messageNodes(events,{},{thread:result.thread||current});
+        // A reader may have scrolled back while this page was in flight.
+        const follow=visibleWithin(next,windowView),keyboard=pagingFocus(next,windowView);
         appendRows(extra,body);chunk=newer;
         if(data)visit.saved.add(data.saved);
-        extra[0]?.scrollIntoView({block:"start"});
+        const first=extra[0]?.closest(".steps")||extra[0];
+        if(follow&&first){
+          first.scrollIntoView({block:"start"});
+          // The first action can be several screens below a long message.
+          if(keyboard){first.tabIndex=-1;first.focus({preventScroll:true});}
+        }
       }catch(e){if(next.isConnected)flash(failureHint(e));}
-      finally{next.disabled=false;}
-    };
+      finally{next.textContent="继续向下阅读";}
+    }
     return target;
   }
   async function jump(item){

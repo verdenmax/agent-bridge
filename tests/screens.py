@@ -1096,6 +1096,27 @@ async def check_live_pages(pc,append):
         await pc.unroute("**/rpc",delay_jump)
     assert len(held)==2
     await expect(pc.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
+    window=pc.locator("#jumpWindow")
+    advance=window.get_by_role("button",name="继续向下阅读")
+    async def read_back(route):
+        request=route.request.post_data_json
+        if request["op"]=="transcript" and request.get("before") is not None:
+            await window.evaluate("v=>v.scrollTop=0")
+        await route.fallback()
+    await pc.route("**/rpc",read_back)
+    try:
+        await advance.click()
+        await expect(window).to_contain_text(history_line(136))
+        assert await window.evaluate("v=>v.scrollTop===0")
+    finally:
+        await pc.unroute("**/rpc",read_back)
+    await pc.locator("#jumpNext").click()
+    await expect(window.locator(".jumpTarget")).to_contain_text(history_line(136))
+    await pc.locator("#jumpPrev").click()
+    await expect(window.locator(".jumpTarget")).to_contain_text(history_line(38))
+    await advance.focus()
+    await advance.press("Enter")
+    await expect(window.locator("article > :focus")).to_be_in_viewport()
     await pc.locator("#jumpNext").click()
     older_target=pc.locator("#jumpWindow .jumpTarget")
     await expect(older_target).to_contain_text(history_line(136))
