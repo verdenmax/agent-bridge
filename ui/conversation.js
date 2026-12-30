@@ -765,15 +765,15 @@ function sessionMarkers(rows,markers=new Map()){
 }
 // Preserve the distinguishing part of a long name. A shared prefix
 // is contiguous in lexical order, so only adjacent titles need comparing.
-function titleBreaks(titles){
+function titleBreaks(titles,paths=false){
   const cuts=new Map();
-  const names=[...new Set(titles.filter(t=>t?.length>3))].sort();
+  const names=[...new Set(titles.filter(t=>t?.length>(paths?1:3)))].sort();
   for(let i=1;i<names.length;i++){
     const a=names[i-1],b=names[i];
     let n=0;
     while(n<a.length&&a[n]===b[n])n++;
-    // Three wide characters can already fill the narrowest pinned row.
-    if(n<3||n<10&&!/[\u3000-\u9fff\uac00-\ud7af\uff01-\uff60]/.test(a.slice(0,n)))continue;
+    // A folder competes for space with the clock and can be even narrower.
+    if(!n||!paths&&(n<3||n<10&&!/[\u3000-\u9fff\uac00-\ud7af\uff01-\uff60]/.test(a.slice(0,n))))continue;
     for(const text of [a,b])if(n<text.length)cuts.set(text,Math.max(n,cuts.get(text)||0));
   }
   return cuts;
@@ -815,6 +815,7 @@ function taskMarkers(rows){
   for(const group of duplicates(rows,name)){
     const paths=new Set(group.map(r=>r.project).filter(Boolean));
     const places=paths.size>1?projectLabels(paths):null;
+    const placeCuts=places&&titleBreaks([...places.values()],true);
     const hints=new Map(),codes=new Map();
     for(const peers of duplicates(group,r=>r.project)){
       // Creation dates don't change with a tool event, a rename or a resume.
@@ -831,13 +832,17 @@ function taskMarkers(rows){
         const time=days.get(day)>1?" "+clocks.time.format(date):"";
         const numeric=date.getFullYear()===year?clocks.day:clocks.date;
         const short=kind+" "+numeric.format(date)+time;
-        hints.set(r,{full:kind+" · "+day+time,short,cut:time?short.length-time.length+1:kind.length+1});
+        hints.set(r,{kind,full:kind+" · "+day+time,short,long:!!time&&numeric===clocks.date,
+          cut:time?short.length-time.length+1:kind.length+1});
       }
       // Legacy rows may still be distinguishable by their visible timestamp.
       for(const same of duplicates(peers,r=>hints.get(r)?.full??clockLabel(taskTime(r))))
         sessionMarkers(same,codes);
     }
-    for(const r of group)markers.set(r.session,{place:places?.get(r.project),code:codes.get(r.session),origin:hints.get(r)});
+    for(const r of group){
+      const place=places?.get(r.project);
+      markers.set(r.session,{place,placeCut:placeCuts?.get(place),code:codes.get(r.session),origin:hints.get(r)});
+    }
   }
   const cuts=titleBreaks(rows.map(taskTitle));
   if(cuts.size)for(const r of rows){
@@ -851,16 +856,17 @@ function taskMarkers(rows){
 function syncTaskInfo(field,origin,detail){
   if(field.origin===origin?.full&&field.detail===detail)return;
   field.origin=origin?.full;field.detail=detail;
+  field.classList.toggle("longDate",!!origin?.long);
   if(!origin){
     field.textContent=detail;
     return;
   }
-  const full=el("span",origin.full,"taskOrigin");
-  full.append(el("span","创建","creationLabel"));
+  const full=el("span",origin.kind,"taskOrigin");
+  full.append(el("span",origin.full.slice(origin.kind.length)),el("span","创建","creationLabel"));
   const brief=el("span",null,"taskBrief");
   syncTaskTitle(brief,origin.short,origin.cut);
   field.replaceChildren(full,brief);
-  if(detail)field.append(" · "+detail);
+  if(detail)field.append(el("span"," · "+detail,"taskDetail"));
 }
 function taskEntries(list,markers,panel){
   const previous=new Map(Array.from(list.children,b=>[b.dataset.session,b]));
@@ -878,9 +884,10 @@ function taskEntries(list,markers,panel){
     const source=r.local?r.source:log?"":connectionSource(r),pinned=r.pinned;
     const shared=panel?.marker(r.session),local=markers.get(r.session);
     const marker=shared?.code||local?.code,place=shared?.place||local?.place||project;
+    const placeCut=shared?.place?shared.placeCut:local?.placeCut;
     const origin=shared?.origin||local?.origin;
     const cut=local?.cut||shared?.cut;
-    const label=json([marker,place,origin,cut,title,state,source,r.project,time,displayedDay,displayedZone,pinned]);
+    const label=json([marker,place,placeCut,origin,cut,title,state,source,r.project,time,displayedDay,displayedZone,pinned]);
     if(b.taskLabel!==label){
       b.taskLabel=label;
       // Collision hints share the metadata line. Live updates can add or
@@ -903,11 +910,10 @@ function taskEntries(list,markers,panel){
       meta.classList.toggle("hasOrigin",!!origin);
       const stamp=clockLabel(time);
       syncTaskTitle(b.querySelector("b"),title,cut);
-      for(const [tag,text] of [[".taskPlace",place||""],[".taskWhen",stamp&&(place||detail)&&!origin?" · "+stamp:stamp]]){
-        const field=b.querySelector(tag);
-        if(!field.firstChild)field.textContent=text;
-        else if(field.firstChild.data!==text)field.firstChild.data=text;
-      }
+      syncTaskTitle(meta.querySelector(".taskPlace"),place||"",placeCut);
+      const when=meta.querySelector(".taskWhen"),text=stamp&&(place||detail)&&!origin?" · "+stamp:stamp;
+      if(!when.firstChild)when.textContent=text;
+      else if(when.firstChild.data!==text)when.firstChild.data=text;
       b.title=[title,r.project,origin&&origin.full+"创建",marker,names[r.engine],state,source,clockLabel(time,true)].filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){

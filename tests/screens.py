@@ -678,11 +678,49 @@ async def check_running_order(page):
           throw Error("same-minute forks need a stable fallback");
         const code=meta.querySelector(".taskCode");
         if(code.scrollWidth>code.clientWidth)throw Error("ambiguous short code in a narrow task");
+        meta.style.maxWidth="122px";
+        if(code.getBoundingClientRect().right>meta.getBoundingClientRect().right+1)
+          throw Error("task kind pushed the end of the short code out of view");
         meta.style.removeProperty("max-width");
         const year=new Date().getFullYear()-1;
         draw(branch,{...sibling,thread_origin:{forked:true,created_at:new Date(year,11,26).valueOf()}});
         if(tags()||!hint(sibling).includes(year+"年12月26日")||hint(branch).includes("14:15"))
           throw Error("local date lost the year or retained a redundant clock");
+        // innerText includes clipped glyphs. Check the actual distinguishing
+        // text against both its line and every overflow boundary.
+        function visiblePart(row,selector,part){
+          const line=subtitle(row),field=line.querySelector(selector);
+          const walker=document.createTreeWalker(field,NodeFilter.SHOW_TEXT),range=document.createRange();
+          for(let n=walker.nextNode();n;n=walker.nextNode()){
+            const i=n.data.indexOf(part);
+            if(i<0)continue;
+            range.setStart(n,i);range.setEnd(n,i+part.length);
+            const box=range.getBoundingClientRect();
+            if(!box.width||box.top>=line.getBoundingClientRect().bottom)continue;
+            let parent=n.parentElement;
+            for(;parent!==line;parent=parent.parentElement)
+              if(box.right>parent.getBoundingClientRect().right+1)break;
+            if(parent===line&&box.right<=line.getBoundingClientRect().right+1)return;
+          }
+          throw Error("hidden distinguishing text "+part+" in "+line.innerText);
+        }
+        const dated=(row,minute)=>({...row,project:"/a",thread_origin:{forked:true,
+          created_at:new Date(year,11,26,14,minute).valueOf()}});
+        draw(dated(branch,15),dated(sibling,16));
+        for(const width of [184,218,320]){
+          meta.style.maxWidth=width+"px";
+          visiblePart(branch,".taskInfo","14:15");
+        }
+        meta.style.removeProperty("max-width");
+        const site=region=>"/生产环境应用服务"+region+"/backend";
+        draw({...left,project:site("甲")},{...right,project:site("乙")});
+        for(const [row,region] of [[left,"甲"],[right,"乙"]]){
+          const line=subtitle(row);
+          line.style.maxWidth="114px";
+          visiblePart(row,".taskPlace",region);
+          if(!line.closest("button").title.includes(site(region)))throw Error("missing full project path");
+          line.style.removeProperty("max-width");
+        }
         draw(original);
         folderFirst(original,"sample");
         if(tags()||hint(original).includes("创建"))throw Error("stale creation hint");

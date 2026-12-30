@@ -521,6 +521,7 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .entry[data-session] small{display:flex;height:1lh}
 .entry .taskSummary{display:flex;min-width:0}
 .entry :is(.taskInfo,.taskPlace,.taskCode){overflow:hidden;text-overflow:ellipsis}
+.entry .taskPlace.splitTitle{display:grid;grid-template-columns:auto minmax(min(100%,2em),auto)}
 .entry .taskWhen,.entry .taskCode{flex:none}
 /* A single copyable code, with the distinguishing suffix visible. */
 .entry .taskCode{max-width:calc(100% - 22px);margin-left:6px;direction:rtl}
@@ -531,17 +532,36 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
    before the date. Only the optional update clock can wrap out of view. */
 .entry small:is(.hasOrigin,:has(.taskCode)){flex-wrap:wrap;align-content:flex-start}
 .entry .hasOrigin{container-type:inline-size}
-.entry .hasOrigin .taskPlace:not(:empty)+.taskInfo{flex-shrink:0;max-width:80%}
+/* Reserve space against the whole line, even when a one-letter folder
+   makes the summary itself narrower. */
+.entry .hasOrigin .taskPlace:not(:empty)+.taskInfo{flex-shrink:0;max-width:80cqi}
 .entry .taskSummary:has(.taskCode) .taskPlace+.taskInfo{flex-shrink:3}
 .entry .hasOrigin .taskWhen{margin-inline-start:auto;padding-inline-start:8px}
-.entry .taskBrief{display:none}
-@container (max-width:18em){
+.entry .taskBrief{display:none;grid-template-columns:minmax(0,auto) max-content;min-width:0;flex:1}
+/* A date with both a year and a minute needs four more em. */
+@container (max-width:23em){
+  .entry .longDate .creationLabel{display:none}
+}
+@container (max-width:20em){
+  .entry .longDate .taskOrigin{display:none}
+  .entry .taskInfo.longDate{display:flex;flex-wrap:wrap;max-height:1lh}
+  .entry .longDate .taskBrief{display:grid}
+}
+@container (max-width:19em){
   .entry .creationLabel{display:none}
 }
-@container (max-width:15em){
+@container (max-width:16em){
   .entry .taskOrigin{display:none}
   .entry .taskInfo:has(.taskBrief){display:flex;flex-wrap:wrap;max-height:1lh}
-  .entry .taskBrief{display:grid;grid-template-columns:minmax(0,auto) max-content;min-width:0;flex:1}
+  .entry .taskBrief{display:grid}
+}
+/* At the same minute the code distinguishes the rows. Keep the kind
+   and omit the shared timestamp when the line is short. */
+@container (10em < width <= 26em){
+  .entry .hasOrigin .taskSummary:has(.taskCode) .taskInfo{flex-shrink:0}
+  .entry .hasOrigin .taskCode{max-width:calc(100% - 22px - 4.5em)}
+  .entry .taskSummary:has(.taskCode) .taskOrigin{display:inline}
+  .entry .taskSummary:has(.taskCode) :is(.taskOrigin span,.taskBrief,.taskDetail){display:none}
 }
 @container (max-width:10em){
   .entry .taskCode{margin-left:2px;max-width:calc(100% - 18px);font-size:.92em;letter-spacing:-.025em}
