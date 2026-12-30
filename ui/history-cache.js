@@ -132,16 +132,17 @@ const historyCache=(()=>{
     return {...identity(item),title:title&&cacheTitle(title),updated,pinned,
       rank:priority(item),origin:item.state==="history"?"history":undefined};
   }
-  // A reader may already have loaded more pages than the visit cache.
-  // Only the open drawer owns these additional display rows.
+  // A first-page activity poll can rotate the visit cache before the
+  // drawer reconnects. Keep references to every displayed summary, not
+  // just the rows that happened to be outside the cache at disconnect.
   function retain(buttons){
     const s=state;
     if(!s?.directory||s.busy||!validTime(s.until))return;
     const rows=new Map();
     for(const {task} of buttons){
-      if(!task||task.local||s.known.has(task.session)||
+      if(!task||task.local||
          task.grant_revision&&task.grant_revision!==s.directory)continue;
-      rows.set(task.session,summary(task));
+      rows.set(task.session,s.known.get(task.session)||summary(task));
     }
     if(rows.size)return {directory:s.known,rows};
   }
@@ -154,14 +155,17 @@ const historyCache=(()=>{
   function titles(list,complete){
     const s=state;
     if(!s?.directory||s.busy||!validTime(s.until))return;
+    const held=retained(s);
     // An authoritative empty result retires its own titles. A search or
     // a partial page cannot tell us that another task has disappeared.
     if(complete){
       const ids=new Set(list.map(r=>r.session));
       const history=complete==="history";
       if(history)s.indexed=true;
-      for(const [id,row] of s.known)
-        if((row.origin==="history")===history&&!ids.has(id))s.known.delete(id);
+      for(const rows of [s.known,held])if(rows){
+        for(const [id,row] of rows)
+          if((row.origin==="history")===history&&!ids.has(id))rows.delete(id);
+      }
     }
     const book=s.book;
     let changed=false;
@@ -170,6 +174,7 @@ const historyCache=(()=>{
       const key=summary(item),{title,updated,pinned}=key;
       s.known.delete(key.session);
       s.known.set(key.session,key);
+      if(held?.has(key.session))held.set(key.session,key);
       if(!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))continue;
       for(const row of book.rows)if(same(row,key)){
         if(title&&row.title!==title){row.title=title;changed=true;}

@@ -3161,6 +3161,7 @@ async def offline_history(b,link):
                 await expect(batch).to_have_count(depth)
                 await app.locator("#dialogBody .more").click()
             await expect(batch).to_have_count(121)
+            first_page=await batch.evaluate_all("rows=>rows.slice(0,60).map(b=>b.task)")
             await search.focus()
             marker=await batch.nth(79).evaluate("b=>{b.scrollIntoView({block:'center'});return b.dataset.session}")
             reading=app.locator(f'#dialogBody .entry[data-session="{marker}"]')
@@ -3190,6 +3191,9 @@ async def offline_history(b,link):
                 await asyncio.wait_for(started.wait(),5)
                 await app.wait_for_function("()=>drawer?.panel&&!drawer.local&&!refreshing")
                 await expect(reading).to_be_in_viewport()
+                # The activity poll may refresh page one before the full
+                # index returns, evicting a different set of stored titles.
+                await app.evaluate("rows=>historyCache.titles(rows)",first_page)
                 offline=True
                 await app.evaluate("refresh()")
                 await app.wait_for_function("()=>drawer?.local")
