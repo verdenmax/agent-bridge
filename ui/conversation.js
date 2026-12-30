@@ -1477,7 +1477,7 @@ function appendRows(rows,older=$("previous")){
   const previous=older.lastElementChild;
   older.hidden=false;
   older.append(...rows);
-  joinActivity(previous,rows[0]);
+  joinActivity(previous,rows[0],{append:true});
 }
 async function loadEarlier(){
   if(pages.needsConnection)return;
@@ -2134,8 +2134,12 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
         node.stepRevision=revision;
         return node;
       });
-      const node=row(e,start,["activity",e.turn,e.id],previous=>
-        toolGroup(group,expanded,live,thread,settled,previous,step));
+      const node=row(e,start,["activity",e.turn,e.id],previous=>{
+        // A page cut can move a few calls to history while most of their
+        // siblings remain live. Extract the prefix into a separate stack.
+        if(!reader&&tail&&rollingStack(previous))previous=null;
+        return toolGroup(group,expanded,live,thread,settled,previous,step);
+      });
       const prefix=activityStack(node).toolPrefix;
       turn??=prefix?.turn??(stopped?end.turn:null);
       const joins=prefix?prefix.joins:!start&&!e.turn_boundary;
@@ -2831,14 +2835,15 @@ const turnInterrupted=e=>e?.role==="system"&&!e.turn_boundary&&
 const activityStack=node=>node.classList.contains("steps")?node.lastElementChild:node;
 // A rolling window can archive one call per refresh. Fold across known page
 // seams, retaining each original control and the cursor that owns its detail.
-function joinActivity(left,right){
+function joinActivity(left,right,{append=false}={}){
   if(left?.classList.contains("frozenPage"))left=left.lastElementChild;
   if(right?.classList.contains("frozenPage"))right=right.firstElementChild;
   const fragment=left?.fragment,head=right?.edge;
   continueInterruption(left,right);
   if(!fragment||!left.edge||!head?.joins||head.live||left.edge.session!==head.session||
      fragment.turn&&head.turn&&fragment.turn!==head.turn)return;
-  const earlier=activityStack(left),stack=activityStack(right);
+  const earlier=activityStack(left);
+  let stack=activityStack(right);
   // Keep the cost of extending very long tool sequences bounded.
   if(earlier.childElementCount+stack.childElementCount>128)return;
   const tools=activityCalls([...earlier.children,...stack.children]);
@@ -2846,10 +2851,18 @@ function joinActivity(left,right){
   const reading=node=>node.open??node.querySelector(".record[open],.savedTool[open]");
   const keepOpen=reading(left)||reading(right);
   const restore=readingInteraction(left),restoreNext=right.matches(".steps")?null:readingInteraction(right);
-  const prefix=stack.toolPrefix;
-  stack.toolPrefix={count:earlier.childElementCount+(prefix?.count||0),turn,joins};
-  stack.prepend(...earlier.children);
-  left.remove();
+  if(append){
+    // Both sides are frozen. Keep the visible history controls in place.
+    earlier.append(...stack.children);
+    right.remove();
+    stack=earlier;
+  }else{
+    // The right side can still be live and reconcile its own suffix.
+    const prefix=stack.toolPrefix;
+    stack.toolPrefix={count:earlier.childElementCount+(prefix?.count||0),turn,joins};
+    stack.prepend(...earlier.children);
+    left.remove();
+  }
   syncCompactions(stack);
   const list=tools.length?foldTools(stack,tools,!!right.interruption,keepOpen):stack;
   list.edge={...head,turn,joins};
@@ -2903,12 +2916,14 @@ function continueInterruption(node,next){
   }
 }
 const callKey=e=>json([e.turn,e.id,e.position]);
+const rollingStack=node=>node?.edge?.live&&!node.toolPrefix&&
+  node.classList.contains("activityLog")&&!node.closest(".steps");
 // Keep original records on the host. Expanded cards request pages lazily.
 function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,build)=>build()){
   const folded=previous?.closest(".steps");
-  const stack=folded?.lastElementChild||previous||el("div",null,"activityLog");
+  let stack=folded?.lastElementChild||previous;
   // The prefix belongs to earlier pages. Only reconcile this window's suffix.
-  const rows=stack.toolPrefix?Array.from(stack.children).slice(0,stack.toolPrefix.count):[];
+  const rows=stack?.toolPrefix?Array.from(stack.children).slice(0,stack.toolPrefix.count):[];
   const interrupted=turnInterrupted(group.at(-1));
   const tools=activityCalls(rows,interrupted);
   let changed=false;
@@ -2938,6 +2953,11 @@ function toolGroup(group,expanded,live,thread,settled,previous,step=(_e,_i,_key,
       }));
     }
   }
+  // The first call, and hence the original group key, can roll off.
+  // A split compaction can also replace the first row. Look for a surviving
+  // live call before moving any focused or pressed controls.
+  if(!stack&&live)stack=rows.find(row=>rollingStack(row.parentElement))?.parentElement;
+  stack??=el("div",null,"activityLog");
   if(rows.length!==stack.childElementCount||rows.some((n,i)=>stack.children[i]!==n))updateRows(stack,rows);
   else if(folded&&!changed)return folded;
   if(stack.toolPrefix)syncCompactions(stack);

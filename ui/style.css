@@ -822,7 +822,9 @@ body.mobile>.toast,.mobile :is(#shell,#scroll .messageFooter)>.toast{position:ab
 .steps[open]>summary .interrupted{display:none}
 .activityLog .record{padding:0;margin:5px 0;max-width:100%}
 .activityLog .record[open]{padding:10px}
-.activityLog .tool{background:transparent;border:none;border-radius:0;padding:4px 0}
+/* Repeatedly shifting a fractional-height call off the page can accumulate
+   subpixel scroll rounding while the reader stays on the same command. */
+.activityLog .tool{background:transparent;border:none;border-radius:0;padding:4px 0;line-height:round(1.6em,1px)}
 .activityLog svg{flex:none}
 .activityLog .tool span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
 /* Keep the count and outcome readable at large font sizes. The icon and

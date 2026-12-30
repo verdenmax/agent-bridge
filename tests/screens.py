@@ -3630,6 +3630,23 @@ async def check_composer(page):
           resetPages();
           const batch=Array.from({length:18},(_,i)=>({...run,id:"cmd"+i,position:i,
             status:i===14?"failed":"done",name:i===2?"Read":"exec_command"}));
+          // A new command displaces one old call. Retained live rows must
+          // never detach while a reader is using the keyboard on them.
+          const sequence=Array.from({length:56},(_,i)=>({...run,id:"live"+i,position:i}));
+          const move=start=>draw({before:start,active_turn:"run",events:sequence.slice(start,start+48)});
+          move(0);
+          const stack=$("messages").firstElementChild,kept=stack.children[26];
+          const focused=mobile?kept:kept.querySelector("summary");
+          focused.focus();focused.scrollIntoView({block:"center"});
+          const y=focused.getBoundingClientRect().top;
+          move(1);move(2);
+          const history=$("previous").querySelector(".steps");
+          for(let start=3;start<=8;start++)move(start);
+          if(document.activeElement!==focused||!stack.isConnected||stack.children[18]!==kept||
+             Math.abs(focused.getBoundingClientRect().top-y)>2||
+             !history?.isConnected||history.querySelector(".record,.activity")?.toolEvent.pageEnd!==1)
+            throw Error("live tools displaced a retained call or lost its original cursor");
+          resetPages();
           const reply={role:"assistant",position:18,text:"done"};
           const show=start=>draw({before:start,events:[...batch.slice(start),reply]});
           show(0);pages.paging=true;
