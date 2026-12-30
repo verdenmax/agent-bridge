@@ -9,18 +9,30 @@ const fileSnapshots=(()=>{
     const item=entries.get(key);
     if(!item)return;
     pictures.delete(item.ranges.get(0));
+    pictures.delete(item.card);
     used-=item.bytes;entries.delete(key);
   }
   function clear(){epoch++;entries.clear();pending.clear();pictures.clear();used=0;}
-  // Only complete resident snapshots can own a decoded preview. Looking
-  // one up requires the exact Blob returned by the authorized reader.
-  function keepPicture(blob,img){
+  // An excerpt can come from a prefix or selected Office parts. Its lifetime
+  // follows the resident snapshot, never a path or a particular DOM tree.
+  function card(f,reader){
+    const entry=entries.get(identity(f));
+    if(entry&&entry.stamp===reader.version&&entry.size===reader.size)return entry.card??=new Map();
+  }
+  // A picture belongs either to an independent card or to a full viewer.
+  // Never move a live picture to another presentation of the same file.
+  function takePicture(key){
+    const img=pictures.get(key);
+    pictures.delete(key);
+    return img;
+  }
+  function keepPicture(key,img){
     const pixels=i=>i.naturalWidth*i.naturalHeight;
     const limit=16*1024*1024;
-    if(!img.complete||!pixels(img)||pixels(img)>limit||blob.size===0)return;
-    if(![...entries.values()].some(e=>e.size===blob.size&&e.ranges.get(0)===blob))return;
-    pictures.delete(blob);
-    pictures.set(blob,img);
+    if(!key||!img.complete||!pixels(img)||pixels(img)>limit)return;
+    if(![...entries.values()].some(e=>e.card===key||e.size===key.size&&e.ranges.get(0)===key))return;
+    pictures.delete(key);
+    pictures.set(key,img);
     let total=0;
     for(const picture of pictures.values())total+=pixels(picture);
     while(pictures.size>4||total>limit){
@@ -255,5 +267,5 @@ const fileSnapshots=(()=>{
     }catch{/* Older copies can still be shown without a session label. */}
   }
   return {source,clear,key:identity,decode,copySession,projectOf,
-    picture:blob=>pictures.get(blob),keepPicture,localCopy,discard};
+    card,takePicture,keepPicture,localCopy,discard};
 })();
