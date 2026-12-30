@@ -53,26 +53,17 @@ const phone=(()=>{
       if(selection?.anchorNode===$("composer"))selection.removeAllRanges();
       box.setRangeText(transcript,ctx.start,ctx.end,"end");
       resize();
-      if(box.selectionEnd===box.value.length)box.scrollTop=box.scrollHeight;
-      else if(box.scrollHeight>box.clientHeight){
-        // The keyboard, rotation or a turn change can rewrap the draft.
-        // Measure up to the insertion point without refocusing the editor.
-        const prefix=el("textarea"),style=getComputedStyle(box);
-        prefix.rows=1;prefix.inert=true;
-        Object.assign(prefix.style,{position:"absolute",visibility:"hidden",minHeight:"0",
-          width:style.width,padding:style.padding,fontSize:style.fontSize,lineHeight:style.lineHeight});
-        prefix.value=box.value.slice(0,box.selectionEnd);
-        box.after(prefix);
-        const bottom=prefix.scrollHeight,top=bottom-prefix.clientHeight;
-        prefix.remove();
-        box.scrollTop=Math.max(bottom-box.clientHeight,Math.min(box.scrollTop,top));
-      }
+      revealDraft(box);
     }else if(ctx.consumed&&ctx.id===version&&$("text").value===ctx.draft){
       // The command completed during dictation. On cancel or failure the
       // old command is gone, and retry starts in the now-empty editor.
       ctx.draft=$("text").value="";
       ctx.start=ctx.end=0;resize();
-    }else if(current)controls();
+    }else if(current){
+      controls();
+      const box=$("text");
+      if(!box.disabled&&!document.hidden&&ctx.id===version&&ctx.draft===box.value)revealDraft(box,ctx.view);
+    }
     if(restore)$("mic").focus({preventScroll:true});
     ctx.refreshMenu?.();
   }
@@ -167,7 +158,7 @@ const phone=(()=>{
     if(dictation||!current||$("mic").disabled||$("mic").hidden)return;
     recovered("voice");messageActions.stop();
     const box=$("text");
-    const ctx={token:nonce(),system,offline,id:version,draft:box.value,
+    const ctx={token:nonce(),system,offline,id:version,draft:box.value,view:draftView(box),
       start:box.selectionStart,end:box.selectionEnd,direction:box.selectionDirection};
     dictation=ctx;
     $("composer").classList.add("listening");$("dictation").hidden=false;
@@ -260,6 +251,34 @@ const phone=(()=>{
     window.addEventListener("resize",schedule);
     update();
   }
+  function draftView(box){
+    const {width,padding,fontSize,lineHeight}=getComputedStyle(box);
+    return {style:{width,padding,fontSize,lineHeight},width:box.clientWidth,height:box.clientHeight,top:box.scrollTop};
+  }
+  // A keyboard, rotation or a turn change can rewrap a long draft.
+  // Measure the active end without focusing the editor or opening the IME.
+  function revealDraft(box,prior,view=draftView(box)){
+    if(!view.height||box.scrollHeight<=view.height)return;
+    if(prior&&prior.height<=view.height&&json(prior.style)===json(view.style))return;
+    const at=box.selectionDirection==="backward"?box.selectionStart:box.selectionEnd;
+    if(!prior&&at===box.value.length){box.scrollTop=box.scrollHeight;return;}
+    const prefix=el("textarea");
+    prefix.rows=1;prefix.inert=true;
+    Object.assign(prefix.style,{position:"fixed",top:"0",left:"0",visibility:"hidden",minHeight:"0"});
+    prefix.value=box.value.slice(0,at);
+    document.body.append(prefix);
+    try{
+      if(prior){
+        // Do not follow a selection the user scrolled away from.
+        Object.assign(prefix.style,prior.style);
+        const end=prefix.scrollHeight-prior.top;
+        if(end<=0||end-prefix.clientHeight>=prior.height)return;
+      }
+      Object.assign(prefix.style,view.style);
+      const bottom=prefix.scrollHeight,top=bottom-prefix.clientHeight;
+      view.top=box.scrollTop=Math.max(bottom-view.height,Math.min(view.top,top));
+    }finally{prefix.remove();}
+  }
   // Growing attachments and decision panels can shrink the footer even
   // without a viewport event. When dictating, the transcript can grow and
   // the textarea loses focus. Keep recording and task controls together.
@@ -277,11 +296,23 @@ const phone=(()=>{
       else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);
     }
     const hearing=$("hearing");
+    let prior;
     const observer=new ResizeObserver(entries=>{
+      if(entries.some(e=>e.target===text)&&text.clientHeight){
+        const view=draftView(text);
+        // The shared textarea observer already follows a caret at the end.
+        if(prior&&document.activeElement===text&&(text.selectionEnd<text.value.length||text.selectionDirection==="backward"))
+          revealDraft(text,prior,view);
+        prior=view;
+      }
       if(dictation&&entries.some(e=>e.target===hearing))hearing.scrollTop=hearing.scrollHeight;
       fit();
     });
-    observer.observe(hearing);
+    observer.observe(hearing);observer.observe(text);
+    text.addEventListener("scroll",()=>{
+      // A wider layout can clamp scrollTop before its resize callback.
+      if(prior&&text.clientWidth===prior.width&&text.clientHeight===prior.height)prior.top=text.scrollTop;
+    });
     observer.observe(footer);observer.observe($("composer"));observer.observe($("dictation"));
     text.addEventListener("focus",()=>requestAnimationFrame(fit));
   }

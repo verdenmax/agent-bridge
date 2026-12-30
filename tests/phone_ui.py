@@ -1159,6 +1159,24 @@ class Device:
             }""")
             await page.wait_for_function("()=>document.querySelector('#footer').getBoundingClientRect().bottom>=innerHeight-2")
             await expect(box).to_have_value(draft)
+        # The middle line stays in sight until the reader scrolls away.
+        await box.fill("\n".join(["核对📌"]*20+["目标"]+["核对📌"]*20))
+        await box.evaluate("""async e=>{
+          const at=e.value.indexOf("目标");
+          e.setSelectionRange(at,at+2,"backward");
+          e.scrollTop=(e.scrollHeight-e.clientHeight)/2;
+          await new Promise(requestAnimationFrame);
+        }""")
+        await page.set_viewport_size({"width":640,"height":230})
+        await page.wait_for_function("""()=>{
+          const e=$("text"),y=e.scrollHeight/2-e.scrollTop;
+          return innerWidth===640&&e===document.activeElement&&e.selectionDirection==="backward"&&
+            y>0&&y<e.clientHeight;
+        }""")
+        await box.evaluate("async e=>{e.scrollTop=0;await new Promise(requestAnimationFrame);}")
+        await page.set_viewport_size(viewport)
+        await page.wait_for_function("()=>innerWidth<500")
+        assert await box.evaluate("e=>e.scrollTop===0")
         await box.fill("")
         # An approval can move an unfinished reply above the composer while
         # the keyboard is still opening. Keep the field clear of the jump button.
