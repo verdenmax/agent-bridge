@@ -718,7 +718,7 @@ function modal(title,...children) {
   $("modal").querySelectorAll(":scope > .toast").forEach(tip=>tip.remove());
   // The phone drawer owns a header action outside the replaceable body.
   $("drawerFiles")?.remove();
-  $("dialogTitle").textContent=title;$("dialogError").textContent="";
+  $("dialogTitle").replaceChildren(title);$("dialogError").textContent="";
   $("dialogBody").replaceChildren(...children);
   if(!$("modal").open)presentDialog($("modal"));
   else{cancelNotice();$("dialogTitle").focus({preventScroll:true});}
@@ -6362,7 +6362,7 @@ async function workspaceMenu(focusSearch=false,range=null,visit=null,selector=nu
   const top=el("p","正在读取工作区…","drawerHint");
   const offline=offlineFiles.shortcut(drawerBack(".offlineCopies"));
   panel.root.prepend(tools,top,offline);
-  modal(mobile?computers.title(true):"会话与历史",panel.root);
+  modal(mobile?computers.drawerTitle():"会话与历史",panel.root);
   // The footer is interactive before the scope and task list arrive. A fast
   // tap on usage or settings must still have a valid route back to the drawer.
   drawerVisit=visit||{cycle,top:0};

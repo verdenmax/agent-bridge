@@ -47,7 +47,7 @@ const tour=(()=>{
     ]},
     {id:"settings",steps:[
       ["drawer","disconnect","打开设置","在这里管理电脑、连接和应用偏好，也可以重看使用教程。","打开设置"],
-      ["settings","computerPicker","切换或添加电脑","这里可设默认电脑。教程不会切换连接。","完成",()=>dismiss()]
+      ["settings","computerPicker","切换或添加电脑","平时点左侧菜单顶部的电脑名称就能切换。这里可设默认电脑，教程不会切换连接。","完成",()=>dismiss()]
     ]}
   ];
   function menuHint(){
