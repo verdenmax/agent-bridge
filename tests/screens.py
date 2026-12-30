@@ -9027,6 +9027,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert (await asyncio.to_thread(phone.native,{"action":"disconnect"}))["ok"]
 
 
+async def check_screens():
+    # Each main owns its temporary home, host and browser. Overlap the two
+    # independent journeys, cancelling and closing both if either fails.
+    async with asyncio.TaskGroup() as runs:
+        runs.create_task(main(offline_history))
+        runs.create_task(main(screens))
+
+
 if __name__ == "__main__":
-    asyncio.run(main(offline_history))
-    asyncio.run(main(screens))
+    asyncio.run(check_screens())
