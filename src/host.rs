@@ -996,6 +996,8 @@ impl Host {
                             },
                         )
                         .await?
+                } else if session.starts_with("task-") || session.starts_with("agy-") {
+                    self.dispatch(&a, &op, "").await?
                 } else if before.is_some() {
                     self.dispatch(
                         &a,

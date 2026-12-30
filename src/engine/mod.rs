@@ -192,6 +192,60 @@ impl Info {
 // Managed engines can only replay events we retained. Keep the hot window small and
 // charge evictions to a bounded scrollback, with a separate namespace for file offsets.
 const MEMORY_BASE: u64 = 1 << 52;
+
+// Managed readers share a cursor, but only a tool-detail request needs
+// the native record. Never materialize all native outputs for a heartbeat.
+enum Records<'a> {
+    Summary,
+    Call(&'a str),
+    Replay,
+}
+pub(crate) struct TimelinePage<'a> {
+    before: Option<u64>,
+    records: Records<'a>,
+}
+impl<'a> TimelinePage<'a> {
+    pub(crate) fn summary(before: Option<u64>) -> Self {
+        Self {
+            before,
+            records: Records::Summary,
+        }
+    }
+    pub(crate) fn request(op: &'a Op) -> Option<Self> {
+        match op {
+            Op::History { .. } => Some(Self::summary(None)),
+            Op::Transcript { before, .. } => Some(Self::summary(*before)),
+            Op::ToolDetail { before, call, .. } => Some(Self {
+                before: *before,
+                records: Records::Call(call),
+            }),
+            _ => None,
+        }
+    }
+
+    fn row(&self, event: &mut Value) -> Value {
+        if event["kind"] != "tool"
+            || event.get("_native").is_none()
+            || matches!(self.records, Records::Replay)
+            || matches!(self.records, Records::Call(id) if event["id"]==id)
+        {
+            return event.clone();
+        }
+        // The single writer invalidates this fingerprint on merge. Its lifetime
+        // is the row's, including across eviction from the hot window.
+        if !event["record"].is_string() {
+            event["record"] = json!(digest(serde_json::to_vec(&event["_native"]).unwrap()));
+        }
+        let row = event.as_object().unwrap();
+        Value::Object(
+            row.iter()
+                .filter(|(k, _)| *k != "_native")
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        )
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Timeline {
     // Written once at dispatch, never inferred from the evictable message tail.
@@ -286,12 +340,13 @@ impl Timeline {
         self.tail.push(event);
     }
     pub(crate) fn view(
-        &self,
+        &mut self,
         active: Option<String>,
         partial: bool,
         streaming: &str,
-        before: Option<u64>,
+        page: TimelinePage,
     ) -> Result<Value> {
+        let before = page.before;
         let start = self.first - self.older.len() as u64;
         let mut end = self.next_position();
         if let Some(at) = before {
@@ -307,14 +362,14 @@ impl Timeline {
         ));
         let mut rows: Vec<_> = self
             .older
-            .iter()
+            .iter_mut()
             .map(|(v, _)| v)
-            .chain(&self.tail)
+            .chain(&mut self.tail)
             .skip((begin - start) as usize)
             .take((end - begin) as usize)
             .enumerate()
             .map(|(i, v)| {
-                let mut e = v.clone();
+                let mut e = page.row(v);
                 e["position"] = json!(MEMORY_BASE + begin + i as u64);
                 e
             })
@@ -341,7 +396,10 @@ impl Timeline {
         } else {
             None
         };
-        let mut view = snapshot(rows, active, partial || begin > 0 || cursor.is_some());
+        // project_view computes the revision after file labels and grants.
+        let mut view =
+            json!({"active_turn":active,"partial":partial || begin > 0 || cursor.is_some()});
+        view["events"] = Value::Array(rows);
         if before.is_none()
             && let Some(at) = self.reply_at
         {

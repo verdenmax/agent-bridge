@@ -130,8 +130,12 @@ pub(super) async fn replay(pipe: &mut Pipe, cfg: &Config, id: &str) -> Result<Vi
 pub(crate) async fn transcript(cfg: &Config, record: &Saved, before: Option<u64>) -> Result<Value> {
     let (mut pipe, init) = Pipe::start(cfg).await?;
     ensure!(init.history(), "UNSUPPORTED");
-    let view = replay(&mut pipe, cfg, &record.id).await?;
-    let mut page = view.page(before)?;
+    let mut view = replay(&mut pipe, cfg, &record.id).await?;
+    // The library can use this transient page for either projection or tool detail.
+    let mut page = view.page(TimelinePage {
+        before,
+        records: Records::Replay,
+    })?;
     if before.is_none() {
         page["model_options"] = json!(view.meta.options.models);
         page["can_upload"] = json!(init.images);
