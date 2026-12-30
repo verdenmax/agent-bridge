@@ -222,8 +222,8 @@ function native(req,signal){
 window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);};
 let auth;
 const consoleHelp="请重新打开电脑终端打印的完整控制台链接";
-let agentClient=mobile?null:createAgentClient(async body=>{
-  const res=await fetch("/rpc",{method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
+let agentClient=mobile?null:createAgentClient(async (body,signal)=>{
+  const res=await fetch("/rpc",{signal,method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
   // A response can stop after its headers. Neither a missing body nor a
   // gateway failure says anything about task membership or write delivery.
   if(res.status===408||res.status>=500)throw Error("INCOMPLETE_REPLY");
@@ -258,13 +258,13 @@ function sameCodexLog(a,b){
   return a?.engine==="codex"&&b?.engine==="codex"&&a.state==="history"&&b.state==="history"&&
     a.session===b.session&&a.project===b.project&&a.thread_ref&&a.thread_ref===b.thread_ref;
 }
-async function rpc(op,{session,...args}={}){
+async function rpc(op,{session,...args}={},signal){
   if(!agentClient)throw Error("OFFLINE");
   const agent=session===undefined?agentClient:agentClient.session(session);
-  if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args);
+  if(!session||op!=="watch"&&op!=="transcript")return agent.call(op,args,signal);
   const row=current,id=version,seenTitle=row?.title;
   async function read(page){
-    const data=await agent.call(op,page);
+    const data=await agent.call(op,page,signal);
     // Reconcile before saving. A delayed watch can still deliver new messages
     // with the previous name after the roster has observed a rename.
     const result=op==="watch"?data?.snapshot:data;
@@ -528,7 +528,7 @@ document.addEventListener("click",event=>{
   const removing=control?.matches("#attachments .chip button.quiet,.fileGrantOptions .row button.quiet");
   // A fast rejection can put the same submission back under the finger.
   // Editing its field already clears lastSurfaceTap.
-  const submission=control?.id==="forkWriter"||mobile&&control?.matches("[data-control]");
+  const submission=control?.matches("#forkWriter,[data-control]");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
      pageRow||repeatCommand||repeatTask||submission&&last.submission||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
@@ -940,7 +940,9 @@ function rememberRail(pane){
   if(top<=0){railFilter.position=null;return;}
   const rect=pane.getBoundingClientRect();
   const middle=rect.top+rect.height/2;
-  const row=document.elementFromPoint(rect.left+rect.width/2,middle)?.closest(".entry[data-thread]");
+  const x=rect.left+rect.width/2;
+  if(x<0)return; // The drawer is still sliding in. Keep the last visible anchor.
+  const row=document.elementFromPoint(x,middle)?.closest(".entry[data-thread]");
   const visible=pane.contains(row);
   railFilter.position={top,thread:visible?row.dataset.thread:null,
     offset:visible?row.getBoundingClientRect().top-middle:0};
@@ -1122,6 +1124,14 @@ new ResizeObserver(()=>{
   const view=$("agentMessages");
   if(childReading&&reflowing(view,childReading))reflowReader(view,childReading);
 }).observe($("agentMessages"));
+// A newly loaded formula font can grow the transcript without resizing
+// its viewport. Never override a scroll that has not yet fired its event.
+document.fonts?.addEventListener("loadingdone",()=>{
+  for(const [view,state] of [[$("scroll"),pages],[$("agentMessages"),childReading]]){
+    if(state?.following&&view.scrollTop===state.top&&view.querySelector("bridge-formula"))
+      reflowReader(view,state);
+  }
+});
 // The received file list remains a sheet. The transcript always uses #scroll.
 if(mobile){
   const body=$("dialogBody"),screen={};
@@ -1202,12 +1212,17 @@ function trackTranscript(event){
 $("scroll").onscroll=trackTranscript;
 // Opening a long command can push the last reply below the viewport
 // without changing scrollTop or the scroll container's dimensions.
-$("scroll").addEventListener("toggle",e=>{
-  if(e.target.matches("details"))trackTranscript(e);
-},true);
-$("agentMessages").addEventListener("toggle",e=>{
-  if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
-},true);
+function trackDetails(event){
+  const {target,currentTarget}=event;
+  if(!target.matches("details"))return;
+  // Toggle does not bubble. Populate the first expansion during capture
+  // so both readers measure the final height and retire tail-following.
+  if(target.open)target.materializeTool?.();
+  if(currentTarget===$("scroll"))trackTranscript(event);
+  else if(childReading?.frame.contains(target))childReading.onscroll();
+}
+$("scroll").addEventListener("toggle",trackDetails,true);
+$("agentMessages").addEventListener("toggle",trackDetails,true);
 $("earlier").onclick=()=>loadEarlier();
 let liveAssistant=false,streamReady=false,flowPaused=false,flowReplyTurn,flowRevision=0;
 // Feed removes an assistant item independently of watch publishing its
@@ -1493,7 +1508,7 @@ function projectFiles(){
   return catalog?.files&&withinFileScope(current?.project||catalog.project)&&
     (!current?!!catalog.workspace:catalog.machine||!current.project||current.project===catalog.project);
 }
-async function stream(session,active){
+async function stream(session,active,signal){
   let since,parts=[],revision=flowRevision;
   while(active()){
     if(revision!==flowRevision){revision=flowRevision;since=undefined;parts=[];}
@@ -1505,7 +1520,7 @@ async function stream(session,active){
     if(document.hidden||!has("stream")){await delay(900);continue;}
     try{
       const priorSettings=liveSettings;
-      const frame=await rpc("stream",{session,since});
+      const frame=await rpc("stream",{session,since},signal);
       if(!active())return;
       if(!has("stream")||revision!==flowRevision)continue;
       const superseded=priorSettings!==liveSettings&&!sameReading(frame,liveSettings);
@@ -1541,8 +1556,8 @@ function cancelHistoryModels(){
 }
 $("modelPicker").onclick=async()=>{
   const scope=historyModels&&!historyModels.options?historyModels:null;
-  if(scope||retryModelRead()){
-    if(scope?.read||loadingModelsFor===version)return;
+  if(scope||retryModelRead()||modelRead?.id===version){
+    if(scope?.read)return;
     const id=version,page=sheetPage,revision=observationRevision,focus=document.activeElement;
     const active=()=>version===id&&sheetPage===page&&revision===observationRevision&&focus===document.activeElement&&
       sessionReady()&&!$("modelPicker").disabled;
@@ -1551,7 +1566,7 @@ $("modelPicker").onclick=async()=>{
       const pending=()=>historyModels===scope&&scope.read===read;
       controls();
       try{
-        const data=await projectCatalog(scope.project);
+        const data=await projectCatalog(scope.project,viewSignal());
         if(!pending()||!active())return;
         if(!data.harnesses.codex.length)throw Error("CODEX_MODELS_FAILED");
         scope.options=data.harnesses.codex;
@@ -2529,6 +2544,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   // The next visit to the same task may reuse its version-checked bytes.
   // Landing, a workspace replacement and a changed file grant purge them.
   messageFiles.reset({keepFiles:!!row});
+  retireReaders();
   const id=++version;
   if(current){
     if((row||browsing)&&catalog?.write!==false)keepAnswers();
@@ -2582,12 +2598,19 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   drawer?.syncAccess?.();
   banner("");header();renderList();resize();subagents();quota.sync();
   if(row&&row.state!=="history"){
-    // The new-task form just read the available models. Starting a second
-    // app-server for this menu can race the first turn on a cold Windows host.
-    if(initialText&&row.engine==="codex"){
+    // Reuse the form’s confirmed project models, even for an empty task.
+    // A second app-server can race the first turn on a cold Windows host.
+    if(row.engine==="codex"&&(initialText||initialModels?.length&&createdAtRevision===firstSendKey())){
       if(initialModels?.length)installModels(initialModels);
       else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
-    }else models(row.session,id);
+    }else if(row.engine!=="antigravity"){
+      // A managed Codex lookup may boot an entire CLI. Let the foreground
+      // watch and the user's next selection go first. A picker click or a
+      // draft with an explicit model always requests the list immediately.
+      models(row.session,id,!mobile&&row.engine==="codex"&&!$("model").value);
+    }
+    // The first ACP snapshot supplies the negotiated revision. Reading
+    // before it would immediately invalidate that same session's options.
     // A background/foreground round trip invalidates the initial send even
     // when the create acknowledgement arrives after the page is visible again.
     observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:""});
@@ -2599,12 +2622,25 @@ let observationRevision=0,rosterInterruptions=0;
 const firstSendKey=()=>[observationRevision,writeRevision,rosterInterruptions].join("/");
 // Replacing a stalled watch need not invalidate the stream, grant or route.
 let watchSequence=0;
+// A stale-result guard cannot release a browser connection. Scope only
+// foreground reads to the view, never commands or receipt recovery.
+let viewReader,watchReader;
+function retireReaders(){
+  watchReader?.abort();
+  viewReader?.abort();
+  watchReader=viewReader=undefined;
+}
+function viewSignal(){
+  if(!mobile)return (viewReader??=new AbortController()).signal;
+}
 function observeSession(row,{initialText="",watchOnly=false}={}){
   const id=version,revision=observationRevision,sequence=++watchSequence;
   const active=()=>id===version&&revision===observationRevision;
-  watch(row.session,()=>sequence===watchSequence&&active(),initialText);
+  watchReader?.abort();
+  if(!mobile)watchReader=new AbortController();
+  watch(row.session,()=>sequence===watchSequence&&active(),initialText,watchReader?.signal);
   if(watchOnly)return;
-  if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active);
+  if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active,viewSignal());
 }
 function clearModelChoice(){
   rejectedSelection=false;
@@ -2637,13 +2673,23 @@ function retryMissingModels(){
   if(has("models")&&current.state!=="history"&&!modelOptions.length&&!firstDraft)
     return models(current.session,version);
 }
-let loadingModelsFor,modelReadFailed;
-async function models(session,id){
-  if(!has("models")||loadingModelsFor===id)return;
-  loadingModelsFor=id;
+let modelRead,modelReadFailed;
+function models(session,id,defer=false){
+  if(id!==version||!has("models"))return;
+  if(modelRead?.id===id&&modelRead.promise)return modelRead.promise;
+  clearTimeout(modelRead?.timer);
+  const pending=modelRead={id};
+  if(defer){
+    pending.timer=setTimeout(()=>models(session,id),180);
+    return;
+  }
+  pending.promise=readModels(session,id);
+  return pending.promise;
+}
+async function readModels(session,id){
   const requested=snapshot?.model_revision;
   try{
-    const list=await rpc("models",{session});
+    const list=await rpc("models",{session},viewSignal());
     if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
     // A failed native Codex enumeration may return an empty model list.
     // Let the user retry without reselecting or losing the draft.
@@ -2658,13 +2704,13 @@ async function models(session,id){
     }
   }
   finally{
-    if(loadingModelsFor===id){
-      loadingModelsFor=undefined;
+    if(modelRead?.id===id){
+      modelRead=undefined;
       if(id===version&&requested!==snapshot?.model_revision)models(session,id);
     }
   }
 }
-async function watch(session,active,initialText=""){
+async function watch(session,active,initialText="",signal){
   let since,backoff=900,permission=watchScopeRevision;
   const initialWrite=firstSendKey();
   function releaseDraft(){
@@ -2693,7 +2739,7 @@ async function watch(session,active,initialText=""){
       // Returning to a task can start a read before resolve or status
       // confirms submission. Do not recreate an actionable card from that read.
       const resolving=unconfirmed.size?[...unconfirmed].filter(r=>r.session===session&&r.request):null;
-      const data=await rpc("watch",{session,since:waiting.length||pausedTurn?undefined:since,settled:streamReady||undefined});
+      const data=await rpc("watch",{session,since:waiting.length||pausedTurn?undefined:since,settled:streamReady||undefined},signal);
       if(!active())return;
       releaseDraft();
       // Re-read the authorized snapshot even when a grant was removed and
@@ -2725,9 +2771,9 @@ async function watch(session,active,initialText=""){
         const changedCatalog=data.snapshot.model_revision!==snapshot?.model_revision;
         const acpChange=current.engine==="antigravity"&&snapshot&&
           (changedCatalog||data.snapshot.mode_confirmation_required!==snapshot.mode_confirmation_required);
-        const changedOptions=changedCatalog||
-          current.engine==="antigravity"&&observed?.model&&
-            (observed.model!==snapshot?.engine_settings?.model||observed.effort!==snapshot?.engine_settings?.effort);
+        const changedOptions=changedCatalog||current.engine==="antigravity"&&
+          (!snapshot||observed?.model&&
+            (observed.model!==snapshot.engine_settings?.model||observed.effort!==snapshot.engine_settings?.effort));
         snapshot=data.snapshot;since=data.cursor;awaitingResume=false;
         // An outdated list cannot validate a draft. Keep the requested value
         // until the new catalog confirms it or the user explicitly clears it.
@@ -3510,9 +3556,9 @@ function confirmCreation(session,{origin,spec,text}){
   // Keep only draft provenance. This receipt never supplies a writable row.
   if(text&&!roster.some(row=>row.session===session))
     unlistedCreations.set(session,{session,engine:spec.harness,title:"新任务",after:activityRead});
-  // A first ACP connection can supply negotiated options that were
-  // unavailable to the editor. Refresh only the next form.
-  if(spec?.harness==="antigravity")invalidateTaskCatalog();
+  // The next form checks the ACP revision via scope. Older hosts lack
+  // that signal, so they still need full discovery after a new connection.
+  if(spec?.harness==="antigravity"&&!catalog?.acp_revision)invalidateTaskCatalog();
   if(origin)consumeCommandDraft(origin.session,origin.draft);
 }
 // Local commands never enter a turn, including steering and redirection.
@@ -4282,11 +4328,10 @@ function desktopSettings(event){
   const devicesButton=entry("devices","已配对设备","devices",phoneAccess.devices);
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{
     const id=version;
-    // The task list is independent of the installation scan. Only the
-    // full catalog must wait for that scan to invalidate the old options.
-    const catalogRefresh=checkingInstallations?
-      checkingInstallations.catch(()=>{}).then(()=>loadCatalog()):loadCatalog();
-    try{await Promise.all([refresh(),sidebar?.load(),catalogRefresh]);}
+    // A roster refresh does not need a CLI scan. Revalidate options on
+    // the next new task and retry any missing list in the current editor.
+    invalidateTaskCatalog();
+    try{await reloadTaskLists();}
     catch(err){
       if(connectionInterrupted(err))refreshButton.dataset.interrupted=failure(err);
       throw err;
@@ -4352,6 +4397,7 @@ function landing(error=""){
   tour.stop();
   pairingRequest=null;
   if(mobile)phone.cancel();
+  retireReaders();
   messageFiles.reset();++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;awaitingSettings=null;liveSettings=null;catalogModel="";historyModels=null;modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
@@ -4669,6 +4715,7 @@ async function boot(){
 // A route change and a return from the background both supersede old reads.
 // Never restart a command or auto-send a first draft on this path.
 function restartObservations(foreground=false){
+  retireReaders();
   ++observationRevision;refreshing=false;observing=null;checkingWriter=null;scopeRequest=null;
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
@@ -4970,8 +5017,8 @@ async function readCatalog(pending){
   else if(latest.workspace&&latest.write&&!latest.harnesses)throw Error("STALE_GRANT");
   return latest;
 }
-async function projectCatalog(project){
-  const result=await rpc("catalog",{project});
+async function projectCatalog(project,signal){
+  const result=await rpc("catalog",{project},signal);
   if(!catalog||grantKey(result)!==grantKey(catalog))throw Error("STALE_GRANT");
   if(result.model_project!==project||!Array.isArray(result.harnesses?.codex))throw Error("BAD_FIELD");
   return result;
@@ -5017,9 +5064,9 @@ function projectField(data,preferred,manual=false){
     // A listed destination or the original failed draft can be reopened.
     changed:saved=>!control.value&&other.value.trim()&&other.value!==saved&&!paths.includes(other.value),
     watch(update){
-      control.addEventListener("change",()=>update());
+      control.addEventListener("change",()=>update({settle:true}));
       let editing=false;
-      other.oninput=()=>{editing=true;update(true);};
+      other.oninput=()=>{editing=true;update({editing:true});};
       // Editing back to the original path suppresses the change event,
       // even though the in-flight model read was invalidated by input.
       other.onchange=()=>{editing=false;update();};
@@ -5219,7 +5266,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Discovery can succeed with an empty Codex list. An empty ACP
       // catalog before the first connection is normal.
       const empty=h.value==="codex"&&m.disabled;
-      const retry=issue||empty||unavailable||rejected||info&&!info.selected;
+      const retry=issue||empty||unavailable||rejected||probeError===projectError||info&&!info.selected;
       installHint.replaceChildren();
       if(issue||info&&!info.selected)section.open=true;
       const explain=info&&(!info.selected||info.platform!=="unix");
@@ -5247,7 +5294,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           if(!invalid)$("dialogError").textContent="";
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
-            if(byProject)return await syncModels(false,true);
+            if(byProject)return await syncModels({force:true});
             form.disabled=true;
             invalidateTaskCatalog();
             const latest=await loadCatalog();
@@ -5297,7 +5344,16 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     // Project probes belong to this form. Never install a target project's
     // options as the computer's defaults or reuse the previous path's models.
-    async function syncModels(editing=false,force=false){
+    const probes=new Map();
+    function probeProject(path,force){
+      const key=json([path,connection,grantKey(catalog)]);
+      if(!force&&probes.has(key))return probes.get(key);
+      const pending=projectCatalog(path).finally(()=>{
+        if(probes.get(key)===pending)probes.delete(key);
+      });
+      probes.set(key,pending);return pending;
+    }
+    async function syncModels({editing=false,force=false,settle=false}={}){
       const request=++read,saved=preferred();
       resumeRead=null;
       options=data.harnesses;probe=probeError="";
@@ -5317,15 +5373,23 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           probeError="电脑端暂不支持按项目读取模型，可使用引擎默认值。";
           return setModels(saved);
         }
-        const retry=()=>syncModels(false,force);
+        const retry=()=>syncModels({force});
         if(!online){resumeRead=retry;probe="offline";return setModels({});}
         probe="loading";setModels({});
         const started=connection;
         const generation=cycle;
         const active=()=>request===read&&generation===cycle&&open();
         try{
-          const result=await projectCatalog(path);
+          // Native selects commit every arrow key. Clear the prior choices
+          // immediately but launch only for the destination that settles.
+          if(settle){
+            await delay(120);
+            if(!active()||form.disabled)return;
+            if(!online||started!==connection)return retry();
+          }
+          const result=await probeProject(path,force);
           if(!active())return;
+          if(started!==connection)return retry();
           scoped=result;
           if(invalid===projectInput()&&$("dialogError").textContent===projectError){
             markInvalid(null);$("dialogError").textContent="";
@@ -5362,10 +5426,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       setModels(saved);
     }
     h.onchange=()=>syncModels();
-    project?.watch?.(editing=>{
+    project?.watch?.(change=>{
       // Clear transient errors. Refused options still belong to the old project.
       modelErrors.delete("codex");
-      syncModels(editing);
+      syncModels(change);
     });
     m.onchange=()=>{efforts(e,options[h.value],m.value);chosen();};e.onchange=chosen;
     const choice=el("span",null,"harnessChoice");
@@ -5398,6 +5462,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(code==="PROJECT_UNAVAILABLE"&&projectInput()){
         markInvalid(projectInput());
         $("dialogError").textContent=projectError;
+        if(differentProject()){
+          scoped=null;probeError=projectError;
+          showAvailability();
+        }
         return true;
       }
       if(code?.startsWith("HARNESS_")&&errors[code]){
@@ -5501,6 +5569,12 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const text=taskText(prompt.value),path=project?.value();
       if(!settings&&validate(text,path)){invalid?.focus();return;}
       const restore=holdFocus();
+      // Submitting with the engine default retires any pending project
+      // probe. A late catalog must not hide the actual creation error.
+      if(probe){
+        ++read;probes.clear();resumeRead=null;probe="";
+        installHint.hidden=true;
+      }
       let retry;
       form.disabled=true;
       report.replaceChildren();
@@ -5790,9 +5864,11 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
         drawer.restoring=null;
       }
       if(selector)return restoreTaskControl(body,$("dialogTitle"),selector,mobile&&!!visit);
-      if(!visit&&!body.scrollTop&&!body.contains(document.activeElement)){
-        if(position)restoreRail(body,position);
-        else body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
+      if(!visit&&!body.scrollTop){
+        const active=document.activeElement;
+        const sticky=active===search&&getComputedStyle(search.parentElement).position==="sticky";
+        if(position&&(!body.contains(active)||sticky))restoreRail(body,position);
+        else if(!body.contains(active))body.querySelector(".entry.selected")?.scrollIntoView({block:"nearest"});
       }
     });
     if(mobile&&!local)restoreDrawer(visit,search,true);
@@ -5873,6 +5949,16 @@ const aliasVersions=new WeakMap();
 function historyPanels(){
   const dialog=$("modal").open&&$("dialogBody").querySelector(".historyPanel");
   return [sidebar,dialog?.panel].filter(Boolean);
+}
+async function reloadTaskLists(){
+  const panels=historyPanels();
+  // A fresh recent page already feeds the desktop activity index. Avoid
+  // scheduling the same read again from the simultaneous roster refresh.
+  if(panels.some(panel=>{
+    const {query,project,sort}=panel.filter();
+    return !query.trim()&&!project&&sort==="recent";
+  }))nextActivity=Date.now()+activityInterval;
+  await Promise.all([refresh(),...panels.map(panel=>panel.load())]);
 }
 // Measure before either section changes. The visible history panel paints
 // both lists with one set of title markers and one reading anchor.
@@ -5987,8 +6073,12 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   const highlight=()=>{
     // A selected task beyond this page is temporary. Retire its row and
     // disambiguation labels together when the user selects another task.
-    if(supplemental&&supplemental!==(current?.session||pages.local?.row.session))return drawRows();
-    for(const b of list.querySelectorAll(".log"))highlightTask(b,b.dataset.session===(current?.session||pages.local?.row.session));
+    const id=current?.session||pages.local?.row.session;
+    if(supplemental&&supplemental!==id)return drawRows();
+    const previous=list.querySelector(".log.selected");
+    const next=id&&list.querySelector('.log[data-session="'+CSS.escape(id)+'"]');
+    if(previous&&previous!==next)highlightTask(previous,false);
+    if(next)highlightTask(next,true);
   };
   function group(row,binding){
     if(groupBy==="project")return binding.project;
@@ -6244,7 +6334,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     // Clearing a search that never reached the host restores the full
     // visible range. A newer first-page poll cannot replace those pages.
     if(!offset&&filterSource&&!filter.query&&!filter.project&&filter.sort===groupBy)
-      depth=Math.max(depth,rows.length);
+      depth=Math.max(depth,filterSource.depth);
     // Rebuilding from scratch must include the page the reader asked for.
     requestedDepth=offset?offset+1:depth;
     firstRead=atTop()&&!offset&&depth<=60&&!filter.query&&!filter.project&&filter.sort==="recent"?read:0;
@@ -6322,16 +6412,21 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     pendingKeys=new Set(Array.from((compact?pane:root).querySelectorAll(".entry[data-thread]"),b=>b.dataset.thread));
     // Include the visible selection from beyond page one in the same
     // provisional results. Activity updates must not mutate the open task.
-    const extra=list.querySelector(".entry.selected:not(.log)")?.task;
+    const extra=list.querySelector(".entry.selected")?.task;
     // While a query is delayed or offline, filter the last confirmed page
     // each time. Filtering the previous subset would make backspace lossy.
-    filterSource??=extra&&extra===current&&extra.state==="history"?[{...extra},...rows]:rows;
-    rows=filterSource.filter(r=>matches(r,false));
+    if(!filterSource){
+      const include=extra&&extra===current&&extra.state==="history"&&!rows.some(r=>r.session===extra.session);
+      filterSource={depth:rows.length,rows:include?[{...extra},...rows]:rows};
+    }
+    rows=filterSource.rows.filter(r=>matches(r,false));
     next=null;total=null;loading=true;loadError="";firstRead=0;count.textContent="…";
     paint(false);
     if(opening&&previewAllowed)preview();
     // A new search starts on page one even when the original drawer was deep.
-    if(debounce)timer=setTimeout(()=>load(0,0),220);
+    // Deleting the query restores the full list immediately. Keep the
+    // longer debounce on the phone, where a lookup can cross two networks.
+    if(debounce&&q.value.trim())timer=setTimeout(()=>load(0,0),mobile?220:90);
     else load(0,0);
   }
   q.oninput=()=>reset(true);
@@ -6400,6 +6495,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
 // cursor avoids downloading the visible window until the source changes.
+const activityInterval=16000;
 let nextActivity=0,observing,activityRead=0,appliedActivity=0;
 let historyRevision=0;
 function historyReadGuard(){
@@ -6408,13 +6504,22 @@ function historyReadGuard(){
   return ()=>id!==version||revision!==observationRevision||connection!==historyRevision||
     generation!==cycle||client!==agentClient;
 }
+// The desktop ships with its host. Don't change mobile cache windows,
+// live bindings or the larger automatic gap repair and file lookups.
+function logWindow(row){
+  return !mobile&&["codex","claude"].includes(row.engine)?{tail_messages:16}:{};
+}
+function readingPage(row,before){
+  const size=row.state==="history"?logWindow(row):{};
+  return rpc("transcript",{session:row.session,before,...size},viewSignal());
+}
 // A confirmed scope change can overtake a first read or a manual retry.
 // Re-read only while still viewing that task. Never retry a write here.
-async function readTranscript(session,stale){
+async function readTranscript(row,stale){
   for(;;){
     const permission=watchScopeRevision;
     try{
-      const page=await rpc("transcript",{session});
+      const page=await readingPage(row);
       if(permission===watchScopeRevision||stale())return page;
     }catch(err){
       if(permission===watchScopeRevision||stale())throw err;
@@ -6456,7 +6561,7 @@ $("retryWriter").onclick=async()=>{
     if(!await refresh({writerCheck:true})||stale())return;
     if(row.state==="history"){
       observed=snapshot;
-      const page=await readTranscript(row.session,stale);
+      const page=await readTranscript(row,stale);
       if(stale()||!online||snapshot!==observed)return;
       watchError="";recovered("watch");snapshot=page;
       observeDesktop(row,page);historyOptions(row,page);draw(page);
@@ -6622,7 +6727,7 @@ async function refreshDesktop(){
   let page,observed;
   try{
     if(Date.now()>=nextActivity){
-      nextActivity=Date.now()+16000;
+      nextActivity=Date.now()+activityInterval;
       const read=++activityRead,seen=historyTitleRead();
       page=await rpc("library",{sort:"recent",offset:0});
       if(outdated()||!online||!page.desktop_active)return;
@@ -6644,7 +6749,7 @@ async function refreshDesktop(){
     const newerReply=row.reply_at>(snapshot.reply_at||0);
     if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page)return;
     observing=id;observed=snapshot;
-    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation});
+    const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation,...logWindow(row)},viewSignal());
     if(outdated()||snapshot!==observed||!change.snapshot)return;
     watchError="";recovered("watch");snapshot=change.snapshot;
     observeDesktop(row,snapshot);
@@ -6716,7 +6821,7 @@ async function recoverHistoryDraft(row){
   }
   if(!valid())return;
   let change;
-  try{change=await rpc("watch",{session:source,since:history.since});}
+  try{change=await rpc("watch",{session:source,since:history.since,...logWindow(row)});}
   catch{return;} // Leave the original draft with its log if verification failed.
   if(!valid())return;
   const {snapshot:page,cursor}=change;
@@ -6765,7 +6870,7 @@ async function openTask(row,{keepDialog=false}={}){
 async function readHistory(){
   const stale=historyReadGuard();
   let page;
-  try{page=await readTranscript(current.session,stale);}
+  try{page=await readTranscript(current,stale);}
   catch(err){
     if(stale())return;
     if(mobile&&err.message==="DENIED"){
@@ -6866,7 +6971,7 @@ async function setPin(row,pinned){
       current.pinned=confirmed;
       recovered("pin:"+confirmed);
     }
-    await Promise.all([refresh(),sidebar?.load(),drawer?.panel?.load()]);
+    await reloadTaskLists();
     if(generation===cycle&&matches(current)&&current.pinned===pinned){
       if(pinned&&sidebar)$("sessionPane").scrollTop=0;
       flash(pinned?"已置顶":"已取消置顶");
@@ -6875,7 +6980,7 @@ async function setPin(row,pinned){
     if(generation!==cycle||!matches(current))return;
     if(!missingReceipt(e))throw e;
     banner("暂时无法确认置顶状态，请重新打开或刷新任务列表核对。","pin:"+pinned);
-  }finally{pinning.delete(key);}
+  }finally{pinning.delete(key);pickers.check();}
 }
 // A rejected first send can leave the log selected with a new, idle binding.
 function disconnectTarget(row){
@@ -6946,7 +7051,8 @@ function titleError(value){
 }
 // Changes here invalidate the open picker, including a guided visit.
 function commandMenuState(){
-  return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned]);
+  return json([online,sessionReady()&&closing!==current?.session,!!snapshot?.active_turn,current?.actions,!!current?.pinned,
+    current&&pinning.has(pinKey(current.session))]);
 }
 const controlCommands={
   observe:["接收审批与提问","在这里回答已有 Codex 终端转来的审批与提问。电脑仍可回答，不会自动批准。停止接收、终端断开或授权失效后结束。"],

@@ -387,6 +387,18 @@ async def workspace(b,root,session,other,peer,remote):
     # Place the tool result on the 96th row. Its call must stay with it across the page edge.
     tail=log("response_item",type="message",role="user",content=[{"text":"tail"}])
     path.write_text(data+tail*95)
+    # A smaller first paint is the same history, with the same positions.
+    normal=await remote("transcript",key)
+    compact=await remote("transcript",key,"--tail-messages","16")
+    previous=await remote("transcript",key,"--before",str(compact["before"]))
+    assert len(compact["events"])==16
+    assert previous["events"]+compact["events"]==normal["events"]
+    older=await remote("transcript",key,"--before",str(compact["before"]),"--tail-messages","16")
+    assert older["events"]==previous["events"][-16:]
+    same=await remote("watch",key,"--since",compact["observation"],"--tail-messages","16")
+    assert "snapshot" not in same
+    full_page=await remote("watch",key,"--since",compact["observation"])
+    assert full_page["snapshot"]["events"]==normal["events"]
     raw=(await remote("tool-detail",key,tool_id,"--raw"))["text"]
     assert '"arguments"' in raw and '"output"' in raw
     # A page cut must not strand the interruption away from the call.

@@ -270,6 +270,9 @@ const messageFiles=(()=>{
         const f=ref(s);
         if(f){node.append(link(record(f,true),s));return;}
       }
+      // Bare names are handled above. Every path below needs a directory
+      // separator and an extension. Avoid compiling the Unicode matcher for prose.
+      if(!s.includes(".")||!/[\\/]/.test(s)){if(s)node.append(s);return;}
       let pos=0;
       for(const match of s.matchAll(paths)){
         if(!match[1])continue; // Do not reinterpret part of a URL.

@@ -379,6 +379,7 @@ async fn compressed_history() -> Result<()> {
         session: session.to_owned(),
         before: None,
         event_base: None,
+        tail_messages: None,
     };
     let added = json!({"type":"response_item","payload":{"type":"message","role":"user",
         "content":[{"type":"input_text","text":"native continuation"}]}});
@@ -428,6 +429,7 @@ async fn compressed_history() -> Result<()> {
         session: entries[&child].key.clone(),
         since: restored["observation"].as_str().map(str::to_string),
         event_base: None,
+        tail_messages: None,
     };
     let heartbeat = library
         .run(&cfg, &watch, None, true, Pins::default())
@@ -438,6 +440,7 @@ async fn compressed_history() -> Result<()> {
         session: entries[&child].key.clone(),
         since: Some(restored["observation"].as_str().unwrap().to_owned()),
         event_base: None,
+        tail_messages: None,
         settled: false,
     };
     assert!(
@@ -464,6 +467,7 @@ async fn compressed_history() -> Result<()> {
         session: key.clone(),
         since: None,
         event_base: None,
+        tail_messages: None,
         settled: false,
     };
     let current = library
@@ -594,6 +598,7 @@ async fn compressed_history() -> Result<()> {
                 session: key.clone(),
                 since: Some(initial["observation"].as_str().unwrap().to_owned()),
                 event_base: None,
+                tail_messages: None,
                 settled: false,
             };
             let full = format!("{small}{added}\n");

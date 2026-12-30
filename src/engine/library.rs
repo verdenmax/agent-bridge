@@ -24,6 +24,7 @@ struct Entry {
     base: Option<Arc<rollout::Bookmark>>,
     path: PathBuf,
     version: Stamp,
+    scanned_recent: bool,
     prefix: Arc<rollout::Prefix>,
 }
 impl Entry {
@@ -71,6 +72,7 @@ impl std::ops::Deref for Entry {
 }
 #[derive(Clone)]
 struct Summary {
+    reference: String,
     key: String,
     native: String,
     subagent: bool,
@@ -129,6 +131,7 @@ impl Summary {
         Self {
             key: row.key.clone(),
             native: row.id.clone(),
+            reference: binding("ref", "antigravity", &row.id),
             engine: "antigravity",
             project: row.project.to_string_lossy().into_owned(),
             title: row.title.clone(),
@@ -159,7 +162,7 @@ impl Summary {
         let local = Path::new(&self.project) == cfg.project;
         let mut row = json!({
             "engine": self.engine, "project": self.project, "session": self.key,
-            "thread_ref": binding("ref", self.engine, &self.native), "title": self.title(),
+            "thread_ref": self.reference, "title": self.title(),
             "desktop_running": self.desktop_running(), "subagent": self.subagent,
             "updated": self.stamp, "state": "history", "actions": ["transcript"],
             "can_fork": self.forkable(cfg, machine, writable),
@@ -194,7 +197,7 @@ impl Summary {
     }
 
     fn pin(&self) -> PinIdentity {
-        PinIdentity::new(&self.project, &binding("ref", self.engine, &self.native))
+        PinIdentity::new(&self.project, &self.reference)
     }
     fn reply(&self, view: &mut Value) {
         if let Some(reply) = self.turn.receipt() {
@@ -245,11 +248,22 @@ fn claude_turn(mut file: File, size: u64, native: &str) -> Result<ObservedTurn> 
     reader.read_to_end(&mut tail)?;
     Ok(claude_completion(&tail, size, native).map_or(ObservedTurn::Unknown, |(_, turn)| turn))
 }
+// Keep byte offsets exact, including the terminator and an incomplete final
+// record. Long tool results need a byte search, not a predicate per byte.
+fn newest_lines(mut bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let last = bytes.len().checked_sub(1)?;
+        let start = memchr::memrchr(b'\n', &bytes[..last]).map_or(0, |i| i + 1);
+        let (rest, line) = bytes.split_at(start);
+        bytes = rest;
+        Some(line)
+    })
+}
 // An end_turn attests to the prefix ending on its own complete line,
 // never to later partial output, metadata, or another thread's turn.
 fn claude_completion(tail: &[u8], size: u64, native: &str) -> Option<(u64, ObservedTurn)> {
     let mut cursor = size;
-    for line in tail.split_inclusive(|b| *b == b'\n').rev() {
+    for line in newest_lines(tail) {
         let end = cursor;
         cursor -= line.len() as u64;
         if !line.ends_with(b"\n") {
@@ -294,6 +308,16 @@ fn observed_turn(
     // bounded chunks and overlap only the split line at the boundary.
     let mut end = size;
     let mut latest = ObservedTurn::Unknown;
+    // Most completed turns end in the last few KiB. A miss must still use
+    // the original full scan budget (including its split-line handling).
+    if fresh && end - floor > 64 * 1024 {
+        let mut tail = Vec::new();
+        file.append(end - 64 * 1024, end, &mut tail)?;
+        if scan_lifecycle(&tail, false, since, &mut latest) {
+            return Ok(latest);
+        }
+        latest = ObservedTurn::Unknown;
+    }
     for _ in 0..LIFECYCLE_BLOCKS {
         let start = end.saturating_sub(block).max(floor);
         let mut tail = Vec::new();
@@ -328,19 +352,19 @@ fn scan_lifecycle(
             .position(|b| *b == b'\n')
             .map_or(tail.len(), |i| i + 1)
     };
-    let lines = tail[offset..].split_inclusive(|b| *b == b'\n');
-    for line in lines.rev() {
+    for line in newest_lines(&tail[offset..]) {
         if !line.ends_with(b"\n") {
+            continue;
+        }
+        // Check the enclosing record before validating large tool payloads.
+        if memchr::memmem::find(line, b"event_msg").is_none()
+            && memchr::memmem::find(line, br"\u").is_none()
+        {
             continue;
         }
         let Ok(text) = std::str::from_utf8(line) else {
             continue;
         };
-        // Most bytes belong to tool output and attachments. Filter their
-        // enclosing record once before matching individual turn markers.
-        if !text.contains("event_msg") && !text.contains("\\u") {
-            continue;
-        }
         if ![
             "task_started",
             "turn_started",
@@ -418,7 +442,7 @@ fn discover(dir: &Path, level: u8, codex: bool, paths: &mut Vec<PathBuf>) {
 enum Scan<'a> {
     Discover { warm: bool },
     Latest,
-    Older(&'a Entry),
+    Page { entry: &'a Entry, older: bool },
 }
 
 fn indexed(
@@ -598,15 +622,17 @@ fn indexed(
     let archived =
         engine == "codex" && active_root.is_some_and(|dir| dir.ends_with("archived_sessions"));
     let fresh = recent(stamp);
-    let check_reply = matches!(scan, Scan::Latest | Scan::Discover { warm: true });
+    let latest = matches!(scan, Scan::Latest | Scan::Page { older: false, .. });
+    let check_reply = latest || matches!(scan, Scan::Discover { warm: true });
     // A copied cold log can have a recent mtime. Don't traverse its full
     // stream at startup. Codex always appends to the plain sibling.
     let scan_tail = if compressed {
-        fresh && matches!(scan, Scan::Latest)
+        fresh && latest
     } else {
         fresh || subagent || check_reply
     };
-    let turn = if let Scan::Older(old) = scan
+    let turn = if let Scan::Page { entry: old, older } = scan
+        && (older || fresh && old.scanned_recent)
         && old.version == *m
         && actual == *m
     {
@@ -626,10 +652,12 @@ fn indexed(
         inherited,
         base,
         version: *m,
+        scanned_recent: fresh && !compressed && actual == *m,
         prefix: Default::default(),
         summary: Summary {
             turn,
             key,
+            reference: binding("ref", engine, &native),
             native,
             project,
             engine,
@@ -845,7 +873,7 @@ impl Origin {
             let mut observed = None;
             if end > next.end {
                 for _ in 0..12 {
-                    let mut page = read_since(&mut files, &entry, before, from)?;
+                    let mut page = read_since(&mut files, &entry, before, from, 96)?;
                     ensure!(page["resume_error"].is_null(), "CORRUPT_HISTORY");
                     if observed.is_none() && page["engine_settings"]["model"].is_string() {
                         observed = Some(page["engine_settings"].take());
@@ -1280,9 +1308,7 @@ impl Library {
         }
         let data = self.entries(cfg, true).await.ok()?;
         let mut matches = data.values().filter(|e| {
-            !e.subagent
-                && Path::new(&e.project) == project
-                && binding("ref", e.engine, &e.native) == reference
+            !e.subagent && Path::new(&e.project) == project && e.reference == reference
         });
         let entry = matches.next()?;
         if matches.next().is_some() {
@@ -1383,9 +1409,7 @@ impl Library {
     ) -> Result<Origin> {
         let source = self
             .matching(cfg, Some("STALE_BINDING"), |e| match source_ref {
-                Some(reference) => {
-                    e.engine == engine && binding("ref", e.engine, &e.native) == reference
-                }
+                Some(reference) => e.engine == engine && e.reference == reference,
                 None => e.key == key,
             })
             .await?;
@@ -1534,8 +1558,12 @@ impl Library {
                 let data = self.entries(cfg, false).await?;
                 let parents = data
                     .values()
-                    .filter(|e| allowed(e) && e.engine == "codex")
-                    .map(|e| (binding("ref", e.engine, &e.native), e.project.as_str()))
+                    .filter(|e| {
+                        e.engine == "codex"
+                            && parent.as_ref().is_none_or(|key| key == &e.reference)
+                            && allowed(e)
+                    })
+                    .map(|e| (e.reference.as_str(), e.project.as_str()))
                     .collect::<BTreeSet<_>>();
                 let saved = if parent.is_none() {
                     self.saved_rows(cfg, false).await.unwrap_or_default()
@@ -1559,12 +1587,12 @@ impl Library {
                     .filter(|e| match parent {
                         Some(key) => {
                             e.parent.as_ref() == Some(key)
-                                && parents.contains(&(key.clone(), e.project.as_str()))
+                                && parents.contains(&(key.as_str(), e.project.as_str()))
                         }
                         None => {
                             !q.is_empty()
                                 || !e.parent.as_ref().is_some_and(|key| {
-                                    parents.contains(&(key.clone(), e.project.as_str()))
+                                    parents.contains(&(key.as_str(), e.project.as_str()))
                                 })
                         }
                     })
@@ -1704,11 +1732,20 @@ impl Library {
                     .clone();
                 ensure!(allowed(&entry), "DENIED");
                 let (entry, data) = self.selected(cfg, data, &entry).await?;
-                let (before, watch) = match op {
-                    Op::Transcript { before, .. } => (*before, None),
-                    Op::Watch { since, .. } => (None, Some(since.clone())),
+                let (before, watch, messages) = match op {
+                    Op::Transcript {
+                        before,
+                        tail_messages,
+                        ..
+                    } => (*before, None, *tail_messages),
+                    Op::Watch {
+                        since,
+                        tail_messages,
+                        ..
+                    } => (None, Some(since.clone()), *tail_messages),
                     _ => unreachable!(),
                 };
+                let messages = usize::from(messages.unwrap_or(96));
                 let cfg = cfg.clone();
                 tokio::task::spawn_blocking(move || {
                     let stamp = file_stamp(&checked(&entry.path).context("UNAVAILABLE")?)?;
@@ -1726,7 +1763,7 @@ impl Library {
                     // may appear or disappear without touching this log.
                     let readiness = check_source(&entry, &data).err().map(|err| err.to_string());
                     let cursor = digest(format!(
-                        "{}:{}:{}:{}:{}:{writer_busy}:{}:{}:{}:{readiness:?}",
+                        "{}:{}:{}:{}:{}:{writer_busy}:{}:{}:{}:{readiness:?}:{messages}",
                         entry.key,
                         stamp.len,
                         stamp.changed.0,
@@ -1745,12 +1782,12 @@ impl Library {
                     // Read current settings first. Decoding the latest images
                     // after an older page can evict the very files it advertises.
                     let mut files = history_files(&entry, &data)?;
-                    let mut page = read_window(&mut files, &entry, None)?;
+                    let mut page = read_since(&mut files, &entry, None, 0, messages)?;
                     if before.is_some() {
                         let settings = page["engine_settings"].take();
                         let resume_error = page["resume_error"].take();
                         drop(page);
-                        page = read_window(&mut files, &entry, before)?;
+                        page = read_since(&mut files, &entry, before, 0, messages)?;
                         page["engine_settings"] = settings;
                         page["resume_error"] = resume_error;
                     }
@@ -1818,20 +1855,25 @@ fn check_record(entry: &Entry, entries: &Entries) -> Result<()> {
     verify_project(entry)
 }
 fn verify_identity(entry: &Entry) -> Result<Entry> {
-    verify_page(entry, None)
+    verify_indexed(entry, Scan::Latest)
 }
 fn verify_page(entry: &Entry, before: Option<u64>) -> Result<Entry> {
-    // Always reread identity and project. Only older pages may reuse the
-    // lifecycle scan, and only when both file stamps still match the index.
+    verify_indexed(
+        entry,
+        Scan::Page {
+            entry,
+            older: before.is_some(),
+        },
+    )
+}
+// Reread identity and project on every path. A read-only page can reuse
+// activity from a matching index generation. Resume and fork never do.
+fn verify_indexed(entry: &Entry, scan: Scan<'_>) -> Result<Entry> {
     let mut fresh = indexed(
         entry.path.clone(),
         entry.engine,
         &path_stamp(&entry.path).context("CORRUPT_HISTORY")?,
-        if before.is_some() {
-            Scan::Older(entry)
-        } else {
-            Scan::Latest
-        },
+        scan,
     )
     .and_then(|e| e.context("INTERNAL_THREAD"))
     .map_err(|_| anyhow::anyhow!("CORRUPT_HISTORY"))?;
@@ -2103,13 +2145,14 @@ impl ArchiveCalls {
 }
 
 fn read_window(files: &mut [HistoryFile], entry: &Entry, before: Option<u64>) -> Result<Value> {
-    read_since(files, entry, before, 0)
+    read_since(files, entry, before, 0, 96)
 }
 fn read_since(
     files: &mut [HistoryFile],
     entry: &Entry,
     before: Option<u64>,
     after: u64,
+    max_messages: usize,
 ) -> Result<Value> {
     let engine = entry.engine;
     let native = entry.native.as_str();
@@ -2165,6 +2208,7 @@ fn read_since(
     let mut cursor = end;
     let mut blocks: Vec<(u64, Vec<Value>)> = vec![];
     let mut count = 0;
+    let mut messages = 0;
     let mut calls = BTreeSet::new();
     let mut tools = ArchiveCalls::default();
     let mut tool_edge = None;
@@ -2174,7 +2218,7 @@ fn read_since(
     let mut settings = EngineSettings::default();
     let mut context_seen = false;
     let mut page_full = false;
-    for line in data.split_inclusive(|c| *c == b'\n').rev() {
+    for line in newest_lines(&data) {
         let next = scan - line.len() as u64;
         scan = next;
         if next == start && start > floor {
@@ -2244,7 +2288,16 @@ fn read_since(
             }
             added += 1;
         }
-        if count > 0 && count + added > 96 + tools.pairs.len() {
+        // A compact opening page bounds expensive prose layout without
+        // slicing tool runs into small pages or changing the 96-row ceiling.
+        let prose = rows
+            .iter()
+            .filter(|e| {
+                matches!(e["role"].as_str(), Some("assistant" | "user")) && e["kind"] != "tool"
+            })
+            .count();
+        if count > 0 && (count + added > 96 + tools.pairs.len() || messages + prose > max_messages)
+        {
             older_tool = rows.last().is_some_and(|row| row["kind"] == "tool");
             if before.is_some() || context_seen {
                 break;
@@ -2264,6 +2317,7 @@ fn read_since(
                 event["_media_scope"] = json!(source);
             }
         }
+        messages += prose;
         count += added;
         if !rows.is_empty() {
             if tools.results.is_empty() {

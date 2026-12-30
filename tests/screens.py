@@ -725,7 +725,8 @@ async def check_running_order(page):
 
 async def check_live_pages(pc,append):
     """Keep reading in place both before and after crossing a page boundary."""
-    reading=pc.get_by_text("History line 165",exact=True)
+    reading=pc.get_by_text("History line 206",exact=True)
+    await expect(pc.locator("#messages .bubble")).to_have_count(16)
     async def read_during_append(text):
         await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
         y=(await reading.bounding_box())["y"]
@@ -764,7 +765,13 @@ async def check_live_pages(pc,append):
     await earlier.press("Enter")
     await pc.wait_for_function("()=>document.getElementById('scroll').scrollTop>1000")
     await expect(pc.locator("#previous :focus")).to_be_in_viewport()
-    await scroll.evaluate("s=>s.scrollTop=0")
+    # Follow the server cursor until the short page at the beginning.
+    bubbles=scroll.locator(".bubble")
+    while await earlier.is_visible():
+        before=await bubbles.count()
+        assert before<219
+        await scroll.evaluate("s=>s.scrollTop=0")
+        await expect(bubbles).not_to_have_count(before)
     await expect(earlier).to_be_hidden()
     assert await scroll.locator(".bubble").all_text_contents()==[history_line(i) for i in range(219)]
 
@@ -778,11 +785,12 @@ async def check_live_pages(pc,append):
     assert picked and await pc.evaluate("getSelection().toString()")==picked
     await expect(pc.locator("#previous .messageMore").last).to_be_focused()
     await pc.evaluate("getSelection().removeAllRanges()")
-    # A suspended phone can miss a whole window of updates. The original
-    # reading position and the full sequence must both survive reconciliation.
-    await read_during_append([f"Burst {i}" for i in range(100)])
-    await expect(scroll.locator(".bubble")).to_have_count(320)
-    assert (await scroll.locator(".bubble").all_text_contents())[-100:]==[f"Burst {i}" for i in range(100)]
+    # A repair page may contain all or just part of the old live window.
+    # Neither shape may duplicate rows or displace the reader.
+    for start,stop in [(0,20),(20,120)]:
+        await read_during_append([f"Burst {i}" for i in range(start,stop)])
+        await expect(bubbles).to_have_count(220+stop)
+        assert (await bubbles.all_text_contents())[-stop:]==[f"Burst {i}" for i in range(stop)]
     size=pc.viewport_size
     for viewport in ({"width":510,"height":480},size):
         await pc.set_viewport_size(viewport)
@@ -918,7 +926,24 @@ async def check_project_models(b,link,browser):
         await expect(page.locator(".installHint")).to_contain_text("连接恢复")
         assert not requests
         await page.unroute("**/rpc",offline)
-        await page.evaluate("refresh({writerCheck:true})")
+        # Reopening the same project while its options are pending shares
+        # that read. A different harness must never install the Codex list.
+        started,release=asyncio.Event(),asyncio.Event()
+        async def hold_models(route):
+            body=route.request.post_data_json
+            if body["op"]=="catalog" and body.get("project")==str(other):
+                started.set()
+                await release.wait()
+            await route.continue_()
+        await page.route("**/rpc",hold_models)
+        try:
+            await page.evaluate("refresh({writerCheck:true})")
+            await asyncio.wait_for(started.wait(),6)
+            for harness in ("claude","codex"):
+                await page.locator("#harness").select_option(harness)
+        finally:
+            release.set()
+            await page.unroute_all(behavior="wait")
         await page.locator("#taskPicker").click()
         await page.locator('[data-model="gpt-5.7"]').click()
         await page.locator("#effortRange").press("End")
@@ -930,6 +955,21 @@ async def check_project_models(b,link,browser):
         await expect(model).to_have_value("gpt-5.7")
         await expect(page.locator("#taskEffort")).to_have_value("xhigh")
         assert requests==[{"op":"catalog","project":str(other)}]
+        # Losing the directory after model selection must allow an in-place
+        # recheck. No second create or implicit fallback to defaults.
+        hidden=other.rename(b.project/"temporarily-moved")
+        try:
+            await go.click()
+            await expect(project).to_have_attribute("aria-invalid","true")
+            await expect(go).to_be_disabled()
+        finally:
+            hidden.rename(other)
+        assert [r["op"] for r in requests]==["catalog","create"]
+        requests.clear()
+        await page.get_by_role("button",name="重新检测").click()
+        await expect(go).to_be_enabled()
+        await expect(model).to_have_value("gpt-5.7")
+        await expect(page.locator("#taskEffort")).to_have_value("xhigh")
         # A rejection must refresh the selected directory and preserve the
         # explicit choice until that model is advertised again.
         marker.unlink()
@@ -2799,6 +2839,17 @@ async def check_acp_history(b, link, browser):
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("replayed")
         assert not await b.call("list")
+        # Observe real foreground polling through a resume and task switch.
+        # The HTTP connection must be retired even if the host is still quiet.
+        await page.evaluate("""()=>{
+          const send=window.fetch;
+          window.polls={};
+          window.fetch=(url,options)=>{
+            const op=options?.body&&JSON.parse(options.body).op;
+            if(["watch","stream","models"].includes(op))polls[op]=options.signal;
+            return send(url,options);
+          };
+        }""")
         await page.locator("#text").fill("from-history")
         await page.locator("#send").click()
         await expect(page.locator("#messages")).to_contain_text("used a",timeout=11000)
@@ -2807,7 +2858,9 @@ async def check_acp_history(b, link, browser):
         # checked option still needs an explicit confirmation in that case.
         (root/"acp-startup").write_text("mode-drift-model")
         changed=(await b.call("new"))["session"]
+        await page.evaluate("window.priorPolls=[polls.watch,polls.stream,polls.models]")
         await page.locator(f'[data-session="{changed}"]:visible').first.click(timeout=10000)
+        assert await page.evaluate("priorPolls.every(signal=>signal?.aborted)")
         await page.locator("#text").fill("check permissions")
         await page.locator("#modelPicker").click()
         await page.locator('#choicePanel [data-model="b"]').click()
@@ -4018,7 +4071,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         }"""
         await pc.evaluate(change_grant)
         await pc.locator("#fileGrant").check()
-        await save_scope.click()
+        # The write conflicts. Losing the subsequent device read must not
+        # lose the conflict notice or the affected device on a manual retry.
+        async def interrupt_devices(route):
+            if route.request.post_data_json["op"]=="devices":return await route.abort()
+            await route.continue_()
+        await pc.route("**/rpc",interrupt_devices)
+        try:
+            await save_scope.click()
+            retry_devices=pc.locator("#dialogBody").get_by_text("重试",exact=True)
+            await expect(retry_devices).to_be_visible()
+        finally:
+            await pc.unroute("**/rpc",interrupt_devices)
+        await retry_devices.click()
+        await expect(pc.get_by_text("权限",exact=True)).to_be_focused()
         await expect(pc.locator("#dialogError")).to_contain_text("设备权限已更改")
         await pc.get_by_text("权限",exact=True).click()
         await expect(pc.locator("#fileGrant")).not_to_be_checked()
@@ -4189,6 +4255,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".steps")).to_have_count(1)
         assert await reader.evaluate("d=>d.clientWidth>=document.querySelector('#scroll').clientWidth-48")
         await reader.locator(".steps>summary").click()
+        # Opening the summary must not build every hidden command body.
+        await expect(reader.locator(".record .toolRecord")).to_have_count(0)
         await reader.locator(".record>summary").first.click()
         record=reader.get_by_text("查看工具记录",exact=True).first
         await record.press("Enter")
@@ -4685,7 +4753,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         events=[]
         async def startup(route):
             body=route.request.post_data_json
-            if body["op"] in ("models","send","status"):
+            if body["op"] in ("models","send","status") or body["op"]=="catalog" and not body.get("scope_only"):
                 events.append(body["op"])
             await route.continue_()
         await pc.locator("#new").click()
@@ -8868,12 +8936,24 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 event("session_meta",id=f"20000000-0000-4000-8000-{i:012d}",cwd=str(b.project))+
                 event("event_msg",type="user_message",message=title or f"分页任务 {i:02d}"))
         for i in range(1,63):task(i)
+        os.utime(folder/"page-1.jsonl",(1,1))  # Older than the initial page.
         first_page_task=folder/"page-20.jsonl"
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_started",turn_id="page-one"))
         await b.call("create","--resume","log-missing","--id","page-first")
-        await pc.locator("#sideOrder").select_option("title")
         search,more=pc.locator("#filter"),pc.locator("#recent .more")
+        # A selected result outside page one stays visible while retyping
+        # its name, including the local preview before the host answers.
+        await search.fill("分页任务 01")
+        await links.filter(has_text="分页任务 01").click()
+        await expect(pc.locator("#text")).to_be_enabled()
+        await search.fill("")
+        await expect(more).to_be_visible()
+        assert await search.evaluate("""q=>{
+          q.value="分页任务 01";q.dispatchEvent(new Event("input"));
+          return $("recent").querySelector(".log.selected")?.dataset.session===current.session;
+        }""")
+        await pc.locator("#sideOrder").select_option("title")
         await search.fill("分页任务")
         await expect(links).to_have_count(59)
         await expect(pc.locator("#roster .taskSpinner")).to_be_visible()

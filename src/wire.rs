@@ -258,6 +258,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         event_base: Option<String>,
+        /// Preferred number of messages per file-backed log page (1–96).
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tail_messages: Option<u8>,
     },
     /// Explicitly enable or disable workspace access for a paired device.
     Scope {
@@ -305,6 +309,10 @@ pub enum Op {
         #[arg(long)]
         #[serde(skip_serializing_if = "Option::is_none")]
         event_base: Option<String>,
+        /// Preferred number of messages in the latest file-backed log page (1–96).
+        #[arg(long)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tail_messages: Option<u8>,
     },
     Models {
         session: String,
@@ -659,6 +667,17 @@ impl Op {
                     .is_none_or(|s| s.is_empty() || identifier(s)),
                 "BAD_EFFORT"
             );
+        }
+        if let Self::Watch {
+            tail_messages: Some(n),
+            ..
+        }
+        | Self::Transcript {
+            tail_messages: Some(n),
+            ..
+        } = self
+        {
+            ensure!((1..=96).contains(n), "BAD_CURSOR");
         }
         if let Self::Watch {
             event_base: Some(base),

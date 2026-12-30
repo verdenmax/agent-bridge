@@ -61,6 +61,7 @@ dependencies = [
  "hyper-util",
  "iroh",
  "libc",
+ "memchr",
  "qrcode",
  "reqwest",
  "rusqlite",

@@ -487,7 +487,7 @@ function childView(row,listTop,source){
         if(missing())await readBranch(position);
         return;
       }
-      const page=await rpc("transcript",{session:row.session});
+      const page=await readingPage(row);
       if(!visible()||loading)return;
       refreshError?.remove();
       const events=page.events;
@@ -535,7 +535,7 @@ function childView(row,listTop,source){
     if(loading||!active())return;
     loading=true;more.setAttribute("aria-disabled","true");failed=false;
     try{
-      const page=position.pending??await rpc("transcript",{session:row.session,before:cursor});
+      const page=position.pending??await readingPage(row,cursor);
       position.pending=null;
       if(!active()){
         // Measure the prepended page only when its reader owns the viewport.
@@ -1317,7 +1317,7 @@ async function loadEarlier(){
   // already belong to the previous page even if its response is lost.
   state.paging=true;state.busy=true;state.failed=false;pageControl();
   try{
-    const page=await rpc("transcript",{session:current.session,before});
+    const page=await readingPage(current,before);
     if(pages!==state)return;
     if(page.before===before)throw Error("BAD_CURSOR");
     const scroll=$("scroll"), height=scroll.scrollHeight,top=scroll.scrollTop;
@@ -1468,14 +1468,18 @@ function bridgeGap(before,container){
       if(page.before===before)throw Error("BAD_CURSOR");
       const following=nearEnd(),scroll=$("scroll"),top=more.getBoundingClientRect().top;
       const below=top<scroll.getBoundingClientRect().top,height=scroll.scrollHeight;
-      const first=page.events[0],at=first?tail.findIndex(e=>e.position===first.position):-1;
+      // A recovery page can contain the entire smaller live window.
+      // Never prepend its older prefix over pages already being read.
+      const offset=tail[0]?.position==null?-1:page.events.findIndex(e=>e.position===tail[0].position);
+      const events=offset>0?page.events.slice(offset):page.events;
+      const first=events[0],at=first?tail.findIndex(e=>e.position===first.position):-1;
       const next=more.nextElementSibling||container.firstElementChild;
-      if(at>=0&&continuesPage(tail,at,page.events)){
+      if(at>=0&&continuesPage(tail,at,events)){
         // Filling a gap can split the tool group the user is still reading.
         const restore=following||below?null:transcriptAnchor(frozen);
         const interaction=readingInteraction(frozen);
         const head=frozenRows(tail.slice(0,at),page.before,frozen,prior);
-        const middle=frozenRows(page.events,before,frozen,prior);
+        const middle=frozenRows(events,before,frozen,prior);
         updateRows(frozen,[...head,...middle]);
         joinActivity(head.at(-1),middle[0]);
         joinActivity(frozen.previousElementSibling,frozen.firstElementChild);
@@ -1811,7 +1815,9 @@ function messageNodes(events,view,{thread=current,container=document.createDocum
   const settled=new Set(Array.from(container.querySelectorAll(".steps"),d=>d.dataset.id));
   const first=events.find(e=>e.role==="user"||e.role==="peer");
   if(thread===current&&first&&!previews.has(current.session)){
-    previews.set(current.session,first.text.trim().slice(0,44));renderList();
+    const title=taskTitle(current);
+    previews.set(current.session,first.text.trim().slice(0,44));
+    if(taskTitle(current)!==title)renderList();
   }
   for(let i=0;i<events.length;i++) {
     const e=events[i];
@@ -2714,8 +2720,16 @@ function toolCard(event,open,thread=current,previous){
   if(thread.offline)return phone.savedTool(event);
   if(mobile)return phone.tool(event,session,thread,previous);
   const box=previous||el("details",null,"record"),bar=box.firstElementChild||el("summary",null,"tool");
-  if(!previous){box.dataset.id=callKey(event);box.open=open;}
+  if(!previous){box.dataset.id=callKey(event);box.open=open;box.append(bar);}
   const description=describeTool(event);
+  syncToolStatus(box,event,description);
+  // History can contain a full page of folded calls. Materialize the
+  // authorized body on first expansion, then keep its selection and scroll.
+  if(thread.state==="history"&&!box.open&&box.childElementCount===1){
+    box.materializeTool=()=>toolCard(box.toolEvent,true,thread,box);
+    return box;
+  }
+  box.materializeTool=null;
   const parts=[bar];
   const files=messageFiles.tool(event,thread,box);
   if(files)parts.push(files);
@@ -2725,7 +2739,6 @@ function toolCard(event,open,thread=current,previous){
   if(event.record)parts.push(recordButton(box,session,box));
   else if(parts.length===1)parts.push(el("small","当前授权或引擎未提供详情。"));
   updateRows(box,parts);
-  syncToolStatus(box,event,description);
   return box;
 }
 function toolRecord(session,call,cursor,raw=false){

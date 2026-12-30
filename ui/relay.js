@@ -64,7 +64,20 @@ const relayUI=(()=>{
     if(m.used>=m.bytes*.8)node.append(el("p",m.used>=m.bytes?"转发已暂停，可用的直连仍可继续。":"已使用至少 80% 的转发额度。","problem"));
     return node;
   }
-  function usage(container,connected=true){
+  // Reopening settings during a slow network read can join that request
+  // only for the same verified desktop connection. Never cache its result.
+  let pendingUsage;
+  function readUsage(revision){
+    if(!revision)return rpc("relay_usage");
+    const key=json([cycle,observationRevision,rosterInterruptions,revision]);
+    if(pendingUsage?.key===key)return pendingUsage.promise;
+    const read=pendingUsage={key};
+    read.promise=rpc("relay_usage").finally(()=>{
+      if(pendingUsage===read)pendingUsage=null;
+    });
+    return read.promise;
+  }
+  function usage(container,connected=true,revision){
     const row=el("div");
     row.hidden=true;row.tabIndex=-1;
     row.setAttribute("aria-live","polite");
@@ -77,7 +90,7 @@ const relayUI=(()=>{
       if(prior)row.firstElementChild.replaceWith(note);
       else row.replaceChildren(note);
       try{
-        const member=await rpc("relay_usage");
+        const member=await readUsage(revision);
         if(active(note))row.replaceChildren(summary(member));
       }catch(e){
         if(!active(note))return;
@@ -143,6 +156,7 @@ const relayUI=(()=>{
   const readMode=()=>pendingMode||rpc("about");
   async function changeConnection(op,data){
     if(pendingMode)throw Error("请等待中继连接更新完成。");
+    pendingUsage=null;
     const write=rpc(op,data);
     pendingMode=write.catch(()=>{}).then(()=>rpc("about"));
     try{
@@ -180,7 +194,7 @@ const relayUI=(()=>{
       if(info.owner)panel.append(button("中继管理","primary wide",()=>members()));
       if(info.joined){
         panel.append(el("p","已加入 · "+info.address));
-        usage(panel);
+        usage(panel,true,info.revision);
         panel.append(button("配对手机","quiet wide",()=>phoneAccess.start(true,settings)),
           button("断开自建中继","quiet danger wide",()=>confirm("断开自建中继",
             "这台电脑将停止使用此中继。保留手机授权和原有配对，其他成员不受影响。",

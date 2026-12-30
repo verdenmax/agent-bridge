@@ -780,6 +780,7 @@ impl Host {
                 session,
                 before,
                 event_base,
+                ..
             } => Some((session.clone(), event_base.clone(), *before)),
             _ => None,
         };
@@ -985,6 +986,7 @@ impl Host {
                                 session: session.clone(),
                                 before: *before,
                                 event_base: None,
+                                tail_messages: None,
                             },
                             a.project(),
                             a.machine(),
@@ -1001,6 +1003,7 @@ impl Host {
                             session: session.clone(),
                             before: *before,
                             event_base: None,
+                            tail_messages: None,
                         },
                         "",
                     )
