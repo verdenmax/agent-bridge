@@ -6206,7 +6206,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 return await route.abort()
             await route.continue_()
         await pc.route("**/rpc",lose_first_read)
-        await links.first.click()
+        # The first selection keeps the welcome frame until the read settles.
+        await links.first.evaluate("""link=>{
+          link.click();
+          if(!document.querySelector("main").inert||!$("footer").hidden)
+            throw Error("published empty controls before the first page");
+        }""")
         # Resuming while the initial log page is in flight should start a
         # fresh read, without waiting for the suspended request to fail.
         try:

@@ -7909,7 +7909,7 @@ function stageTask(row,trigger,open){
       release();controller?.abort();
       if(!mobile)queueMicrotask(()=>{
         if(stale()||openingTask||document.hidden)return;
-        if(current?.state!=="history")observeSession(current);
+        if(current&&current.state!=="history")observeSession(current);
         retryMissingModels();
         refresh({afterMutation});
       });
@@ -7977,7 +7977,7 @@ async function openTask(row,{afterClose=false,trigger}={}){
     return readHistory(firstRead?.page);
   }
   // Never extend a pending write or the right to send on its source view.
-  if(trigger&&current&&current.session!==next.session&&snapshot&&online&&!document.hidden&&
+  if(trigger&&(!current||current.session!==next.session&&snapshot)&&online&&!document.hidden&&
      !pages.local&&!firstDraft&&!busy.size&&!closing)
     return stageTask(next,trigger,open);
   return open();
