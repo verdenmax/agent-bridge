@@ -11,6 +11,7 @@ function el(tag, text, cls) {
 }
 const shieldPath="M12 2l8 3v6q0 7-8 11-8-4-8-11V5z";
 const paths = {
+  filter:"M3 6h18M6 12h12M10 18h4",
   outline:"M4 6h.3M4 12h.3M4 18h.3M9 6h11M9 12h11M9 18h11",
   lastMessage:"M12 4v12m-5-5 5 5 5-5M5 20h14",
   keyboard:"M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8",
@@ -6445,7 +6446,6 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
     tools.hidden=false;
     const create=button("新建任务","primary",()=>taskDialog());
     const syncFiles=drawer.syncAccess;
-    tools.append(create);
     top.textContent=local?(computers.sealed()?"连接中断，正在核实权限。":"暂时连不上电脑，仅可阅读本机记录。"):
       data.machine?"":data.project;
     top.hidden=!top.textContent;
@@ -6454,7 +6454,12 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
       top.append(button("重试","quiet readRetry",()=>refresh({verifyScope:true})));
     }
     const scope=el("div",null,"taskScope");
-    scope.append(panel.filters,count);
+    if(mobile){
+      panel.inlineProject(tools);
+      create.prepend(icon("plus"));
+    }else scope.append(panel.filters);
+    tools.append(create);
+    scope.append(count);
     if(!mobile)top.after(files);
     offline.after(scope,list);
     drawer.syncAccess=()=>{
@@ -6733,6 +6738,22 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       pageButton("继续按历史名称查找",()=>movedAliases(next),true):null;
     paint(true);
   }
+  // Keep the native select and the same filter state in the sticky search row.
+  let projectLabel;
+  function inlineProject(tools){
+    projectLabel=el("span",null,"projectLabel");
+    projectLabel.setAttribute("aria-hidden","true");
+    filters.prepend(icon("filter"));
+    tools.append(filters,projectLabel);
+    syncProjectLabel();
+  }
+  function syncProjectLabel(){
+    if(!projectLabel)return;
+    const name=project.value?project.selectedOptions[0].label:"";
+    if(projectLabel.textContent===name)return;
+    projectLabel.textContent=name;
+    q.placeholder=name?"搜索会话":q.getAttribute("aria-label");
+  }
   let markers=new Map();
   function drawRows(){
     if(opening){
@@ -6752,6 +6773,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       project.value=paths.includes(value)?value:"";
     }
     if(project.title!==project.value)project.title=project.value;
+    syncProjectLabel();
     if(compact){header();}
     const leading=atTop()?topTasks({observed,matches:visible,pins}):[];
     const promoted=new Set(leading.map(threadKey));
@@ -7096,7 +7118,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     drawRows();
   }
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
-  const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,preview,
+  const panel={root,filters,inlineProject,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,preview,
     marker:session=>markers.get(session),project:()=>project.value,projects:()=>local?[]:projects};
   return panel;
 }

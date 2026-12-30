@@ -9036,14 +9036,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # The next visit must not join the superseded lookup either.
             await app.locator("#close").click()
             await app.locator("#switcher").click()
-            await expect(app.locator("#projectFilter")).to_be_visible()
+            project_filter=app.get_by_role("combobox",name="按项目筛选")
+            await project_filter.tap(trial=True)
+            assert await project_filter.evaluate("""node=>{
+              const field=document.querySelector(".drawerTools input").getBoundingClientRect();
+              const r=node.getBoundingClientRect();
+              return Math.abs(field.top-r.top)<1 && field.right<=r.left+1;
+            }""")
         finally:
             store.pop("grant_gate",None)
             release.set()
         # The host can reject an old index read at its final grant check.
         started,release=store["deny_filter"]=asyncio.Event(),asyncio.Event()
         try:
-            await app.locator("#projectFilter").select_option(other_project)
+            await project_filter.select_option(other_project)
             await asyncio.wait_for(started.wait(),5)
             await change_scope(True)
         finally:
@@ -9051,7 +9057,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await app.evaluate("refresh({writerCheck:true})")
         await expect(app.locator("#dialogBody .caption span")).to_have_text("1")
         await expect(app.locator("#dialogBody .log")).to_contain_text("Start 1")
-        await app.locator("#projectFilter").select_option("")
+        label=app.locator(".drawerTools .projectLabel")
+        await expect(label).to_have_text(other_label)
+        await project_filter.select_option("")
+        await expect(label).to_be_empty()
         await expect(app.locator("#dialogBody .log")).to_have_count(2)
         await capture(app,"phone-list")
         async def check_quota_layout(page):
@@ -9759,7 +9768,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(match).to_be_focused()
         # The sliding transform can round a 48px box down to 47.99998 mid-frame.
         await app.locator("#modal").evaluate("el=>Promise.allSettled(el.getAnimations().map(a=>a.finished))")
-        await touch_targets(app,".drawerTools input,.drawerTools button,#close,#drawerQuota,#disconnect")
+        await touch_targets(app,".drawerTools input,.drawerTools button,#projectFilter,#close,#drawerQuota,#disconnect")
         # A narrow split view may not have space for sticky search and a row.
         await app.set_viewport_size({"width":320,"height":96})
         await app.keyboard.press("/")
