@@ -1216,8 +1216,8 @@ function focusedFile(view){
   return ()=>{
     restore();
     // Showing a scrollbar may resize the reader before its scroll event.
-    const state=view===$("scroll")?pages:childReading;
-    if(state)rememberReading(view,state,atTail(view));
+    if(view===$("scroll"))trackTranscript();
+    else if(childReading)rememberReading(view,childReading,atTail(view));
   };
 }
 function reflowReader(view,state){
