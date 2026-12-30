@@ -122,11 +122,21 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     if(!press?.target||press.view!==$("scroll"))return;
     const restore=readingAnchor([press.target],press.view);
     if(!restore)return;
-    const held=press;
-    // A wheel or PageUp can move the reader without cancelling the pointer.
-    if(held.top!==undefined&&held.top!==held.view.scrollTop)held.follow=false;
+    const held=press,live=held.target.closest(".liveSteps");
+    // A tool opens in the reader. Following a long reply on release would
+    // immediately scroll it away. Also respect a wheel or PageUp during contact.
+    if(held.target.closest(".activityLog")||held.top!==undefined&&held.top!==held.view.scrollTop)held.follow=false;
     else if(follow&&held.follow!==false)held.follow=follow;
-    return ()=>{restore();held.top=held.view.scrollTop;};
+    return ()=>{
+      // A short transcript cannot scroll far enough to offset a new group title.
+      if(live?.matches(".steps")){
+        const title=live.firstElementChild;
+        title.hidden=true;
+        held.changes.push(()=>{title.hidden=false;});
+      }
+      restore();held.top=held.view.scrollTop;
+      if(live)rememberReading(held.view,pages,false);
+    };
   }
   document.addEventListener("pointerdown",e=>{
     if(!e.isPrimary)return;
