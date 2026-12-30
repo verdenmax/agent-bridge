@@ -986,6 +986,9 @@ async def check_lost_close(b,link,browser):
         await expect(page.locator("#text")).to_have_value("另一个任务")
         await page.locator(f'#roster [data-session="{session}"]').click()
         await expect(page.locator("#text")).to_have_value("按指定模型发送")
+        # Ensure the refusal, not the initial watch or model read, blocks Send.
+        await page.wait_for_function("""id=>current?.session===id&&sessionReady()&&!busy.has(id)&&
+            modelOptions.some(row=>row.id==="gpt-5.5")""",arg=session)
         await expect(page.locator("#model")).to_have_value("gpt-5.5")
         await expect(page.locator("#effort")).to_have_value("xhigh")
         await expect(page.locator("#send")).to_be_disabled()
