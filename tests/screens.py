@@ -4278,9 +4278,8 @@ async def check_initial_quota(page,link,delayed):
             await page.wait_for_function("()=>!catalogRequest&&!refreshing")
         await page.evaluate("refresh({writerCheck:true})")
         if delayed=="catalog":
-            assert not reads
-            # A regular refresh restores file access and the correct default
-            # without opening a task or repeating engine discovery.
+            # A regular poll may already have restored the scope. Either way
+            # we expect exactly one read for the correct default below.
             await page.evaluate("refresh()")
             await page.wait_for_function("()=>catalog?.project")
             await expect(page.locator("#pairScope")).to_have_value(await page.evaluate("catalog.project"))

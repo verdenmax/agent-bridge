@@ -921,6 +921,8 @@ const phoneAccess=(()=>{
       }
       if(error)return pairingError(error,q.machine,q.back);
       if(waiting){
+        // The form was frozen while the scope could finish loading.
+        if(catalog)projects(catalog);
         if(document.activeElement===document.body&&!document.hidden)confirm.focus({preventScroll:true});
         throw Error("电脑仍在等待确认，请核对数字和权限后再次确认。");
       }
@@ -942,7 +944,7 @@ const phoneAccess=(()=>{
     scope.showProjects=data=>{
       if(ticket===q&&!q.confirming&&inDialog(form))projects(data);
     };
-    if(pending)pending.catch(()=>catalog).then(scope.showProjects);
+    if(pending)pending.catch(()=>{if(!catalog)scope.showProjects();});
     form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
       el("div",code,"digits"),targetLabel,
       field("允许发送消息",write),field("允许停止或改方向",interrupt),
