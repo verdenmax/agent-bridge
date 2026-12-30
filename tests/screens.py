@@ -4360,6 +4360,7 @@ async def offline_history(b,link):
             await app.locator("#showSessions").click()
             await expect(app.get_by_role("button",name="离线历史",exact=True)).to_have_count(0)
             await expect(saved_task).to_contain_text(b.project.name)
+            await expect(saved_task).to_contain_text("可离线读")
             search=app.get_by_role("searchbox")
             await search.fill("没有这个会话")
             await expect(saved_task).to_have_count(0)
@@ -4950,6 +4951,7 @@ async def offline_history(b,link):
             await expect(reading).to_be_in_viewport()
             await expect(batch).to_have_count(121)
             assert await batch.evaluate_all("rows=>rows.every(b=>b.task.local&&!b.task.actions)")
+            await expect(batch.first).to_contain_text("仅标题")
             # Neither wait for the old ring nor start new reads while offline.
             before=offline_quota_reads
             await app.locator("#modal .quotaRing").click()
@@ -10651,6 +10653,20 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 event("event_msg",type="user_message",message=title or f"分页任务 {i:02d}"))
         for i in range(1,63):task(i)
         os.utime(folder/"page-1.jsonl",(1,1))  # Older than the initial page.
+        # Both logs beyond page one are already in the active group.
+        # Releasing them must make the real next page available again.
+        for i in (61,62):
+            with (folder/f"page-{i}.jsonl").open("a") as f:
+                f.write(event("event_msg",type="task_started",turn_id=f"tail-{i}"))
+        await b.call("create","--resume","log-missing","--id","page-tail")
+        await pc.locator("#sideOrder").select_option("title")
+        await pc.locator("#filter").fill("分页任务")
+        await expect(pc.locator("#roster .taskSpinner")).to_have_count(2)
+        await expect(links).to_have_count(60)
+        await expect(pc.locator("#recent .caption.historyFilters span")).to_have_text("60")
+        await expect(pc.locator("#recent .more")).to_have_count(0)
+        await pc.locator("#sideOrder").select_option("recent")
+        for i in (61,62):task(i)
         first_page_task=folder/"page-20.jsonl"
         with first_page_task.open("a") as f:
             f.write(event("event_msg",type="task_started",turn_id="page-one"))

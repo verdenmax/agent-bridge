@@ -6545,7 +6545,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
     tools.hidden=false;
     const create=button("新建任务","primary",()=>taskDialog());
     const syncFiles=drawer.syncAccess;
-    top.textContent=local?(computers.sealed()?"连接中断，正在核实权限。":"暂时连不上电脑，仅可阅读本机记录。"):
+    top.textContent=local?(computers.sealed()?"连接中断，正在核实权限。":"暂时连不上电脑，当前只读。"):
       data.machine?"":data.project;
     top.hidden=!top.textContent;
     if(local){
@@ -6786,7 +6786,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       return typeof pinned==="boolean"&&row.pinned!==pinned?{...row,pinned}:row;
     });
   }
-  let supplemental;
+  let supplemental,localSelection;
   const highlight=()=>{
     // A selected task beyond this page is temporary. Retire its row and
     // disambiguation labels together when the user selects another task.
@@ -6863,6 +6863,16 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     q.placeholder=name?"搜索会话":q.getAttribute("aria-label");
   }
   let markers=new Map();
+  // The host promotes active logs from the entire filtered result. Only
+  // the same response can prove how many of them are in the unread tail.
+  let tailActivity=[];
+  function pagination(page){
+    next=page.next;total=page.total;
+    tailActivity=[];
+    if(next==null||page.mixed||!page.desktop_tasks?.length)return;
+    const loaded=new Set(rows.map(r=>r.session));
+    tailActivity=page.desktop_tasks.filter(r=>!loaded.has(r.session)).map(threadKey);
+  }
   function drawRows(){
     if(opening){
       if(!list.firstChild)list.append(el("p","正在读取任务…","drawerHint"));
@@ -6886,9 +6896,11 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(compact){header();}
     const leading=atTop()?topTasks({observed,matches:visible,pins}):[];
     const promoted=new Set(leading.map(threadKey));
+    const ahead=next==null?0:tailActivity.filter(key=>promoted.has(key)).length;
     // Opening an old search result can put the current task beyond page one.
     // Show it once while an unfiltered task list has not reached its row.
-    let extra;
+    const selected=current?.session||pages.local?.row.session;
+    let extra=localSelection?.session===selected?localSelection:null;
     if(!local&&next!=null&&!q.value.trim()&&!project.value&&sort.value==="recent"&&
       current?.state==="history"&&snapshot&&!snapshot.readFailed){
       const key=threadKey(current);
@@ -6896,7 +6908,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     }
     supplemental=extra?.session;
     const prefix=extra?[extra]:[],entries=[];
-    let previous="",shown=total,period=0;
+    let previous="",shown=total-ahead,period=0;
     // The live title can precede the Codex search index. A history search
     // may supplement a finished page only with the actual live binding.
     const renamed=(binding,log)=>binding?.engine==="codex"&&binding.title&&log&&
@@ -6951,7 +6963,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       if(retry.revoked)return load(0,requestedDepth,retry.keepTop);
       return load(retry.offset,retry.depth,retry.keepTop);
     }));
-    else if(next!=null){
+    else if(next!=null&&next+ahead+Number(local&&!!extra)<total){
       // Keep a pending press only while it still refers to the same page.
       const last=list.lastElementChild;
       const more=last?.pageOffset===next?last:pageButton("加载更多",()=>load(next),true);
@@ -7058,7 +7070,12 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     groupBy=sort.value;
     rows=localRows(items);
     total=rows.length;
-    rows=rows.slice(0,Math.max(60,depth));
+    const end=Math.max(60,depth),id=current?.session||pages.local?.row.session;
+    // Use only the offline index for the selected row. An online session
+    // can outlive its saved copy or be outside the retained titles.
+    localSelection=id&&total>end&&!q.value.trim()&&!project.value&&groupBy==="recent"?
+      rows.find((r,i)=>i>=end&&r.session===id):null;
+    rows=rows.slice(0,end);
     next=rows.length<total?rows.length:null;
     loading=false;paint(keepTop);
   }
@@ -7106,7 +7123,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       const fetched=offset&&page.items[0]===rows[0]?page.items.slice(rows.length):page.items;
       syncRosterPins([...fetched,...(page.desktop_tasks||[])],read);
       if(selected&&read>=appliedActivity&&fetched.includes(selected))selectedHistoryPin(selected.pinned,read);
-      rows=page.items;next=page.next;total=page.total;namesRevision=page.names_revision;
+      rows=page.items;pagination(page);namesRevision=page.names_revision;
       acpStatus=page.antigravity_history;
       itemsRevision=page.mixed?null:page.items_revision;
       syncActivity(page);rememberLogs(rows,page.names_revision);rememberLogs(tasks,page.names_revision);
@@ -7219,7 +7236,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
       redraw||=acpStatus!==page.antigravity_history||next!==page.next||total!==page.total||json(projects)!==json(page.projects)||json(rows)!==json(page.items);
       acpStatus=page.antigravity_history;
       groupBy="recent";retry=null;filterSource=null;namesRevision=page.names_revision;itemsRevision=page.items_revision;
-      rows=page.items.slice();next=page.next;total=page.total;projects=page.projects;loadError="";
+      rows=page.items.slice();pagination(page);projects=page.projects;loadError="";
     }else if(changed)return load(0,pageDepth(),true);
     if(redraw||activeRows.length)paint(true);
   }

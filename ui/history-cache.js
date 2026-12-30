@@ -797,7 +797,7 @@ const historyCache=(()=>{
       return {engine:r.engine,session:r.session,project:r.project,thread_ref:r.thread,thread_origin:r.thread_origin,title:r.title||unnamedTask,
         updated:r.updated||r.time,pinned:r.pinned,local:true,source:labels.get(r)||""};
     }
-    const rows=items.map(display);
+    const rows=items.map(r=>({...display(r),savedMessages:true}));
     if(!hasTitles(s)||!s.directory||!validTime(s.until))return rows;
     // A second saved copy has its own reader. Never use an alias to pick
     // between copies, or to carry a search across project boundaries.

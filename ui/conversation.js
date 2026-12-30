@@ -906,7 +906,7 @@ function taskEntries(list,markers,panel){
       b=taskButton(r,log);
     b.task=r;
     const title=log?r.title:taskTitle(r),time=log?r.updated:taskTime(r);
-    const state=r.local?"":r.archived?"已归档":log?"":
+    const state=r.local?(r.preview?"":r.savedMessages?"可离线读":"仅标题"):r.archived?"已归档":log?"":
       r.readonly_reason==="WRITER_BUSY"?"其他应用占用":
       taskOffline(r)?"离线":r.pending_count?"待处理":
       r.desktop_running||r.state!=="history"&&!actionable(r)?"仅查看":"";
