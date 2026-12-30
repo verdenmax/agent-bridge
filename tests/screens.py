@@ -7308,6 +7308,25 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogBody")).to_contain_text("局域网直连")
         await pc.locator("#close").click()
         await expect(pc.locator("#text")).to_have_value("ask")
+        # The reverse order matters too. Reopening the task replaces the
+        # reader while the foreground roster is still checking the device.
+        await visibility(pc,True)
+        roster_gate=asyncio.Event()
+        async def slow_roster(route):
+            if route.request.post_data_json["op"]=="list":
+                await roster_gate.wait()
+            await route.continue_()
+        await pc.route("**/rpc",slow_roster)
+        try:
+            await visibility(pc,False)
+            await pc.evaluate("select(current)")
+            await pc.wait_for_function("()=>online&&snapshot&&sessionReadable()")
+            await expect(pc.locator("#text")).to_be_editable()
+            await expect(pc.locator("#text")).to_have_value("ask")
+            await expect(pc.locator("#send")).to_be_disabled()
+        finally:
+            roster_gate.set()
+            await pc.unroute_all(behavior="wait")
         # Returning to a tab with a valid old snapshot must still wait for
         # the new watch. The list can succeed before a stale prompt disappears.
         await expect(pc.locator("#send")).to_be_enabled()

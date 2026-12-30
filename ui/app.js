@@ -1755,7 +1755,10 @@ function needsReplyCheck(){
   return snapshot?.pending?.length||activeReply?.isConnected;
 }
 // The list and snapshot must cover the same grant before we resume writes.
-let recoveryCheck;
+// The foreground roster belongs to the device, even if the reader switches
+// tasks (or passes through history) while that roster is in flight.
+let recoveryCheck,foregroundCycle;
+function awaitingRoster(){return foregroundCycle===cycle;}
 function confirmRecovery(source){
   if(recoveryCheck?.version!==version)return false;
   recoveryCheck[source]=watchScopeRevision;
@@ -1764,7 +1767,7 @@ function confirmRecovery(source){
   return true;
 }
 function sessionReady(){
-  return sessionReadable()&&recoveryCheck?.version!==version;
+  return sessionReadable()&&!awaitingRoster()&&recoveryCheck?.version!==version;
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
@@ -1964,7 +1967,7 @@ function controls(){
   else if(ready&&snapshot.pending?.length)status(snapshot.pending.length>1?snapshot.pending.length+" 项待处理":"待处理","busy");
   else if(ready&&(has("detach")||has("receiving")))
     status(active?"处理中 · 已订阅":"已订阅",active?"busy subscribed working":"busy subscribed","已订阅");
-  else if(history||issue)status(watchError?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
+  else if(history||issue)status(watchError||awaitingRoster()?"同步中":!snapshot?"检查中":"",!ready||issue?"off":"");
   else if(!ready)status("同步中",pages.resuming&&!watchError?"off resuming":"off");
   else status(active?"处理中":"",active?"busy working":"");
   const running=waiting&&!occupied&&issue!==bindingPending;
@@ -2633,13 +2636,18 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     // when the create acknowledgement arrives after the page is visible again.
     observeSession(row,{initialText:createdAtRevision===firstSendKey()?initialText:""});
   }
+  if(row&&awaitingRoster()&&!document.hidden){
+    // Selecting a task invalidates the earlier list's selection guard.
+    refreshing=false;
+    refresh();
+  }
 }
 let observationRevision=0,rosterInterruptions=0;
 // Consent to send a new task's first prompt belongs to the uninterrupted
 // creation flow. A list outage need not cancel unrelated session watches.
 const firstSendKey=()=>[observationRevision,writeRevision,rosterInterruptions].join("/");
 // Replacing a stalled watch need not invalidate the stream, grant or route.
-let watchSequence=0;
+let watchSequence=0,watchRetry;
 // A stale-result guard cannot release a browser connection. Scope only
 // foreground reads to the view, never commands or receipt recovery.
 let viewReader,watchReader;
@@ -2656,6 +2664,7 @@ function observeSession(row,{initialText="",watchOnly=false}={}){
   const active=()=>id===version&&revision===observationRevision;
   watchReader?.abort();
   if(!mobile)watchReader=new AbortController();
+  watchRetry=watchOnly?sequence:undefined;
   watch(row.session,()=>sequence===watchSequence&&active(),initialText,watchReader?.signal);
   if(watchOnly)return;
   if((row.engine==="codex"||row.engine==="antigravity")&&!document.hidden)stream(row.session,active,viewSignal());
@@ -2810,7 +2819,7 @@ async function watch(session,active,initialText="",signal){
         if(changed||availability||acpChange)refresh();
       }
       // A delayed watch cannot clear a list outage or enable writes offline.
-      backoff=900;
+      watchRetry=undefined;backoff=900;
       const confirmed=confirmRecovery("watch");
       if(data.snapshot||watchError||checking||confirmed){watchError="";recovered("watch");controls();}
       if(mobile&&data.snapshot)tour.ready();
@@ -2838,7 +2847,7 @@ async function watch(session,active,initialText="",signal){
         watchError="";snapshot={events:[]};draw(snapshot);recovered("watch");confirmRecovery("watch");
       }
       else failedWatch(e);
-      controls();
+      watchRetry=undefined;controls();
       if(mobile&&e.message==="NO_HISTORY")tour.ready();
       await delay(backoff);backoff=Math.min(8000,backoff*2);
     }
@@ -2857,7 +2866,8 @@ function reconcileReviewer(row,binding=row){
 async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={}){
   if(document.hidden||(!writerCheck&&refreshing?.client===agentClient)||(mobile&&!target))return;
   const today=refreshCalendar(),seenName=snapshot?.name||current?.title;
-  const initialWatch=watchSequence;
+  verifyScope=verifyScope||awaitingRoster();
+  const initialWatch=watchSequence,initialScope=watchScopeRevision;
   const noticedPending=noticeSession&&noticeSession===current?.session&&snapshot?.pending?.length;
   const c=cycle,id=version,client=agentClient,request={client,read:++activityRead};
   const resumed=current?.state==="history"&&attempts.get(current.session);
@@ -2906,9 +2916,12 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
     if(draftTarget&&!list.some(row=>row.session===draftTarget))
       delete resumed.draftSource;
     const reconnect=!online||verifyScope;
-    if(!online&&current&&current.state!=="history"&&needsReplyCheck()&&initialWatch===watchSequence){
-      // Replace the pre-outage poll immediately. A foreground or route
-      // change already starts a fresh watch alongside its list request.
+    const changedGrant=awaitingRoster()&&initialScope!==watchScopeRevision;
+    foregroundCycle=undefined;
+    if(current&&current.state!=="history"&&
+      (changedGrant||!online&&initialWatch===watchSequence&&(watchError||needsReplyCheck()))){
+      // Replace a poll that is backing off or waiting on the old grant.
+      // Do not disturb the stream or restart an interrupted submission.
       recoveryCheck={version};
       observeSession(current,{watchOnly:true});
     }
@@ -4738,6 +4751,7 @@ function restartObservations(foreground=false){
   // Ignore late grants from the previous foreground or route.
   if(mobile)appliedScope=++scopeRead;
   if(document.hidden||$("shell").hidden)return;
+  if(foreground)foregroundCycle=cycle;
   if(current&&current.state!=="history"&&(foreground||needsReplyCheck())){
     recoveryCheck={version};
     controls();
@@ -6737,36 +6751,44 @@ function observeDesktop(row,page){
     redrawTaskLists();
   }
 }
+// A slow roster index must not hold the selected log's writer check.
+// Both reads share the same foreground and permission boundary.
+async function refreshActivity(row,outdated){
+  nextActivity=Date.now()+activityInterval;
+  try{
+    const read=++activityRead,seen=historyTitleRead();
+    const page=await rpc("library",{sort:"recent",offset:0});
+    if(outdated()||!online||!page.desktop_active)return;
+    const tasks=trackDesktop(page,read,seen);
+    if(tasks){
+      syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
+      const pins=recentPins(page,read);
+      if(row?.state==="history"){
+        const wasPinned=row.pinned;
+        selectedHistoryPin(pins.value(row.session),read);
+        // The unpinned reader can fall outside this page of the index.
+        if(mobile&&wasPinned&&!row.pinned&&!page.items.some(item=>item.session===row.session))
+          historyCache.titles([row]);
+      }
+      for(const panel of historyPanels())panel.activity(page,tasks,pins);
+    }
+  }catch(err){
+    if(!outdated()&&mobile&&err.message==="DENIED")await recheckGrant();
+  }
+}
 async function refreshDesktop(){
   if(!catalog?.workspace||(!historyPanels().length&&current?.state!=="history"&&!idleTask(current)))return;
   const id=version,row=current,stale=historyReadGuard();
   const permission=watchScopeRevision;
   const outdated=()=>permission!==watchScopeRevision||stale();
-  let page,observed;
+  const due=Date.now()>=nextActivity;
+  if(due)refreshActivity(row,outdated);
+  if(row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
+  const observed=snapshot;
   try{
-    if(Date.now()>=nextActivity){
-      nextActivity=Date.now()+activityInterval;
-      const read=++activityRead,seen=historyTitleRead();
-      page=await rpc("library",{sort:"recent",offset:0});
-      if(outdated()||!online||!page.desktop_active)return;
-      const tasks=trackDesktop(page,read,seen);
-      if(tasks){
-        syncRosterPins([...page.items,...(page.desktop_tasks||[])],read);
-        const pins=recentPins(page,read);
-        if(row?.state==="history"){
-          const wasPinned=row.pinned;
-          selectedHistoryPin(pins.value(row.session),read);
-          // The unpinned reader can fall outside this page of the index.
-          if(mobile&&wasPinned&&!row.pinned&&!page.items.some(item=>item.session===row.session))
-            historyCache.titles([row]);
-        }
-        for(const panel of historyPanels())panel.activity(page,tasks,pins);
-      }
-    }
-    if(id!==version||row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
     const newerReply=row.reply_at>(snapshot.reply_at||0);
-    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!page)return;
-    observing=id;observed=snapshot;
+    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!due)return;
+    observing=id;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation,...logWindow(row)},viewSignal());
     if(outdated()||snapshot!==observed||!change.snapshot)return;
     watchError="";recovered("watch");snapshot=change.snapshot;
@@ -6774,11 +6796,9 @@ async function refreshDesktop(){
     historyOptions(row,snapshot);draw(snapshot);controls();
   }catch(err){
     if(outdated())return;
-    // A failed index refresh is unrelated to the selected log. A manual
-    // transcript recheck can also have replaced the observed page meanwhile.
-    if(observed&&snapshot===observed){failedWatch(err);controls();}
+    if(snapshot===observed){failedWatch(err);controls();}
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(observed&&observing===id&&!stale())observing=null;}
+  }finally{if(observing===id&&!stale())observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.start();
@@ -6872,7 +6892,10 @@ async function openTask(row,{keepDialog=false}={}){
       if(next.state==="history"&&current.reply_at>(snapshot?.reply_at||0))refreshDesktop();
     }
     if(next.state==="history"&&(watchError||snapshot?.resume_error))return readHistory();
-    if(next.state!=="history")return Promise.all([retryMissingModels(),recoverHistoryDraft(next)]);
+    if(next.state!=="history"){
+      if(online&&watchError&&!watchRetry)observeSession(current,{watchOnly:true});
+      return Promise.all([retryMissingModels(),recoverHistoryDraft(next)]);
+    }
     return;
   }
   if(!mobile&&compactWindow.matches){railFilter.reveal=next.session;railFilter.position=null;}
