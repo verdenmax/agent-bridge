@@ -1313,10 +1313,21 @@ async def check_composer(page):
         if(!$("outgoing").hidden)throw Error("append appeared twice");
         renderFlow([]);
         if(mobile&&!$("receipt").textContent.includes("可能已执行"))throw Error("lost withheld receipt");
+        response=Error("NOT_FOUND");
+        await stop.onclick();
+        if(calls.length!==3||calls[2].op!=="status"||calls[2].id!==calls[1].id||
+           !$("dialogBody").textContent.includes(errors.NOT_FOUND))
+          throw Error("repeated stop did not check the original command");
+        const retryStop=$("dialogBody").querySelector("button");
+        if(!retryStop)throw Error("missing a deliberate retry after an inconclusive stop lookup");
         snapshot.active_turn="later";controls();
+        await retryStop.onclick();
+        if(calls.length!==3||!$("receipt").textContent.includes("先前轮次")||stop.disabled)
+          throw Error("old stop carried over to the next turn");
+        dismiss();
         response={state:"rejected",detail:"STALE_TURN"};
         $("receipt").querySelector("button").click();await Promise.resolve();
-        if(calls[2]?.op!=="status"||calls[2].id!==calls[1].id||
+        if(calls[3]?.op!=="status"||calls[3].id!==calls[1].id||
            !$("receipt").textContent.includes("停止请求")||!$("receipt").textContent.includes("原轮次"))
           throw Error("stale stop reported on a new turn");
         const stopped={op:"interrupt"};
@@ -1324,7 +1335,7 @@ async def check_composer(page):
         if(/等待|已中断/.test(stopped.message))throw Error("stop receipt claims an engine state");
         write("revised");tapAction();await Promise.resolve();tapAction();await Promise.resolve();
         $("text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true}));
-        if(calls.length!==4||calls[3].text!=="revised"||$("text").value!=="revised")
+        if(calls.length!==5||calls[4].text!=="revised"||$("text").value!=="revised")
           throw Error("repeated or lost rejected message");
         // Compare only the host's display projection. Keep indentation, the
         // original request and an older, visually identical turn distinct.
@@ -1332,7 +1343,7 @@ async def check_composer(page):
         snapshot.events=[old];write(raw);response={state:"submitted"};
         await submit("steer");
         syncOutgoing([old,{...old,position:2,text:"AB"},{...old,position:3,role:"assistant"}]);
-        if(calls[4].text!==raw||$("outgoing").hidden)throw Error("misidentified earlier message");
+        if(calls[5].text!==raw||$("outgoing").hidden)throw Error("misidentified earlier message");
         syncOutgoing([old,{...old,position:4}]);
         if(!$("outgoing").hidden)throw Error("duplicate cleaned message");
         const blank={text:" \\n",files:1,caption:"[1 个附件]  \\n"};

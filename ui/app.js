@@ -1898,6 +1898,11 @@ function observeReceiptThreads(list){
     }
   }
 }
+function receiptCaption(r){
+  if(r.op==="interrupt"&&r.turn&&snapshot?.active_turn&&
+     (r.session!==current?.session||r.turn!==snapshot.active_turn))return "先前轮次的停止请求";
+  return r.outgoing?.caption||r.label;
+}
 function receipt(){
   const r=attempts.get(current?.session);
   const out=$("receipt");
@@ -1909,8 +1914,8 @@ function receipt(){
   // A manual query can finish before watch. Show its result immediately.
   const occupied=r?.rejection==="WRITER_BUSY"&&!$("writerNotice").hidden;
   const shown=occupied||r?.outgoing&&!r.check&&!r.accepted&&!echoAboveFlow(r.outgoing)?null:r;
-  const key=json([version,r?.id,shown?.message,shown?.failed,shown?.check,shown?.missingAttachments,shown?.removedProjects,
-    r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
+  const key=json([version,r?.id,r?.op==="interrupt"&&receiptCaption(r),shown?.message,shown?.failed,shown?.check,
+    shown?.missingAttachments,shown?.removedProjects,r?.unsent?.length,!!r?.firstUnsent,prior.map(a=>a.id)]);
   if(receiptKey===key)return;
   receiptKey=key;
   showReceipt(out,shown);
@@ -1925,7 +1930,7 @@ function receipt(){
   if(!prior.length)return;
   out.append(button("此前 "+prior.length+" 项待核对 · 查询状态","quiet",()=>{
     sessionModal("待核对的操作",...prior.map(a=>{
-      const caption=a.outgoing?.caption||a.label;
+      const caption=receiptCaption(a);
       const item=el("section"),report=el("div");
       item.append(el("p",caption),report);
       showReceipt(report,a);
@@ -2136,7 +2141,7 @@ function showReceipt(out,r,onSettled){
     return;
   }
   // Interrupt has no outgoing bubble. Name the request even after changing turns.
-  const prefix=out===$("receipt")&&r?.op==="interrupt"?r.label+" · ":"";
+  const prefix=out===$("receipt")&&r?.op==="interrupt"?receiptCaption(r)+" · ":"";
   const message=r?.message?prefix+r.message:"";
   const missing=r?.missingAttachments&&!r.check?missingFilesNote(r.missingAttachments):"";
   const removed=!missing&&r?.removedProjects&&!r.check&&!r.accepted?
@@ -2171,9 +2176,11 @@ function showReceipt(out,r,onSettled){
 // opened mid-query join the same read and never restore a draft twice.
 async function checkReceipt(r,onSettled){
   const generation=cycle;
+  let status;
   try{
     const result=await rpc("status",{id:r.id});
     if(generation!==cycle)return;
+    status=result.state;
     record(r,result,true);
     if(!r.check){
       unconfirmed.delete(r);
@@ -2196,7 +2203,7 @@ async function checkReceipt(r,onSettled){
       // A different draft can keep its text while losing the offered menu.
       if(current&&attempts.get(current.session)===r)controls();
     }
-  }catch(e){if(generation!==cycle)return;r.message=failure(e);}
+  }catch(e){if(generation!==cycle)return;status=e.message;r.message=failure(e);}
   finally{r.checking=null;}
   if(r.request)finishDecision(r);
   if(r.fork)controls();
@@ -2205,6 +2212,7 @@ async function checkReceipt(r,onSettled){
     controls();
   }
   receipt();
+  return status;
 }
 // Keep the original command ID even when there is no live session yet.
 const dispatching=new Map();
@@ -3493,6 +3501,7 @@ async function submit(op,reply){
     label:op==="interrupt"?"停止请求":text||"附件消息"};
   const args={id:r.id,session};
   if(reply)r.followup=reply.key;
+  if(op==="interrupt")r.turn=turn;
   if(op!=="send")args.turn=turn;
   if(op!=="interrupt")args.text=text;
   if(!reply&&op==="send"&&has("send_with_model")&&!snapshot?.active_turn&&$("model").value)args.model=$("model").value;
@@ -3704,7 +3713,30 @@ function openRejectedResume(linked,source,rejectedModel,returnToDraft=false){
 }
 function sendAction(){return snapshot?.active_turn&&has("steer")?"steer":"send";}
 $("send").onclick=()=>submit(sendAction());
-$("stop").onclick=()=>submit("interrupt");
+$("stop").onclick=async()=>{
+  const turn=snapshot?.active_turn;
+  if(!turn||!sessionReady()||!has("interrupt"))return;
+  // A later message can replace the footer. Only this binding and turn
+  // share a stop request, even when another task uses the same turn ID.
+  const prior=[...unconfirmed].findLast(r=>r.op==="interrupt"&&r.check&&r.session===current.session&&r.turn===turn);
+  if(!prior)return submit("interrupt");
+  const report=el("p","正在查询…");
+  report.setAttribute("role","status");
+  sessionModal("核对原轮次的停止请求",report);
+  const status=await (prior.checking||=checkReceipt(prior));
+  if(!inDialog(report))return;
+  report.textContent=prior.message;
+  // A missing entry can still be queued. Never replay it automatically.
+  if(!prior.check||!["unknown","NOT_FOUND"].includes(status)||!sessionReady()||
+     snapshot.active_turn!==turn||!has("interrupt"))return;
+  if(status==="NOT_FOUND")report.textContent+="。上次请求仍可能在排队。";
+  report.after(confirmation("再次请求停止本轮","border danger wide",()=>{
+    if(prior.checking||!prior.check)return;
+    if(!sessionReady())throw Error(online?"会话正在同步，请稍后再试。":"OFFLINE");
+    if(current.session!==prior.session||snapshot.active_turn!==turn||!has("interrupt"))throw Error("STALE_TURN");
+    dismiss();submit("interrupt");
+  }));
+};
 $("redirect").onclick=()=>{
   if(localCommand($("text").value))return;
   const turn=snapshot.active_turn,session=current.session;
