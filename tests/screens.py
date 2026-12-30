@@ -3794,6 +3794,39 @@ async def offline_history(b,link):
             async with asyncio.timeout(6):
                 while not json.loads(files.get(-1,'{"rows":[]}'))["rows"] or (None,-1) not in stored:
                     await asyncio.sleep(.05)
+            # The handset deadline also covers a reader opened while online.
+            # A fast phone clock alone must not invalidate a responding host.
+            await b.call("grant",peer,"--machine","--seconds","600","--write","--files")
+            await app.reload()
+            await open_log(f"Cached message {count-1}.")
+            await text.fill("期限届满前的草稿")
+            for disconnected in (True,False):
+                await app.evaluate("loadEarlier()")
+                await expect(app.locator("#previous .msg").first).to_be_visible()
+                if disconnected:
+                    offline=True
+                    await app.evaluate("refresh({writerCheck:true})")
+                await visibility(app,True)
+                await app.evaluate("()=>{window.realNow=Date.now;Date.now=()=>realNow()+3600000}")
+                await visibility(app,False)
+                if not disconnected:
+                    await app.wait_for_function("()=>online&&!refreshing&&!observing")
+                    await expect(text).to_have_value("期限届满前的草稿")
+                    await expect(send).to_be_enabled()
+                    offline=True
+                    await app.evaluate("refresh({writerCheck:true})")
+                await expect(app.locator("#welcomeError")).to_contain_text("离线阅读期限已到")
+                for part in ("#sessionTitle","#messages","#previous"):
+                    await expect(app.locator(part)).to_be_empty()
+                await app.wait_for_function("()=>!pending.size")
+                assert not files and json.loads(stored[None,-1])[0]["name"]=="offline.txt"
+                await app.evaluate("()=>{Date.now=realNow;delete window.realNow}")
+                offline=False
+                await app.locator("#savedDevices").click()
+                await app.locator(".deviceSelect").click()
+                await open_log(f"Cached message {count-1}.")
+                await expect(text).to_have_value("期限届满前的草稿")
+                assert writes==["create"]
             # A new live task can arrive while the phone is reading a local
             # document. Automatic selection must not close or rebuild it.
             offline=True

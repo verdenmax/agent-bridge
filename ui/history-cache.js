@@ -363,11 +363,17 @@ const historyCache=(()=>{
     if(stale.length)clearView(stale);
     refresh();
   }
+  // Only clock ticks and a return to the foreground may retire a live
+  // reader here. Mount and scope checks can run before the roster arrives.
+  function checkExpiry(s){
+    if(s!==state||suspendExpiredReader())return;
+    expire(s);
+  }
   function expire(s){
     if(s!==state)return;
     clearTimeout(expiry);
     if(!s.book){
-      if(s.directory&&validTime(s.until))expiry=setTimeout(()=>expire(s),Math.min(s.until-Date.now(),3600000));
+      if(s.directory&&validTime(s.until))expiry=setTimeout(()=>checkExpiry(s),Math.min(s.until-Date.now(),3600000));
       else if(hasTitles(s)){forgetDirectory(s);if(pages.local?.prompt)clearView();refresh();}
       return;
     }
@@ -385,9 +391,9 @@ const historyCache=(()=>{
       if(!validTime(until))close();
       else oldest=Math.min(oldest,until-Date.now());
     }
-    expiry=setTimeout(()=>expire(s),Math.min(left,oldest,3600000));
+    expiry=setTimeout(()=>checkExpiry(s),Math.min(left,oldest,3600000));
   }
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state)expire(state);});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state)checkExpiry(state);});
   function scope(data){
     if(!state)return;
     const policy=data?.event_cache;

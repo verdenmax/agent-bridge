@@ -3066,7 +3066,9 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       ++historyRevision;observing=checkingWriter=null;
       watchError="正在重新核对原会话";
     }
-    online=false;lastList="";renderList();
+    online=false;lastList="";
+    if(mobile&&!pending&&suspendExpiredReader())return;
+    renderList();
     // controls() refreshes the local drawer once. A failed poll should
     // not rebuild a large offline directory at every step of recovery.
     for(const panel of historyPanels())if(!drawer?.local||drawer.panel!==panel)panel.redraw();
@@ -5762,6 +5764,20 @@ async function queryScope(request=++scopeRead,share=false){
   if(id!==cycle)throw Error("DENIED");
   if(revision!==defaultsRevision)delete data.defaults;
   return applyScope(data,false,request);
+}
+// A live reader can outlast the saved index, even when saving is disabled.
+// The phone clock limits offline reading. An answering host decides online.
+function suspendExpiredReader(){
+  const policy=catalog?.event_cache;
+  if(online||!current||!target||policy?.version!==1||!Number.isFinite(policy.expires)||
+     policy.expires*1000>Date.now())return false;
+  const peer=target.to.id,computer=computers.title(false,peer);
+  historyCache.erase(peer).catch(()=>{});
+  // A local clock cannot prove revocation. Preserve uncertain deliveries
+  // and drafts behind the usual grant and task checks on reconnect.
+  try{computers.suspended(true);}
+  finally{leaveForPairing("「"+computer+"」的离线阅读期限已到，请从「已配对的电脑」重新连接。");}
+  return true;
 }
 // Updating a grant invalidates in-flight reads. A fresh request distinguishes
 // a changed scope from a revoked device without retrying a write.
