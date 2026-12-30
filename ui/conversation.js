@@ -3175,6 +3175,10 @@ function toolCard(event,open,thread=current,previous){
   updateRows(box,parts);
   return box;
 }
+function changedMirrorTool(){
+  sessionModal("工具记录已变化",el("p","当前记录中无法确认这次调用。重新读取会话后，请从工具列表打开。"),
+    button("重新读取会话","primary wide",()=>{dismiss();return readHistory();}));
+}
 function toolRecord(session,call,cursor,raw=false){
   const content=el("pre","", "source"),actions=el("div",null,"recordActions");
   content.tabIndex=0;
@@ -3215,6 +3219,8 @@ function toolRecord(session,call,cursor,raw=false){
     }catch(e){
       if(!active())return;
       if(mobile&&e.message==="DENIED"){dismiss();return recheckGrant();}
+      if(snapshot?.mirror_id&&(!offset&&e.message==="BAD_CURSOR"||e.message==="NO_HISTORY"))
+        return changedMirrorTool();
       // A shorter record or a new UTF-8 boundary can invalidate the
       // offset before the host has a chance to return the new revision.
       if(offset&&e.message==="BAD_CURSOR"){

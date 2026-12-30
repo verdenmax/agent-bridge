@@ -4589,6 +4589,18 @@ async def check_acp_history(b, link, browser):
         await expect(page.locator("#messages")).to_contain_text("local answer")
         await expect(page.locator("#messages")).to_contain_text("附件不可用")
         await expect(page.locator("#send")).to_be_disabled()
+        # A replaced mirror must not switch an open record to another command.
+        with log.open("a") as f:
+            command=dict(name="run_command",id="call",args={"command":"echo first"})
+            f.write(json.dumps(dict(step_index=2,type="PLANNER_RESPONSE",tool_calls=[command]))+"\n")
+        await page.locator("#retryWriter").click()
+        await page.locator("#messages .record > summary").click()
+        await page.locator("#messages .toolRecord").click()
+        await expect(page.locator("#dialogBody")).to_contain_text("echo first")
+        log.write_text(log.read_text().replace("echo first","echo later"))
+        await page.evaluate("readHistory()")
+        await page.get_by_role("button",name="重新读取会话").click()
+        await expect(page.locator("#messages")).to_contain_text("echo later")
         log.write_text("".join(json.dumps(dict(step_index=i,type="USER_INPUT",content=f"old {i}"))+"\n"
                                for i in range(70) if i!=1))
         await page.locator("#retryWriter").click()

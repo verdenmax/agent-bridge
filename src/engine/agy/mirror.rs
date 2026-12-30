@@ -333,7 +333,7 @@ impl Mirror {
             if conflict {
                 history.pending.clear();
             }
-            history.add(&row.key, offset, &step);
+            history.add(&row.key, scope, offset, &step);
         }
         missing |= history.unsupported;
         let mut page = json!({"history_unrecognized":history.unsupported,"mirror_id":scope,"writer_busy":true,"history_source":"local","mirror_format":2,"events":history.rows,
@@ -417,8 +417,15 @@ fn step_status(step: &Value) -> &'static str {
     }
 }
 
+// A rewritten mirror can reuse a byte offset and even the provider's ID.
+// Bind to the call, not the whole file revision, so appends still work.
+fn tool_id(scope: &str, offset: u64, slot: Option<usize>, source: &Value) -> String {
+    let record = serde_json::to_vec(&(offset, slot, source)).unwrap();
+    binding("tool", scope, &digest(record))
+}
+
 impl History {
-    fn add(&mut self, key: &str, offset: u64, step: &Value) {
+    fn add(&mut self, key: &str, scope: &str, offset: u64, step: &Value) {
         let index = step["step_index"].as_u64().unwrap();
         let kind = step["type"]
             .as_str()
@@ -475,7 +482,7 @@ impl History {
                     .take(32)
                     .enumerate()
                 {
-                    let id = binding("tool", key, &format!("{offset}:{i}"));
+                    let id = tool_id(scope, offset, Some(i), call);
                     let args = &call["args"];
                     let input = args
                         .as_str()
@@ -519,7 +526,7 @@ impl History {
                     .map(|p| p.2);
                 let id = paired
                     .map(|i| self.rows[i]["id"].clone())
-                    .unwrap_or_else(|| json!(binding("tool", key, &format!("result:{offset}"))));
+                    .unwrap_or_else(|| json!(tool_id(scope, offset, None, step)));
                 let mut event = detail(
                     tool(&id, &step["tool_name"], step_status(step)),
                     "output",

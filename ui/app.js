@@ -7783,9 +7783,10 @@ function mergeMirrorWarnings(target,source){
   target.history_unrecognized||=source.history_unrecognized;
 }
 function publishHistory(row,page){
-  if(snapshot?.mirror_id||page.mirror_id){
+  const mirror=snapshot?.mirror_id;
+  if(mirror||page.mirror_id){
     if(historyContent?.session===row.session&&historyContent.scope===watchScopeRevision&&
-        snapshot?.mirror_id===page.mirror_id)mergeMirrorWarnings(page,snapshot);
+        mirror===page.mirror_id)mergeMirrorWarnings(page,snapshot);
     else resetPages();
   }
   if(row.engine==="antigravity"&&(!snapshot||snapshot.writer_busy&&!page.writer_busy))
@@ -7799,6 +7800,11 @@ function publishHistory(row,page){
     grant:catalog?.write&&grantKey(catalog)};
   watchError="";recovered("watch");snapshot=page;
   observeDesktop(row,page);historyOptions(row,page);draw(page);
+  // A mirror can be rewritten or replaced while a tool is open. An
+  // ordinary append retains the source row, even when it moves to history.
+  const dialog=$("modal");
+  if(mirror&&dialogSession===version&&dialog.open&&dialog.matches(".toolSheet,.recordSheet")&&
+     (page.mirror_id!==mirror||dialog.toolSource?.isConnected===false))changedMirrorTool();
 }
 function observeDesktop(row,page){
   const attempt=attempts.get(row.session);

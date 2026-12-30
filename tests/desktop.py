@@ -1408,6 +1408,10 @@ async def busy_history(b,root,key,prior):
     log.write_text(data+step(5,"PLANNER_RESPONSE",content="updated"))
     later=await b.call("watch",key,"--since",first["cursor"])
     assert later["snapshot"]["events"][-1]["text"]=="updated"
+    # A later command can reuse the same offset, length and native ID.
+    assert later["snapshot"]["events"][2]["id"]==call["id"]
+    log.write_text(data.replace("echo ok","echo no"))
+    await b.call("tool-detail",key,call["id"],error="NO_HISTORY")
     # Cut a page between a planner call and its result.
     log.write_text(data+"".join(step(i,"PLANNER_RESPONSE",content=str(i)) for i in range(5,67)))
     tail=await b.call("transcript",key)
