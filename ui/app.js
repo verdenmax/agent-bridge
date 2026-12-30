@@ -2593,6 +2593,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   $("model").replaceChildren(new Option("默认模型",""));
   if(row&&!initialText&&!resuming)restoreDraftModel(row,$("text").value);
   syncOutgoing();
+  $("footer").removeAttribute("inert");
   $("footer").hidden=$("scroll").hidden=!row;
   $("empty").hidden=!!row;
   drawer?.syncAccess?.();

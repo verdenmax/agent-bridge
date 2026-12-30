@@ -2959,7 +2959,7 @@ async def offline_history(b,link):
     target=dict(v=1,to=await b.call("address"),relay=False)
     peer=phone.native(dict(action="identity"))["data"]
     writes=[]
-    watch_gate=None
+    scope_gate=watch_gate=None
     arrived=asyncio.Event()
     await b.call("grant",peer,"--machine","--persistent","--write","--files")
     copies,transfers=FileStore(),[]
@@ -3018,6 +3018,7 @@ async def offline_history(b,link):
             if offline and v["body"]["op"]=="quota":offline_quota_reads+=1
             if offline:return dict(ok=False,error="OFFLINE")
             op=v["body"]["op"]
+            if v["body"].get("scope_only") and scope_gate:await scope_gate.wait()
             if op=="library" and denied_offset is not None and v["body"].get("offset")==denied_offset:
                 return dict(ok=False,error="DENIED")
             if op=="library" and index_gate:
@@ -3407,6 +3408,23 @@ async def offline_history(b,link):
                         break
                     await asyncio.sleep(.05)
             await cold_reader(count)
+            # Tap a cached row while the drawer is still checking its grant.
+            # The composer must not push the same visible reply up on arrival.
+            await app.wait_for_function("()=>!refreshing")
+            await app.evaluate("select(null)")
+            scope_gate=asyncio.Event()
+            try:
+                await app.locator("#switcher").click()
+                await saved_task.click()
+                await app.wait_for_function("()=>!current&&pages.local?.events?.length")
+                await expect(app.locator("#footer")).to_be_hidden()
+                tail=app.locator("#messages .bubble").last
+                top=await tail.evaluate("n=>n.getBoundingClientRect().top")
+            finally:
+                scope_gate.set()
+                scope_gate=None
+            await app.wait_for_function("()=>!!snapshot&&!pages.local")
+            assert abs(await tail.evaluate("n=>n.getBoundingClientRect().top")-top)<=1
             # Drop the network while the ordinary task list is already open.
             # Unvisited titles may survive this visit, but never a cold start.
             await text.fill("切换会话前的草稿")
