@@ -2643,6 +2643,7 @@ async def offline_history(b,link):
     offline=fail_clear=fail_index=fail_copies=False
     offline_quota_reads=0
     index_gate=None
+    first_read=asyncio.Event()
     async def native(raw):
         nonlocal saved,offline_quota_reads
         v=json.loads(raw)
@@ -2663,6 +2664,7 @@ async def offline_history(b,link):
         if action=="historyCache":
             assert v["peer"]==target["to"]["id"]
             slot=v.get("slot",-1)
+            if slot==-1 and v["op"]=="read":await first_read.wait()
             if fail_index and slot==-1 and v["op"]=="read":
                 return dict(ok=False,error="DEVICE_STORAGE")
             if v["op"]=="clear":
@@ -2722,6 +2724,23 @@ async def offline_history(b,link):
                 await app.get_by_text(label,exact=True).click()
                 await expect(app.get_by_text(after,exact=True)).to_be_visible()
                 await app.locator("#close").click()
+            # The verified directory can beat the OS index. A new outage
+            # must still leave unvisited titles available for this visit.
+            other=app.locator("#dialogBody .entry").filter(has_text="Another task")
+            try:
+                await app.wait_for_function("()=>online")
+                await app.locator("#switcher").click()
+                await expect(other).to_be_visible()
+                await app.locator("#close").click()
+                offline=True
+                await app.evaluate("refresh({writerCheck:true})")
+                await app.locator("#switcher").click()
+                await expect(other).to_be_visible()
+                await app.locator("#close").click()
+            finally:
+                first_read.set()
+                offline=False
+            await app.evaluate("refresh()")
             await open_log()
             session=await app.evaluate("current.session")
             saved_task=app.locator(f'#dialogBody .entry[data-session="{session}"]')
@@ -3053,7 +3072,6 @@ async def offline_history(b,link):
             await text.fill("切换会话前的草稿")
             await app.evaluate("setPin(current,true)")
             await app.locator("#switcher").click()
-            other=app.locator("#dialogBody .entry").filter(has_text="Another task")
             await expect(other).to_be_visible()
             # An index failure can precede a failed list poll. The previous
             # titles should survive both the pending request and its failure.

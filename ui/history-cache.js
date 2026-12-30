@@ -137,12 +137,15 @@ const historyCache=(()=>{
   // just the rows that happened to be outside the cache at disconnect.
   function retain(buttons){
     const s=state;
-    if(!s?.directory||s.busy||!validTime(s.until))return;
+    if(!s?.directory||s.clearingDirectory||!validTime(s.until))return;
     const rows=new Map();
     for(const {task} of buttons){
       if(!task||task.local||
          task.grant_revision&&task.grant_revision!==s.directory)continue;
-      rows.set(task.session,s.known.get(task.session)||summary(task));
+      // A still-open drawer can contain logs from before a grant change.
+      // Only rebuild an evicted summary from a row observed in this grant.
+      const row=s.known.get(task.session);
+      if(row||s.directoryRows.has(task))rows.set(task.session,row||summary(task));
     }
     if(rows.size)return {directory:s.known,rows};
   }
@@ -152,9 +155,9 @@ const historyCache=(()=>{
   }
   // Unopened titles belong only to this verified visit. Persist display
   // hints for viewed pages only. Never copy a roster, grants or actions.
-  function titles(list,complete){
+  function titles(list,complete,{visibleOnly=false}={}){
     const s=state;
-    if(!s?.directory||s.busy||!validTime(s.until))return;
+    if(!s?.directory||s.clearingDirectory||!validTime(s.until))return;
     const held=retained(s);
     // An authoritative empty result retires its own titles. A search or
     // a partial page cannot tell us that another task has disappeared.
@@ -167,21 +170,16 @@ const historyCache=(()=>{
           if((row.origin==="history")===history&&!ids.has(id))rows.delete(id);
       }
     }
-    const book=s.book;
-    let changed=false;
+    const updates=s.book?new Map():null;
     for(const item of list){
       if(item.grant_revision&&item.grant_revision!==s.directory)continue;
-      const key=summary(item),{title,updated,pinned}=key;
+      s.directoryRows.add(item);
+      if(visibleOnly)continue;
+      const key=summary(item);
       s.known.delete(key.session);
       s.known.set(key.session,key);
       if(held?.has(key.session))held.set(key.session,key);
-      if(!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))continue;
-      for(const row of book.rows)if(same(row,key)){
-        if(title&&row.title!==title){row.title=title;changed=true;}
-        if(row.before!==null)continue;
-        if(typeof pinned==="boolean"&&pinned!==!!row.pinned){row.pinned=pinned;changed=true;}
-        if(updated&&updated!==row.updated){row.updated=updated;changed=true;}
-      }
+      updates?.set(key.session,key);
     }
     // A long history page should not evict the current task, pins or
     // live sessions before ordinary logs of the same visit.
@@ -192,10 +190,27 @@ const historyCache=(()=>{
       }
       while(s.known.size>directoryLimit)s.known.delete(s.known.keys().next().value);
     }
-    if(changed){publish(s);refresh();}
+    syncSavedTitles(s,updates);
+  }
+  // The OS can finish reading the saved pages after the host has
+  // already supplied a newer title or pin for this same grant.
+  function syncSavedTitles(s,updates){
+    const book=s.book;
+    if(!updates?.size||!s.enabled||!s.grant||book?.grant!==s.grant||!validTime(book.until))return;
+    let changed=false;
+    for(const row of book.rows){
+      const key=updates.get(row.session);
+      if(!key||!same(row,key))continue;
+      const {title,updated,pinned}=key;
+      if(title&&row.title!==title){row.title=title;changed=true;}
+      if(row.before!==null)continue;
+      if(typeof pinned==="boolean"&&pinned!==!!row.pinned){row.pinned=pinned;changed=true;}
+      if(updated&&updated!==row.updated){row.updated=updated;changed=true;}
+    }
+    if(changed){publish(s);if(!s.busy)refresh();}
   }
   function forgetDirectory(s){
-    s.known=new Map();s.indexed=false;
+    s.known=new Map();s.directoryRows=new WeakSet();s.indexed=false;
     if(drawerVisit)drawerVisit.held=null;
     // A drawer awaiting its grant has not joined the polling panels yet.
     // Remove only its presentation rows, even if that request never returns.
@@ -259,7 +274,7 @@ const historyCache=(()=>{
       return book?.clear===true&&book.includeFiles===true;
     }catch{return false;}
   }
-  function erase(peer,includeFiles=false){
+  function erase(peer,includeFiles=false,{staleIndex=false}={}){
     // A retry after a failed "forget" must also remove files even if
     // offline reading remains enabled for that computer.
     includeFiles||=uncleared.get(peer)===true;
@@ -267,12 +282,17 @@ const historyCache=(()=>{
     const s=state?.peer===peer?state:null;
     if(s){
       clearTimeout(expiry);
-      s.book=null;s.blocks=null;s.hot.clear();forgetDirectory(s);s.busy="正在清空…";s.error=null;
+      // The new grant may already have returned a roster while the OS
+      // was reading an obsolete index. Its titles never belong to disk.
+      s.clearingDirectory=includeFiles||!staleIndex;
+      if(s.clearingDirectory)forgetDirectory(s);
+      s.book=null;s.blocks=null;s.hot.clear();s.busy="正在清空…";s.error=null;
       const epoch=++s.epoch;
-      clearView();refresh();
+      if(s.clearingDirectory||!pages.local?.prompt||pages.local.grant!==s.directory)clearView();
+      refresh();
       return serial(clear).finally(()=>{
         if(state===s&&epoch===s.epoch){
-          s.busy=null;
+          s.busy=null;s.clearingDirectory=false;
           if(uncleared.has(peer))s.error="清空失败";
           expire(s);
           refresh();
@@ -368,7 +388,7 @@ const historyCache=(()=>{
     if(state.error==="读取失败"&&!state.busy&&!state.saving&&state.enabled){
       loadIndex(state);
     }else if(state.book&&(state.book.grant!==grant||state.book.until>until))
-      erase(state.peer).catch(()=>{});
+      erase(state.peer,false,{staleIndex:true}).catch(()=>{});
     else refresh();
   }
   function mount(peer){
@@ -401,18 +421,18 @@ const historyCache=(()=>{
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch!==epoch||raw==null)return;
       // Older versions invalidated the chat index with an empty string.
-      if(raw===""){erase(peer).catch(()=>{});return;}
+      if(raw===""){erase(peer,false,{staleIndex:true}).catch(()=>{});return;}
       let book=JSON.parse(raw);
       if(!book||book.clear||!book.grant||!validTime(book.until)||
         s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
-        erase(peer,book?.clear===true&&book.includeFiles===true).catch(()=>{});return;
+        erase(peer,book?.clear===true&&book.includeFiles===true,{staleIndex:true}).catch(()=>{});return;
       }
       if(book.parts){
         const expanded=await expandIndex(s,book);
         book=expanded.book;
         if(s!==state||s.epoch!==epoch)return;
         if(!validTime(book.until)||s.grant!==undefined&&(s.grant!==book.grant||book.until>s.until)){
-          erase(peer).catch(()=>{});return;
+          erase(peer,false,{staleIndex:true}).catch(()=>{});return;
         }
         s.blocks=expanded.blocks;
       }else s.blocks=null;
@@ -420,6 +440,10 @@ const historyCache=(()=>{
         book.rows.some(r=>!Number.isInteger(r.slot)||r.slot<0||r.slot>=slots))throw Error("DEVICE_STORAGE");
       for(const item of book.rows)item.seq=0;
       s.book=book;retire(s,[]);expire(s);
+      syncSavedTitles(s,s.known);
+      // A title selected during a storage failure has no saved events.
+      // Keep its verified reconnect eligible when the index retry succeeds.
+      if(pages.local?.prompt&&pages.local.grant===book.grant)pages.local.book=book;
     }).catch(()=>{
       if(s!==state||s.epoch!==epoch)return;
       s.error="读取失败";
@@ -823,11 +847,14 @@ const historyCache=(()=>{
     const s=state,id=version,dialog=sheetPage,key=identity(item);
     if(!s)return;
     const choice=s.choice={};
+    const active=()=>s===state&&choice===s.choice&&id===version&&dialog===sheetPage&&$("modal").open;
+    // The title can arrive before the OS returns this task's saved page.
+    if(s.busy){await s.ready;if(!active())return;}
     const row=heads().find(r=>same(r,key));
     if(current&&same(key,identity(current))&&snapshot&&!snapshot.readFailed||
-        pages.local&&same(pages.local.row,key))return dismiss();
+        pages.local&&same(pages.local.row,key)&&(!row||!pages.local.prompt))return dismiss();
     const events=row?await read(s,row):null;
-    if(s!==state||choice!==s.choice||id!==version||dialog!==sheetPage||!$("modal").open)return;
+    if(!active())return;
     const hint=s.known.get(key.session)||retained(s)?.get(key.session);
     const valid=row?heads().includes(row):hint&&same(hint,key)&&validTime(s.until);
     if(!valid||online&&!item.preview)return flash("会话已更新，请重新选择。");

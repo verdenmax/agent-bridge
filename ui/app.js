@@ -6386,6 +6386,8 @@ function trackDesktop(page,read,seen,filtered=false,fetched=page.items){
   // A delayed history page still supplies the requested rows, but a newer
   // activity check may already have changed which threads are writable.
   if(read<appliedActivity){
+    // A newer activity poll need not include these visible search results.
+    if(mobile)historyCache.titles(fetched,null,{visibleOnly:true});
     for(const row of page.items)row.desktop_running=desktopRefs.has(row.thread_ref);
     return;
   }
