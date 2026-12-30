@@ -2904,7 +2904,7 @@ function showDraftChoice(choice){
   efforts(level,modelOptions,model,effort);
   if(effort&&!level.value)level.add(new Option(effort,effort,false,true));
 }
-function select(row,{initialText="",initialModels,createdAtRevision,resuming=false,browsing=false,rejoining=false,forked=false,closedHistory,firstRead}={}){
+function select(row,{initialText="",initialModels,createdChoice,createdAtRevision,resuming=false,browsing=false,rejoining=false,forked=false,closedHistory,firstRead}={}){
   $("sentNotice")?.remove();
   noticeSession=null;
   messageActions.stop();
@@ -2970,6 +2970,10 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   else if(!rejoining){
     resetPages();$("messages").replaceChildren();$("latest").hidden=true;
   }
+  // The first observation confirms the applied model. Until then the
+  // choice sent on create is display-only and scoped to this binding.
+  if(createdChoice?.model&&row?.engine===createdChoice.harness&&createdAtRevision===firstSendKey())
+    awaitingSettings={model:createdChoice.model,effort:createdChoice.effort,before:sessionSettings()};
   firstDraft=initialText;
   const saved=firstDraft?null:drafts.get(row?.session);
   const editor=changeEditor?fitDraft.renew():$("text");
@@ -6381,7 +6385,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const attempt={id:nonce(),op:"create",creation};
       if(recovery){releaseCreation(recovery);prompt.defaultValue="";}
       unconfirmed.add(attempt);
-      const preview=text&&messageRow({role:"user",text},null,"正在创建任务…");
+      const preview=text&&messageRow({role:"user",text},null);
       const promptTop=prompt.scrollTop;
       if(preview)prompt.replaceWith(preview);
       let row;
@@ -6422,7 +6426,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         // Closing the editor stops the automatic first send, even if create succeeded.
         keepFirstDraft(row.session,text);
       }else{
-        dismiss();select(row,{initialText:text,initialModels:options[row.engine],createdAtRevision:revision});
+        dismiss();select(row,{initialText:text,initialModels:options[row.engine],createdChoice:spec,createdAtRevision:revision});
         focusNewDraft(focusDraft,$("new"),$("create"));
       }
       // A list already in flight may predate the creation receipt.
@@ -6433,6 +6437,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       if(!online||rejectedChoice())return;
       const text=taskText(prompt.value),path=project?.value();
       if(!settings&&validate(text,path)){invalid?.focus();return;}
+      // The preview and submit button can each scroll out of view.
+      // Keep a single progress label in the pinned task heading.
+      const heading=$("dialogTitle"),original=heading.textContent;
+      if(!settings)heading.textContent="正在创建任务…";
       const restore=holdFocus();
       // Submitting with the engine default retires any pending project
       // probe. A late catalog must not hide the actual creation error.
@@ -6444,7 +6452,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       let retry;
       form.disabled=true;
       report.replaceChildren();
-      go.textContent=settings?"正在保存…":"正在创建任务…";
+      if(settings)go.textContent="正在保存…";
       $("dialogError").textContent="";
       if(modelErrors.delete(h.value))showAvailability();
       try{await commit(text,path);}
@@ -6462,6 +6470,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         throw e;
       }
       finally{
+        if(!settings&&open())heading.textContent=original;
         fields.saving=false;form.disabled=go.hidden;updateAction();
         // On a lost receipt, the status action replaces Create below the explanation.
         restore(go.hidden?report.querySelector("button"):retry);

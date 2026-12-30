@@ -2803,7 +2803,16 @@ function showOutgoing(draft,status){
   if(rows.at(-1)?.draft.afterFlow){
     if(pane.nextElementSibling===flow)flow.after(pane);
   }else if(flow.nextElementSibling===pane)flow.before(pane);
-  if(!rows.length){pane.hidden=true;pane.replaceChildren();return;}
+  if(!rows.length){
+    // First watch releases the preview and starts the actual send in the
+    // same turn. Keep one delay across both rows, including on slow hosts.
+    if(!pane.hidden)queueMicrotask(()=>{
+      if(!pane.hidden)return;
+      clearTimeout(pane.feedback);pane.feedback=null;pane.classList.remove("delivering");
+    });
+    pane.hidden=true;pane.replaceChildren();return;
+  }
+  pane.feedback??=setTimeout(()=>pane.classList.add("delivering"),180);
   if(previous.length===rows.length&&rows.every((n,i)=>n===previous[i]))return;
   // WebKit clamps scrollTop while replacing the draft with its checked copies.
   const scroll=pane.firstChild&&$("scroll"),follow=scroll&&nearEnd(),top=scroll?.scrollTop;

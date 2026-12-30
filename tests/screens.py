@@ -2086,8 +2086,24 @@ async def check_project_models(b,link,browser):
         assert [r["project"] for r in requests]==[str(other)]*4
         assert await page.evaluate("catalog.harnesses.codex.map(m=>m.id)")==["gpt-5.5"]
         (other/"startup").write_text("exit")
+        # Before the first observation the form's selection is a display
+        # hint only. Confirmation must come from the new task itself.
+        release=asyncio.Event()
+        async def first_watch(route):
+            if route.request.post_data_json["op"]=="watch":await release.wait()
+            await route.fallback()
+        await page.route("**/rpc",first_watch)
         async with page.expect_request(lambda r:r.url.endswith("/rpc") and r.post_data_json["op"]=="send"):
-            await go.click()
+            try:
+                await go.click()
+                await expect(page.locator("#outgoing .bubble")).to_be_visible()
+                await expect(page.locator("#modelPicker")).to_have_attribute("title","待确认 · GPT-5.7 · Extra High")
+                await expect(page.locator("#modelPicker")).to_be_visible()
+                await expect(page.locator("#modelPicker")).to_be_disabled()
+                await expect(page.locator("#model")).to_have_value("")
+            finally:
+                release.set()
+        await expect(page.locator("#modelPicker")).not_to_have_class(re.compile("awaitingSettings"))
         assert await page.evaluate("modelOptions.map(m=>m.id)")==["gpt-5.7"]
         assert [r["op"] for r in requests]==["catalog","create","catalog","catalog","create","send"]
     finally:
@@ -7487,6 +7503,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             editor=await pc.locator("#prompt").bounding_box()
             await pc.locator("#startTask").click()
             await expect(pc.locator("#modal .me .bubble")).to_have_text(prompt)
+            await expect(pc.locator("#dialogTitle")).to_have_text("正在创建任务…")
+            await expect(pc.locator("#modal .me button")).to_be_hidden()
             assert await pc.locator("#modal .me").bounding_box()==editor
             # A fieldset does not disable a native summary by itself.
             assert await pc.locator(".taskOptions").evaluate("""section=>{

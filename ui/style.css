@@ -60,6 +60,7 @@ body:not(.mobile) #modal.taskEditor{width:min(680px,94vw);padding:26px 30px 28px
 }
 #modal.taskEditor #prompt{line-height:1.6;font-size:16px}
 #modal.taskEditor .msg.me{overflow:auto}
+#modal.taskEditor fieldset:disabled>.msg.me .messageFooter{display:none}
 /* Reserve the collapsed project and model controls, or the expanded defaults.
    Long paths, unavailable models and extra warnings can still grow normally. */
 :is(.taskSetup,.taskDefaults){display:flow-root;min-height:11rem}
@@ -801,6 +802,8 @@ header .readStop{margin-left:auto}
 #choicePanel hr{border:0;border-top:1px solid var(--stroke);margin:5px 9px}
 .messageFooter{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px;line-height:1.4;min-height:29px;margin-top:3px;font-variant-numeric:tabular-nums}
 .me .messageFooter{justify-content:flex-end}
+/* Show the bubble immediately. Reserve transient delivery text for slow turns. */
+#outgoing:not(.delivering) .messageFooter>span{opacity:0}
 .copyAnswer{padding:7px;color:inherit}
 .mobile .copyAnswer{padding:9px}
 .toast{pointer-events:none;position:fixed;bottom:20%;left:50%;transform:translateX(-50%);border-radius:18px;background:var(--ink);color:var(--bg);padding:6px 14px}
@@ -949,9 +952,8 @@ body:not(.mobile) #agents[open]{
   content:"待确认";position:absolute;right:0;bottom:calc(100% - 5px);border-radius:5px;
   color:var(--muted);background:var(--surface);font-size:10px;line-height:1.2;padding:1px 2px
 }
-#modelPicker[aria-busy=true]:not(.awaitingSettings)::after{
-  content:"读取中";white-space:nowrap;animation:drawer-hint 0s 180ms backwards
-}
+#modelPicker[aria-busy=true]:not(.awaitingSettings)::after{content:"读取中";white-space:nowrap}
+#modelPicker:is([aria-busy=true],.awaitingSettings:disabled)::after{animation:drawer-hint 0s 180ms backwards}
 #policy.nextReview::after{content:"下轮"}
 #policy.reviewRequired::after{content:"请确认";color:var(--warning);white-space:nowrap}
 @container(min-width:601px){body:not(.mobile) #policy:is(.awaitingSettings,.nextReview)::after{display:none}}
