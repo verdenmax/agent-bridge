@@ -844,15 +844,19 @@ async def check_editor_reconnect(page):
 
 
 @asynccontextmanager
-async def hold_background_catalog(page):
-    release=asyncio.Event()
+async def hold_background_catalog(page,*,hold_reply=False):
+    started,release=asyncio.Event(),asyncio.Event()
     async def hold_catalog(route):
-        if route.request.post_data_json=={"op":"catalog"}:await release.wait()
+        if route.request.post_data_json=={"op":"catalog"}:
+            reply=await route.fetch() if hold_reply else None
+            started.set()
+            await release.wait()
+            if reply:return await route.fulfill(response=reply)
         await route.fallback()
     await page.route("**/rpc",hold_catalog)
     try:
         await page.evaluate("catalogAt=performance.now()-31000")
-        yield
+        yield started
     finally:
         release.set()
         await page.unroute("**/rpc",hold_catalog)
@@ -895,11 +899,20 @@ async def check_project_models(b,link,browser):
         await page.locator("aside .quotaRing").click()
         await expect(card).to_contain_text("剩余 61%")
         await page.locator("#close").click()
-        # A deferred model read must not hide why the engine cannot start.
-        await page.evaluate("""()=>{
-          catalog.installations.codex={status:'not_found',sources:[],platform:'unix'};
-          catalog.installations.antigravity={status:'found',sources:['path'],selected:'path',platform:'unix'};
-        }""")
+        # A collapsed picker defers project discovery, not installation changes.
+        codex=b.project/"bin"/"codex"
+        removed=codex.rename(b.project/"pending-codex")
+        try:
+            async with hold_background_catalog(page):
+                await page.locator("#new").click()
+                await expect(page.locator("#taskProject")).to_have_value(str(other))
+                await expect(page.locator("#startTask")).to_be_enabled()
+                await expect(page.locator("#harness")).to_be_hidden()
+            await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
+            await expect(page.locator("#startTask")).to_be_disabled()
+            await page.locator("#close").click()
+        finally:
+            removed.rename(codex)
         async with hold_background_catalog(page):
             await page.locator("#new").click()
             await expect(page.locator(".installHint")).to_contain_text("未找到 codex")
@@ -908,6 +921,21 @@ async def check_project_models(b,link,browser):
         # The newly found CLI must supply this project's models, not the host's.
         await expect(page.locator("#taskModel option").nth(1)).to_have_attribute("value","gpt-5.7")
         await expect(page.locator("#startTask")).to_be_enabled()
+        await page.locator("#close").click()
+        # The user can finish a project check while an earlier installation
+        # report is in transit. It must not undo the recovered picker.
+        requests.clear()
+        codex.rename(removed)
+        async with hold_background_catalog(page,hold_reply=True) as started:
+            await page.locator("#new").click()
+            await asyncio.wait_for(started.wait(),6)
+            removed.rename(codex)
+            await page.locator(".taskOptions summary").click()
+            await expect(page.locator("#taskPicker")).to_be_visible()
+        await page.wait_for_function("()=>!catalogRequest")
+        await expect(page.locator("#startTask")).to_be_enabled()
+        await expect(page.locator("#taskPicker")).to_be_visible()
+        assert [r.get("project") for r in requests]==[None,str(other),None],requests
         await page.locator("#close").click()
         # Opening a log must not probe its CLI or borrow the startup project's models.
         requests.clear()

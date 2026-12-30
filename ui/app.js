@@ -5007,6 +5007,11 @@ async function readCatalog(pending){
   const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
   if(id!==cycle)throw Error("DENIED");
   if(pending.replacement)return pending.replacement;
+  // A project probe can verify an installation while this reply is in
+  // transit. Resolve a disagreement once, before publishing either model list.
+  const checked=pending.projectRead;
+  if(checked&&grantKey(checked)===grantKey(data)&&json(checked.installations)!==json(data.installations))
+    pending.expired=true;
   if(pending.expired)return loadCatalog();
   // Scope reads can update defaults without updating model discovery.
   const discovered=data.defaults,acp=data.acp_revision;
@@ -5398,7 +5403,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           // Installation is machine-wide. Only the model list is project-specific.
           if(result.installations){
             const keys=Object.keys(result.installations);
-            if(keys.some(key=>json(installed?.[key])!==json(result.installations[key])))invalidateTaskCatalog();
+            if(catalogRequest)catalogRequest.projectRead=result;
+            if(keys.some(key=>json(installed?.[key])!==json(result.installations[key])))catalogAt=null;
             quota.recheckInstallations(result.installations,installed);
             installed={...installed,...result.installations};
             for(const key of keys)if(force||key==="codex")installationErrors.delete(key);
@@ -5618,7 +5624,13 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const codexChanged=installed?.codex?.selected!==latest.installations?.codex?.selected;
       data=latest;installed=data.installations;
       if(codexChanged)scoped=null;
-      if(probe)return;
+      if(probe){
+        // A collapsed picker or an unfinished path has no project reply
+        // coming. Apply a missing CLI immediately without starting a probe.
+        if((probe==="deferred"||probe==="editing")&&installed?.codex&&!installed.codex.selected)
+          syncModels();
+        return;
+      }
       // An open picker owns its rows. Another engine's update must not
       // invalidate the next tap, even if the response contains fresh arrays.
       const modelsChanged=differentProject()?codexChanged:json(options[h.value])!==json(data.harnesses[h.value]);
