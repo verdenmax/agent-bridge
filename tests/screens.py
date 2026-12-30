@@ -5638,10 +5638,14 @@ async def directory_return(page,project):
         await search.fill("1004")
         await expect(target).to_be_visible()
         restore=await page.evaluate_handle("""()=>{
-          const send=rpc;
-          rpc=(op,args)=>op==="files"&&args.query&&args.sort==="name"?
-            Promise.reject(Error("OFFLINE")):send(op,args);
-          return ()=>{rpc=send;};
+          const send=rpc,announcements=[];
+          rpc=(op,args)=>{
+            if(op!=="files"||!args.query||args.sort!=="name")return send(op,args);
+            // An immediate result should not flash a temporary status below the cached rows.
+            announcements.push(document.querySelector(".fileStatus").innerText);
+            return Promise.reject(Error("OFFLINE"));
+          };
+          return ()=>{rpc=send;return announcements;};
         }""")
         try:
             for changed in (False,True):
@@ -5658,8 +5662,9 @@ async def directory_return(page,project):
             await expect(status).to_contain_text("重试")
             await expect(target).to_have_count(0)
         finally:
-            await restore.evaluate("finish=>finish()")
+            announcements=await restore.evaluate("finish=>finish()")
             await restore.dispose()
+        assert not any(announcements),announcements
         (folder/"item moved").rename(folder/"item 1004")
         await search.press("Escape")
         for first in ("0500","1000"):

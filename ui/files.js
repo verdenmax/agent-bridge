@@ -1876,6 +1876,14 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
     }
     else if(mobile&&!checked)recheckGrant();
   }
+  // Do not announce or resize a cached list during a fast recheck.
+  // Child replacement also retires any pending hint from an earlier read.
+  function reading(status,text,debouncing=false){
+    const hint=el("p",text);
+    hint.hidden=true;
+    status.replaceChildren(hint);
+    if(!debouncing)setTimeout(()=>{if(hint.isConnected)hint.hidden=false;},180);
+  }
   function start(){
     // A second tap on a folder or location retry can land on its first file.
     ++sheetPage;
@@ -1899,7 +1907,8 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
     const started=fileConnection;
     start();parentPage(back);
     const box=el("div",null,"results"),status=el("div",null,"fileStatus");
-    status.append(el("p","正在读取位置…"));pane.append(box,status);
+    status.setAttribute("role","status");
+    reading(status,"正在读取位置…");pane.append(box,status);
     function show(roots){
       box.replaceChildren();
       let last,focus;
@@ -2091,7 +2100,7 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
       if(trigger){
         ++sheetPage;
         trigger.setAttribute("aria-disabled","true");trigger.textContent=progress;
-      }else foot.replaceChildren(el("p",progress));
+      }else reading(foot,progress);
       const options=filters(),grant=catalog;
       if(visit&&!after){visit.pending=new Map();visit.extended=false;}
       let scopeKey,saved,base;
@@ -2205,7 +2214,7 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
     function filter(debounce){
       clearTimeout(timer);++seq;next=null;
       state.sort=sort.value;state.query=search.value;visit=null;
-      foot.replaceChildren(el("p",progress));
+      reading(foot,progress,true);
       viewport.set(preview(),0);
       timer=setTimeout(()=>{if(live())load();},debounce?220:0);
     }
