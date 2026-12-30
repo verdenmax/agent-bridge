@@ -3992,10 +3992,29 @@ async def directory_return(page,project):
             # Jumping to the end measures these wrapped rows for the first time.
             suffix="长目录名"*15 if 490<=i<=499 else ""
             (folder/f"item {i:04}{suffix}").mkdir()
+        (folder/"item 0000"/"read.txt").write_text("first file")
         await page.evaluate("p=>fileBrowser({project:p})",str(project))
         await page.locator(f'.fileEntry[title="{folder.name}"]').click()
         scroll=page.locator(".fileScroll")
         target=page.locator('.fileEntry[title="item 1004"]')
+        # Two explicit clicks may open the first file. Double-clicking its
+        # parent must stop at the folder even when the child is cached.
+        first_folder=page.locator('.fileEntry[title="item 0000"]')
+        note=page.locator('.fileEntry[title="read.txt"]')
+        await first_folder.click()
+        await note.click()
+        await expect(page.locator("#fileViewer")).to_contain_text("first file")
+        await page.keyboard.press("Escape")
+        await page.locator("#dialogBack").press("Enter")
+        await expect(first_folder).to_be_focused()
+        await first_folder.dblclick(delay=90)
+        await expect(note).to_be_visible()
+        await expect(page.locator("#fileViewer")).to_be_hidden()
+        await expect(page.locator("#dialogTitle")).to_be_focused()
+        await note.press("Enter")
+        await expect(page.locator("#fileViewer")).to_contain_text("first file")
+        await page.keyboard.press("Escape")
+        await page.locator("#dialogBack").press("Enter")
         # Confirming the unchanged first page must not hide a search hit
         # on page three. A changed listing must retire that provisional hit.
         status=page.locator(".fileStatus")

@@ -462,10 +462,10 @@ document.addEventListener("click",event=>{
   if(event.isTrusted)pressedSurface=null;
   const dialog=event.target.closest?.("dialog"),layer=inputLayer(event.target);
   const control=event.target.closest?.("button");
-  // A rejected tap or double-click can still focus the task that moved
-  // under the pointer. Enter must not open that task.
-  function resetTaskFocus(){
-    if(control!==document.activeElement||!control?.matches(".entry[data-session],.agentRow,.more"))return;
+  // A rejected tap or double-click can still focus the row that moved
+  // under the pointer. Enter must not open that row.
+  function resetRowFocus(){
+    if(control!==document.activeElement||!control?.matches(".entry[data-session],.agentRow,.more,.filePane .fileEntry"))return;
     if($("dialogBody").contains(control))$("dialogTitle").focus({preventScroll:true});
     else if($("agentRows").contains(control))$("agentsTitle").focus({preventScroll:true});
     else if($("sessionPane").contains(control))$("sessionPane").focus({preventScroll:true});
@@ -474,7 +474,7 @@ document.addEventListener("click",event=>{
   // including approvals inside a disabled fieldset during reconnection.
   if(pressed&&(pressed.command!==pressCommand(control)||pressed.touch&&pressed.cancelled||
       control&&pressedButtons.get(control)!==pressed)){
-    if(pressed.touch)resetTaskFocus();
+    if(pressed.touch)resetRowFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   // Opening a long-press menu or dismissing a sheet must not activate
@@ -507,9 +507,11 @@ document.addEventListener("click",event=>{
   // Consecutive navigation inside the same dialog is intentional. Archive
   // folders share a page, but Retry replaces it with a fresh list.
   const back=control?.id==="dialogBack";
-  // Desktop forms often replace a button with the next step at identical
-  // coordinates. Confirmations have their own guard, even for mouse input.
-  const navigate=(layer==="modal"||layer==="choicePanel")&&pressed?.mouse||back&&last?.back||control?.matches(".cancel");
+  // Desktop forms can put the next step at identical coordinates. A double
+  // click on a folder must not open a new row that appeared in its place.
+  const fileDoubleClick=event.detail>1&&control?.matches(".filePane .fileEntry");
+  const navigate=(layer==="modal"||layer==="choicePanel")&&pressed?.mouse&&!fileDoubleClick||
+    back&&last?.back||control?.matches(".cancel");
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";
@@ -532,7 +534,7 @@ document.addEventListener("click",event=>{
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
      pageRow||repeatCommand||repeatTask||submission&&last.submission||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
-    resetTaskFocus();
+    resetRowFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
   lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
