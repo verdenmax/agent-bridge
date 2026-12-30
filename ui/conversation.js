@@ -1231,6 +1231,9 @@ function rememberReading(view,state,following){
   rememberSelection(view,state);
   if(following){state.anchor=null;return;}
   const bounds=view.getBoundingClientRect(),y=bounds.top+height/2;
+  const jump=conversationNav.jumpAnchor(view,bounds);
+  if(jump){state.anchor=jump;return;}
+  if(state.anchor?.align!=null)state.anchor=null;
   const x=bounds.left+width/2;
   for(const dy of [0,-24,24]){
     const row=document.elementFromPoint(x,y+dy)?.closest("li,tr,.bubble p,.snippet,.msg,.note,.record,.activityLog,.delta pre,.savedTool");
@@ -1283,11 +1286,11 @@ function reflowReader(view,state){
   }
   const anchor=state.anchor;
   if(state.following!==false)view.scrollTop=view.scrollHeight;
-  else if(state.width!==view.clientWidth&&anchor&&view.contains(anchor.row)){
+  else if(anchor&&(state.width!==view.clientWidth||anchor.align!=null)&&view.contains(anchor.row)){
     const rect=anchor.row.getBoundingClientRect(),point=anchor.point;
     const line=point&&anchor.row.contains(point.startContainer)&&point.getBoundingClientRect();
     const target=line?.height?line.top+line.height/2:rect.top+rect.height*anchor.offset;
-    view.scrollTop+=target-view.getBoundingClientRect().top-view.clientHeight/2;
+    view.scrollTop+=target-view.getBoundingClientRect().top-view.clientHeight*(anchor.align??.5);
   }
   rememberReading(view,state,state.following!==false||atTail(view));
 }

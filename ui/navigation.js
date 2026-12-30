@@ -317,10 +317,18 @@ const conversationNav=(()=>{
     windowView.hidden=true;windowView.replaceChildren();
     if(visit)visit.saved.clear();
   }
+  const jumpInset=.2;
+  // Preserve a jump through rotation only while the row remains where we
+  // placed it. Once the reader scrolls, the usual paragraph anchor wins.
+  function jumpAnchor(reader,bounds){
+    if(!highlight||reader!==root||!reader.contains(highlight))return;
+    const delta=highlight.getBoundingClientRect().top-bounds.top-reader.clientHeight*jumpInset;
+    if(Math.abs(delta)<2)return {row:highlight,offset:0,align:jumpInset};
+  }
   function mark(node,reader){
     highlight?.classList.remove("jumpTarget");
     highlight=node;node.classList.add("jumpTarget");
-    reader.scrollTop+=node.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight*.2;
+    reader.scrollTop+=node.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight*jumpInset;
     node.tabIndex=-1;node.focus({preventScroll:true});
     if(reader===root)trackTranscript();
   }
@@ -520,5 +528,5 @@ const conversationNav=(()=>{
       if(mobile)anchor.toggleAttribute("data-short",height<56);
     }).observe(root);
   }
-  return {init,sync,sheetOpen,reset,expire,savedRows,sent,back};
+  return {init,sync,sheetOpen,reset,expire,savedRows,sent,back,jumpAnchor};
 })();

@@ -1008,6 +1008,22 @@ async def check_live_pages(pc,append):
     await expect(earlier).to_be_hidden()
     assert await scroll.locator(".bubble").all_text_contents()==[history_line(i) for i in range(219)]
 
+    # The same target is now in the main reader. Resizing must keep the
+    # chosen prompt visible until the person scrolls elsewhere.
+    await pc.locator("#outlineButton").click()
+    await search.fill("line 136")
+    await chosen.click()
+    target=scroll.locator(".jumpTarget .bubble")
+    await expect(target).to_be_in_viewport()
+    size=pc.viewport_size
+    await pc.set_viewport_size({"width":650,"height":360})
+    await expect(target).to_be_in_viewport(ratio=.95)
+    await scroll.evaluate("s=>s.scrollTop+=500")
+    await expect(target).not_to_be_in_viewport()
+    await pc.set_viewport_size(size)
+    await expect(target).not_to_be_in_viewport()
+    await pc.locator("#jumpBack").click()
+
     await pc.evaluate("""()=>{
       const row=document.querySelector("#messages .msg"),bubble=row.querySelector(".bubble");
       row.querySelector(".messageMore").focus({preventScroll:true});
