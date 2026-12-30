@@ -112,6 +112,20 @@
     if(panel.getAttribute("aria-label")!=="复制"||!window.bridgeBack()||!panel.open||
       panel.getAttribute("aria-label")!=="会话操作"||!window.bridgeBack()||panel.open)
       throw Error("back must leave one menu level at a time");
+    // Revealing Reset must not move the slider or cover the opener.
+    {
+      const model=el("select"),effort=el("select");
+      model.append(new Option("",""),new Option("Demo","demo"));
+      pickers.models(trigger,[{id:"demo",efforts:["low","high"]}],model,effort,
+        {model:"demo",effort:"high"},()=>{},()=>true);
+      const range=$("effortRange"),height=panel.scrollHeight,y=range.getBoundingClientRect().top;
+      range.click();
+      if(model.value||effort.value)throw Error("inherited effort became an override");
+      range.value="0";range.dispatchEvent(new Event("input"));
+      if(effort.value!=="low"||panel.scrollHeight!==height||range.getBoundingClientRect().top!==y)
+        throw Error("changing effort moved the picker");
+      pickers.close();
+    }
     // A moved thread has one visible entry. Its log is still an
     // independent read handle and may have a different title and pin.
     const savedRoster=roster;

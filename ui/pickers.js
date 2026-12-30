@@ -264,7 +264,11 @@ const pickers=(()=>{
       const heading=el("button",null,"pickerModel"),value=el("small",strength(level)||(model.value?"未指定":"未确认"));
       const hint=option.default_effort?"模型默认强度 · "+strength(option.default_effort):null;
       heading.append(icon("bolt"),el("span",name));
-      if(levels.length>1)heading.append(value);
+      if(levels.length>1){
+        heading.append(value);
+        // At high zoom the strength can wrap above the thumb.
+        heading.dataset.widest=levels.map(strength).reduce((a,b)=>a.length>=b.length?a:b,value.textContent);
+      }
       heading.append(icon("chevron"));
       heading.onclick=menu;
       if(levels.length===1){
@@ -280,18 +284,21 @@ const pickers=(()=>{
       range.type="range";range.id="effortRange";range.min=0;range.max=levels.length-1;range.step=1;
       range.value=Math.max(0,levels.indexOf(level));
       range.setAttribute("aria-label","推理强度");
-      const dots=el("div",null,"effortDots"),note=el("small",hint||"选择档位后生效","rangeHint");
+      const dots=el("div",null,"effortDots"),footer=el("div",null,"effortFooter");
+      const known=levels.includes(level),unset=()=>!known&&!effort.value;
+      const note=el("small",hint||(known?"沿用会话强度":"选择档位后生效"),"rangeHint");
       const reset=el("button","恢复默认强度"+(option.default_effort?" · "+strength(option.default_effort):""));
       reset.onclick=()=>{choose(model.value);close();};
+      footer.append(note,reset);
       for(const x of levels)dots.append(el("i"));
       function reflect(text){
         const x=Number(range.value)/Number(range.max);
         track.style.setProperty("--fill",x*100+"%");
         range.setAttribute("aria-valuetext",text);
         value.textContent=text;
-        note.hidden=levels.includes(level)||!!effort.value;
-        reset.hidden=!effort.value;
-        track.classList.toggle("unset",!note.hidden);
+        note.hidden=!!effort.value;
+        reset.disabled=!effort.value;
+        track.classList.toggle("unset",unset());
       }
       range.oninput=()=>{
         const next=levels[Number(range.value)];
@@ -300,7 +307,7 @@ const pickers=(()=>{
       reflect(value.textContent);track.append(dots,range);
       // The thumb starts at zero for an unknown default. Choosing that first
       // stop with a pointer or keyboard does not fire a native input event.
-      const first=()=>{if(!note.hidden)range.oninput();};
+      const first=()=>{if(unset())range.oninput();};
       range.onclick=first;
       // Some WebViews emit neither click nor input when the thumb is tapped
       // at its initial position. Only an unmoved touch on that thumb counts.
@@ -312,7 +319,7 @@ const pickers=(()=>{
         }
       },{passive:false});
       range.onpointerdown=e=>{
-        start=e.isPrimary&&e.pointerType==="touch"&&!note.hidden&&
+        start=e.isPrimary&&e.pointerType==="touch"&&unset()&&
           e.clientX-range.getBoundingClientRect().left<=34?e:null;
       };
       range.onpointerup=e=>{
@@ -323,7 +330,7 @@ const pickers=(()=>{
       range.onkeydown=e=>{
         if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["Home","ArrowLeft","ArrowDown"].includes(e.key))first();
       };
-      draw("模型与推理强度",[heading,track,note,reset]);
+      draw("模型与推理强度",[heading,track,footer]);
     }
     function menuOnly(){menu();back=null;}
     if(reselect)menuOnly();else overview();

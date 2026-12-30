@@ -593,7 +593,7 @@ document.addEventListener("click",event=>{
     composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
-let modalBack,editorAllowed,retireEditor,draftDialog=false,dialogSession=null,drawerVisit;
+let modalBack,editorAllowed,retireEditor,draftDialog=false,dialogSession=null,drawerVisit,desktopReturn;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -779,7 +779,7 @@ function dismiss(){
   messageActions.cancelShare();
   leaveEditor();
   rememberTaskRows();
-  drawer=null;drawerVisit=null;
+  drawer=null;drawerVisit=null;desktopReturn=null;
   pickers.close();
   phoneAccess.cancel();
   closeReaderDialog($("modal"));
@@ -4981,7 +4981,6 @@ const desktopUpdates=(()=>{
   return {header,open};
 })();
 
-let desktopReturn;
 function desktopSettings(event){
   const restore=event?null:desktopReturn;
   desktopReturn=null;
@@ -5033,7 +5032,11 @@ function desktopSettings(event){
   if(restore)restoreSetting($(restore.id),restore.top);
 }
 $("settings").onclick=desktopSettings;
-$("pair").onclick=()=>phoneAccess.start(false);
+$("pair").onclick=()=>{
+  // From the toolbar, only "View devices" leads into Settings.
+  desktopReturn={id:"devices",top:0};
+  return phoneAccess.start(false);
+};
 if(!mobile)$("disconnect").onclick=desktopSettings;
 // Neither a device change nor a workspace replacement may inherit the
 // previous binding's drafts, prompts or unconfirmed command identities.

@@ -676,6 +676,8 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 @container pickerPanel (max-width:190px){
   #choicePanel .pickerModel{display:grid;grid-template-columns:minmax(0,1fr) 14px;gap:0 2px;padding:6px}
   #choicePanel .pickerModel svg:first-child{display:none}
+  #choicePanel .pickerModel small,#choicePanel .pickerModel::after{grid-area:2/1}
+  #choicePanel .pickerModel[data-widest]::after{content:attr(data-widest);visibility:hidden;overflow-wrap:anywhere}
   #choicePanel .pickerModel svg:last-child{grid-column:2;grid-row:1/3}
   #choicePanel .pickerModel :is(span,small){white-space:normal;min-width:0;overflow-wrap:anywhere}
   #choicePanel :is(.rangeHint,button){overflow-wrap:anywhere}
@@ -688,6 +690,11 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 }
 .effortTrack{position:relative;margin:8px 10px 10px;height:30px;background:linear-gradient(to right,var(--range) var(--fill),var(--track) var(--fill));border-radius:30px}
 .effortTrack.unset{background:var(--track)}
+/* Size the row before the first drag. A growing menu would put Reset
+   under the tap that closes the picker from the composer. */
+.effortFooter{display:grid;grid-template-columns:minmax(0,1fr);align-items:center}
+.effortFooter>*{grid-area:1/1}
+.effortFooter button:disabled{visibility:hidden}
 .effortDots{position:absolute;inset:0 13px;display:flex;align-items:center;justify-content:space-between}
 .effortDots i{border-radius:50%;width:5px;height:5px;background:#fff9}
 #choicePanel #effortRange{position:absolute;inset:-2px 0;width:100%;height:34px;margin:0;padding:0;cursor:pointer;appearance:none;outline-offset:2px;border:none;background:transparent;border-radius:30px}

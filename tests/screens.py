@@ -8269,6 +8269,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         permission=pc.locator(".grantRow").filter(has_text=phone_tag).get_by_role("button",name=re.compile("^权限"))
         await expect(permission).to_be_focused()
         await expect(permission).to_be_in_viewport()
+        # This scan came from the toolbar after a Settings pairing was closed.
+        await pc.keyboard.press("Escape")
+        await expect(pc.locator("#devices")).to_be_focused()
         await pc.locator("#close").click()
         await pc.unroute("**/rpc",pair_loss)
         assert confirms==[True]
@@ -10547,8 +10550,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(app.locator("#sessionFacts")).to_have_count(0)
         await expect(app.locator("#policy")).to_have_attribute("title","Approve for me")
         await expect(app.locator("#modelPicker")).to_have_attribute("title",re.compile(".*5\\.5.*High",re.I))
-        # The center of the model heading becomes the penultimate option,
-        # which in turn reveals the native range beneath that same location.
+        # Repeated taps must not pick the model under the heading or
+        # change the strength under the second model.
         model=await app.evaluate_handle("""()=>{
           const rows=["first","second","last"].map(id=>({id,efforts:["low","medium","high"],default_effort:"medium"}));
           const m=el("select"),e=el("select");
@@ -10560,10 +10563,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             rect=await app.locator(".pickerModel").bounding_box()
             x,y=rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
             await app.touchscreen.tap(x,y)
-            assert await app.evaluate("([x,y])=>document.elementFromPoint(x,y).closest('button')?.dataset.model==='second'",[x,y])
+            assert await app.evaluate("([x,y])=>document.elementFromPoint(x,y).closest('button')?.dataset.model==='first'",[x,y])
             await app.touchscreen.tap(x,y)
             assert await model.evaluate("({m})=>!m.value")
-            x+=80
+            row=await app.locator('#choicePanel [data-model="second"]').bounding_box()
+            y=row["y"]+row["height"]/2
             await app.touchscreen.tap(x,y)
             assert await app.evaluate("([x,y])=>document.elementFromPoint(x,y)===$('effortRange')",[x,y])
             await app.touchscreen.tap(x,y)
