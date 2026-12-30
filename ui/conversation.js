@@ -1490,7 +1490,11 @@ async function loadEarlier(){
   try{
     const page=await readingPage(current,before);
     if(pages!==state)return;
-    if(page.before===before)throw Error("BAD_CURSOR");
+    if(page.before===before||page.mirror_id!==snapshot.mirror_id)throw Error("BAD_CURSOR");
+    if(page.mirror_id&&page.history_incomplete){
+      mergeMirrorWarnings(snapshot,page);
+      controls();
+    }
     const scroll=$("scroll"), height=scroll.scrollHeight,top=scroll.scrollTop;
     const events=page.events.map(e=>({...e,pageEnd:before}));
     const rows=messageNodes(events,{}),keyboard=pagingFocus($("earlier"),scroll);

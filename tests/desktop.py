@@ -1433,6 +1433,56 @@ async def busy_history(b,root,key,prior):
         assert left==right=={"unavailable":True} and image["mime"]=="image/png"
     assert len(many["attachments"])==12 and many["truncated"]
     assert "INTERNAL_TEST" not in str(await b.call("tool-detail",key,tool["id"]))
+    async def pages(data):
+        log.write_bytes(data.encode())
+        result=[]
+        before=None
+        for _ in range(10):
+            args=["--before",str(before)] if before is not None else []
+            page=await b.call("transcript",key,*args)
+            result.append(page)
+            if page.get("before") is None:return result
+            assert before is None or page["before"]<before
+            before=page["before"]
+        raise AssertionError("mirror pagination did not finish")
+
+    def lines(numbers):
+        return "".join(step(i,"USER_INPUT",content=str(i)) for i in numbers)
+    def texts(result):
+        return [e["text"] for p in reversed(result) for e in p["events"]]
+    with sqlite3.connect(index) as db:
+        db.execute("UPDATE conversation_summaries SET step_count=67")
+    db.close()
+    for gap in [None,1,2,3,66]:
+        nums=[n for n in range(67) if n!=gap]
+        result=await pages(lines(nums))
+        assert texts(result)==list(map(str,nums))
+        assert any(p["history_incomplete"] for p in result)==(gap is not None)
+    dup=await pages(lines([0,1,2,3,3,*range(4,67)]))
+    assert texts(dup)==list(map(str,range(67))) and dup[0]["history_incomplete"]
+    for ids in ([0,1,3,2,*range(4,67)], [0,1,2,2,*range(3,67)]):
+        data="".join(step(i,"USER_INPUT",content=str(j)) for j,i in enumerate(ids))
+        got=await pages(data)
+        assert len(texts(got))==len(ids) and any(p["history_incomplete"] for p in got)
+    unknown=await pages(lines(range(66))+step(66,"FUTURE",content="INTERNAL_TEST"))
+    assert unknown[0]["history_unrecognized"] and "INTERNAL_TEST" not in str(unknown)
+    # The 128-event budget can cut before the row budget.
+    weighted=await pages(lines([0,1])+"".join(step(i,"PLANNER_RESPONSE",content=str(i),
+        tool_calls=[dict(name="check",args={})]) for i in range(3,67)))
+    assert weighted[0]["history_incomplete"] and len(weighted[0]["events"])==128
+    huge=step(5,"USER_INPUT",content="x"*(16<<20))
+    for suffix in (huge.rstrip(), huge+huge+lines([6])):
+        got=await pages(lines(range(5))+suffix)
+        assert texts(got)==["0","1","2","3","4"]+(["6"] if suffix.endswith("\n") else [])
+        assert any(p["history_incomplete"] for p in got)
+    exact=step(0,"USER_INPUT",content="")
+    exact=step(0,"USER_INPUT",content="x"*((16<<20)-len(exact)))
+    assert len(texts(await pages(exact)))==1
+    cursor=(await pages(lines(range(67))))[0]["before"]
+    replacement=log.with_suffix(".new")
+    replacement.write_text(lines(range(67)))
+    replacement.replace(log)
+    await b.call("transcript",key,"--before",str(cursor),error="BAD_CURSOR")
     # The local mirror can outgrow the managed in-memory timeline.
     log.write_text("".join(step(i,"USER_INPUT",source="USER_EXPLICIT",content=str(i)) for i in range(1140)))
     found=[]

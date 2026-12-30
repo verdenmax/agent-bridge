@@ -105,6 +105,63 @@ fn step_count(root: &Path, id: &str) -> Option<u64> {
     last.checked_add(1)
 }
 
+// Keep opaque continuations in the host. An offset inside a huge line is
+// only valid in skip mode, never as a user-supplied JSON record boundary.
+pub(crate) const CURSOR_BASE: u64 = 1 << 51;
+#[derive(Clone, Default)]
+pub(crate) struct Cursors(Arc<std::sync::Mutex<std::collections::VecDeque<Continuation>>>);
+
+struct Continuation {
+    token: u64,
+    scope: String,
+    stamp: Stamp,
+    end: u64,
+    skipping: bool,
+}
+
+fn unchanged_prefix(old: Stamp, now: Stamp) -> bool {
+    old == now || (old.dev == now.dev && old.ino == now.ino && old.len < now.len)
+}
+
+impl Cursors {
+    fn resume(&self, token: u64, scope: &str, stamp: Stamp) -> Result<(u64, bool)> {
+        let entries = self.0.lock().unwrap();
+        entries
+            .iter()
+            .rev()
+            .find(|c| c.token == token && c.scope == scope && unchanged_prefix(c.stamp, stamp))
+            .map(|c| (c.end, c.skipping))
+            .context("BAD_CURSOR")
+    }
+
+    fn issue(&self, scope: &str, stamp: Stamp, end: u64, skipping: bool) -> u64 {
+        // Stable, decreasing and exactly representable by a JS Number. The
+        // number alone never authorizes a read, even on a prefix collision.
+        let token = CURSOR_BASE
+            + u64::from_str_radix(&scope[..12], 16).unwrap()
+            + end * 2
+            + u64::from(skipping);
+        let mut entries = self.0.lock().unwrap();
+        if !entries
+            .iter()
+            .rev()
+            .any(|c| c.token == token && c.scope == scope && unchanged_prefix(c.stamp, stamp))
+        {
+            if entries.len() >= 4096 {
+                entries.pop_front();
+            }
+            entries.push_back(Continuation {
+                token,
+                scope: scope.into(),
+                stamp,
+                end,
+                skipping,
+            });
+        }
+        token
+    }
+}
+
 struct Mirror {
     file: File,
     stamp: Stamp,
@@ -142,45 +199,56 @@ impl Mirror {
         ))
     }
 
-    fn page(&mut self, row: &saved::Saved, before: Option<u64>) -> Result<Value> {
-        let end = before.unwrap_or(self.stamp.len);
-        ensure!(end <= self.stamp.len, "BAD_CURSOR");
+    fn page(
+        &mut self,
+        row: &saved::Saved,
+        before: Option<u64>,
+        cursors: &Cursors,
+        scope: &str,
+    ) -> Result<Value> {
+        let (end, skipping) = match before {
+            Some(token) => cursors.resume(token, scope, self.stamp)?,
+            None => (self.stamp.len, false),
+        };
         let start = end.saturating_sub(WINDOW);
-        self.file.seek(SeekFrom::Start(start))?;
-        let mut data = vec![0u8; (end - start) as usize];
-        self.file.read_exact(&mut data)?;
-        let after = platform::path_stamp(&self.path)?;
-        // An append leaves the captured prefix valid. The next watch will
-        // observe its new length. Do not follow a replacement or truncation.
+        let begin = start.saturating_sub(1);
+        self.file.seek(SeekFrom::Start(begin))?;
+        let mut buf = vec![0u8; (end - begin) as usize];
+        self.file.read_exact(&mut buf)?;
         ensure!(
-            after == self.stamp
-                || (after.dev == self.stamp.dev
-                    && after.ino == self.stamp.ino
-                    && after.len > self.stamp.len),
+            unchanged_prefix(self.stamp, platform::path_stamp(&self.path)?),
             "STALE_BINDING"
         );
-        if before.is_some() {
+        let aligned = start == 0 || buf[0] == b'\n';
+        let mut data = &buf[(start - begin) as usize..];
+        let mut steps = Vec::new();
+        let mut cost = 0;
+        let mut missing = skipping;
+        let mut conflict = false;
+        let mut next = None;
+        let mut newer = None;
+        let mut previous = None;
+        if skipping {
+            // Consume only the remainder of the discarded line. An empty
+            // page still advances, with at most one window read per request.
+            let edge = data.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+            data = &data[..edge];
+            if edge == 0 && start > 0 {
+                next = Some((start, !aligned));
+            }
+        } else if before.is_some() {
             ensure!(data.ends_with(b"\n"), "BAD_CURSOR");
         }
-        // Keep one whole step and its embedded calls together. Cursors are
-        // absolute byte boundaries in this log, separate from live memory IDs.
-        let mut steps = Vec::new();
-        let mut position = end;
-        let mut cost = 0;
-        let mut missing = false;
-        let mut next = None;
-        let mut newer = if before.is_none() {
-            Some(self.expected)
-        } else {
-            None
-        };
+        let mut position = start + data.len() as u64;
         for line in data.split_inclusive(|b| *b == b'\n').rev() {
             let offset = position - line.len() as u64;
-            if offset == start && start != 0 {
+            if offset == start && !aligned {
                 missing = true;
-                if position < end {
-                    next = Some(position);
-                }
+                next = Some(if position < end {
+                    (position, false)
+                } else {
+                    (start, true)
+                });
                 break;
             }
             let parsed = serde_json::from_slice::<Value>(line)
@@ -196,14 +264,29 @@ impl Mirror {
                 "STALE_BINDING"
             );
             let n = step["step_index"].as_u64().unwrap();
+            // Compare even the first excluded candidate, before both
+            // page budgets. The native index can lag a live append.
+            let raw = line.strip_suffix(b"\n").unwrap_or(line);
+            let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+            if let Some(next_index) = newer {
+                missing |= n.checked_add(1) != Some(next_index);
+                if n == next_index && previous == Some(raw) {
+                    position = offset;
+                    continue;
+                }
+                conflict |= n >= next_index;
+            } else if before.is_none() {
+                missing |= n.saturating_add(1) < self.expected;
+            }
             let calls = step["tool_calls"].as_array().map_or(0, Vec::len);
             let weight = 1 + calls.min(32);
             if cost + weight > MAX_ROWS || steps.len() >= 64 {
-                next = Some(position);
+                next = Some((position, false));
                 break;
             }
-            missing |= calls > 32 || newer.is_some_and(|v| v > n.saturating_add(1));
+            missing |= calls > 32;
             newer = Some(n);
+            previous = Some(raw);
             steps.push((offset, step));
             cost += weight;
             position = offset;
@@ -220,16 +303,21 @@ impl Mirror {
             && last + 1 < steps.len()
         {
             steps.truncate(last + 1);
-            next = Some(steps[last].0);
+            next = Some((steps[last].0, false));
         }
         if next.is_none() && newer.is_some_and(|v| v > 0) {
             missing = true;
         }
+        let next = next.map(|(at, skip)| cursors.issue(scope, self.stamp, at, skip));
         let mut history = History::default();
         for (offset, step) in steps.into_iter().rev() {
+            if conflict {
+                history.pending.clear();
+            }
             history.add(&row.key, offset, &step);
         }
-        let mut page = json!({"writer_busy":true,"history_source":"local","mirror_format":2,"events":history.rows,
+        missing |= history.unsupported;
+        let mut page = json!({"history_unrecognized":history.unsupported,"mirror_id":scope,"writer_busy":true,"history_source":"local","mirror_format":2,"events":history.rows,
             "before":next,"partial":missing || next.is_some(),"history_incomplete":missing});
         if let Some(usage) = history.usage {
             page["usage"] = usage;
@@ -245,8 +333,11 @@ pub(crate) async fn busy(
     base: String,
     since: Option<&str>,
     before: Option<u64>,
+    cursors: Cursors,
+    reader: &str,
 ) -> Result<Value> {
     let row = row.clone();
+    let reader = reader.to_owned();
     let since = since.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
         let mut mirror = Mirror::open(&row).ok();
@@ -256,7 +347,14 @@ pub(crate) async fn busy(
             return Ok(json!({"cursor":cursor}));
         }
         let mut page = match &mut mirror {
-            Some(m) => m.page(&row, before)?,
+            Some(m) => {
+                let scope = digest(format!(
+                    "{}:{}:{}:{}",
+                    reader, row.key, m.stamp.dev, m.stamp.ino
+                ));
+                m.page(&row, before, &cursors, &scope)?
+            }
+            None if before.is_some() => bail!("BAD_CURSOR"),
             None => json!({
                 "writer_busy":true, "events":[], "partial":true, "history_source":"unavailable"
             }),
@@ -269,6 +367,7 @@ pub(crate) async fn busy(
 
 #[derive(Default)]
 struct History {
+    unsupported: bool,
     rows: Vec<Value>,
     pending: Vec<(u64, Option<String>, usize)>,
     usage: Option<Value>,
@@ -357,7 +456,7 @@ impl History {
                     .take(32)
                     .enumerate()
                 {
-                    let id = binding("tool", key, &format!("{index}:{i}"));
+                    let id = binding("tool", key, &format!("{offset}:{i}"));
                     let args = &call["args"];
                     let input = args
                         .as_str()
@@ -401,7 +500,7 @@ impl History {
                     .map(|p| p.2);
                 let id = paired
                     .map(|i| self.rows[i]["id"].clone())
-                    .unwrap_or_else(|| json!(binding("tool", key, &format!("result:{index}"))));
+                    .unwrap_or_else(|| json!(binding("tool", key, &format!("result:{offset}"))));
                 let mut event = detail(
                     tool(&id, &step["tool_name"], step_status(step)),
                     "output",
@@ -434,8 +533,8 @@ impl History {
             "CHECKPOINT" | "CONTEXT_CHECKPOINT" => {
                 self.rows.push(text_event("system", "已压缩上下文"))
             }
-            "SYSTEM_MESSAGE" => (),
-            _ => (),
+            "SYSTEM_MESSAGE" | "USER_INPUT" => (),
+            _ => self.unsupported = true,
         }
         for (i, e) in self.rows[start..].iter_mut().enumerate() {
             *e = stamped(e.take(), at, "engine");

@@ -1006,6 +1006,7 @@ impl Host {
                             a.machine(),
                             Pins {
                                 writable: a.write,
+                                reader: binding("reader", &a.revision, &a.peer),
                                 ..Pins::default()
                             },
                         )
@@ -1046,6 +1047,7 @@ impl Host {
                         Pins {
                             identities: self.db.pins(&a).await?,
                             writable: a.write,
+                            reader: binding("reader", &a.revision, &a.peer),
                         },
                     )
                     .await?,
@@ -1084,6 +1086,7 @@ impl Host {
                             a.machine(),
                             Pins {
                                 writable: a.write,
+                                reader: binding("reader", &a.revision, &a.peer),
                                 ..Pins::default()
                             },
                         )
@@ -1203,6 +1206,7 @@ impl Host {
                         a.machine(),
                         Pins {
                             writable: a.write,
+                            reader: binding("reader", &a.revision, &a.peer),
                             ..Pins::default()
                         },
                     )

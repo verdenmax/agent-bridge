@@ -4512,6 +4512,14 @@ async def check_acp_history(b, link, browser):
         await expect(page.locator("#messages")).to_contain_text("local answer")
         await expect(page.locator("#messages")).to_contain_text("附件不可用")
         await expect(page.locator("#send")).to_be_disabled()
+        log.write_text("".join(json.dumps(dict(step_index=i,type="USER_INPUT",content=f"old {i}"))+"\n"
+                               for i in range(70) if i!=1))
+        await page.locator("#retryWriter").click()
+        await expect(page.locator("#messages")).to_contain_text("old 69")
+        await expect(page.locator("#writerMessage")).to_contain_text("正在显示本地只读记录")
+        await page.evaluate("loadEarlier()")
+        await expect(page.locator("#previous")).to_contain_text("old 0")
+        await expect(page.locator("#writerMessage")).to_contain_text("可能不完整")
         log.unlink()
         await expect(page.locator("#forkWriter")).to_be_visible()
         # Only the outcome is simulated. A lookup may not create a second fork.
