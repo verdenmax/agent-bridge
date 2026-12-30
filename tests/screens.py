@@ -5620,6 +5620,7 @@ async def offline_history(b,link):
             try:
                 await app.locator("#switcher").tap()
                 await expect(saved_task).to_be_in_viewport(ratio=.98)
+                await expect(app.locator("#dialogBody .entry").first).to_have_attribute("data-session",live)
             finally:
                 scope_gate.set()
                 scope_gate=None

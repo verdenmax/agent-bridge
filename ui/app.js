@@ -7316,11 +7316,24 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     const source=localRows(historyCache.tasks(true)).filter(r=>!promoted?.has(threadKey(r)));
     const {page:items,extra}=savedWindow(source,initialDepth);
     if(extra)items.unshift(extra);
+    // Rank only the display rows already selected for this preview. Do not
+    // import a binding, controls or an extra page while rechecking the grant.
+    const rank=new Map();
+    if(!q.value.trim()&&!project.value&&sort.value==="recent"){
+      const visible=new Map(items.map(r=>[r.session,r.project]));
+      const leading=topTasks({
+        matches:r=>visible.has(r.session)&&visible.get(r.session)===r.project,
+        pins:()=>items.filter(r=>r.pinned),
+        observed:()=>items.filter(r=>desktopStarts.has(r.session)).map(r=>({...r,state:"history",desktop_running:true}))
+      });
+      leading.forEach((r,i)=>rank.set(r.session,i));
+      items.sort((a,b)=>(rank.get(a.session)??rank.size)-(rank.get(b.session)??rank.size));
+    }
     const places=projectLabels([...new Set(items.map(r=>r.project).filter(Boolean))]);
     const entry=taskEntries(list,taskMarkers(items));
     const nodes=[],addHeading=headingsFor(nodes,sort.value,path=>places.get(path)||folderName(path));
     for(const r of items){
-      if(r!==extra)addHeading(r,r);
+      if(r!==extra&&!rank.has(r.session))addHeading(r,r);
       const b=entry({...r,preview:true},places.get(r.project),r);
       highlightTask(b,r.session===(current?.session||pages.local?.row.session));
       nodes.push(b);
