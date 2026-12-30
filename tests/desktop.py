@@ -629,10 +629,17 @@ async def workspace(b,root,session,other,peer,remote):
             assert "gpt-5.5" in (await b.call("models",check_task))["models"]
             # A delayed rollout must match the acknowledged native turn.
             late=records/"late.jsonl"
-            late.write_text(log("session_meta",id="00000000-0000-4000-8000-000000000097",cwd=str(root))+
-                            log("event_msg",type="user_message",message="late-rollout"))
+            late.write_text(log("session_meta",id="00000000-0000-4000-8000-000000000097",cwd=str(root)))
+            await b.call("create","--resume","log-absent","--id","index-metadata")
+            binding=next(r for r in await b.call("list") if r["session"]==check_task)
+            empty=next(r for r in (await b.call("library","--query","未命名任务"))["items"]
+                       if r["thread_ref"]==binding["thread_ref"])
+            assert empty["untitled"] and binding.get("message_preview") and not binding.get("title")
+            with late.open("a") as out:
+                out.write(log("event_msg",type="user_message",message="late-rollout"))
             await b.call("create","--resume","log-absent","--id","index-late")
             item,=(await b.call("library","--query","late-rollout"))["items"]
+            assert item["session"]==empty["session"] and not item.get("untitled")
             reopen=("create","--resume",item["session"])
             assert (await b.call(*reopen,"--id","before-marker"))["detail"]=="STALE_BINDING"
             with late.open("a") as out:

@@ -396,7 +396,7 @@ impl Task {
                 s.events.origin = Some((prior.origin.clone(), at));
             }
             s.observed = prior.page["engine_settings"].take();
-            s.name = Some(prior.title);
+            s.name = prior.title;
             s.partial = prior.page["partial"] == true;
             s.events.tail = serde_json::from_value(prior.page["events"].take())?;
             s.origin = Some(Arc::new(prior.origin));
@@ -494,12 +494,12 @@ impl Task {
         let mut s = self.state.lock().await;
         // A rename can be acknowledged during the first turn, before the
         // first checkpoint learns the original, auto-generated title.
-        if view.origin.named() && s.name.as_deref() == Some(&view.title) {
+        if view.origin.named() && s.name == view.title {
             s.pending_names.clear();
         } else if s.name.is_none()
             || view.origin.named() && prior.is_none() && s.pending_names.is_empty()
         {
-            s.name = Some(view.title);
+            s.name = view.title;
         }
         s.unbound_turn = None;
         s.origin = Some(Arc::new(view.origin));
@@ -708,13 +708,12 @@ impl Task {
             // The index may still be waiting for the native child name or
             // the most recent rename accepted on its verified parent.
             let parent = parent_title.unwrap_or_else(|| source.title());
-            prior.title = self
-                .state
-                .lock()
-                .await
-                .name
-                .take()
-                .unwrap_or_else(|| format!("分支 · {}", parent.trim_start_matches("分支 · ")));
+            prior.title =
+                Some(
+                    self.state.lock().await.name.take().unwrap_or_else(|| {
+                        format!("分支 · {}", parent.trim_start_matches("分支 · "))
+                    }),
+                );
         }
         // The copied log can end in the parent's turn_context. This unpublished
         // child's feed contains only the validated thread/fork settings.

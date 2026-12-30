@@ -69,7 +69,7 @@ pub(crate) async fn directory(cfg: &Config) -> Result<Vec<Saved>> {
                     .as_str()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or("未命名任务"),
+                    .unwrap_or_default(),
             );
             let key = binding("log-agy", &project.to_string_lossy(), id);
             entries.insert(

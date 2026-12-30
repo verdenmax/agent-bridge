@@ -124,8 +124,15 @@ struct NativeName {
     text: String,
 }
 impl Summary {
+    // A metadata-only log must not rename a live task to a display placeholder.
+    fn known_title(&self) -> Option<&str> {
+        self.native_name
+            .as_ref()
+            .map(|n| n.text.as_str())
+            .or_else(|| (!self.title.is_empty()).then_some(self.title.as_str()))
+    }
     fn title(&self) -> &str {
-        self.native_name.as_ref().map_or(&self.title, |n| &n.text)
+        self.known_title().unwrap_or("未命名任务")
     }
     fn acp(row: &agy::saved::Saved) -> Self {
         Self {
@@ -169,6 +176,9 @@ impl Summary {
             "can_resume": self.resumable(), "same_project": local, "pinned": pinned,
             "can_pin": writable && !self.subagent && (machine || local)
         });
+        if self.known_title().is_none() {
+            row["untitled"] = json!(true);
+        }
         if let Some(origin) = self.thread_origin {
             row["thread_origin"] = json!(origin);
         }
@@ -614,7 +624,7 @@ fn indexed(
     let title = title
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "未命名任务".to_owned());
+        .unwrap_or_default();
     let active_root = path
         .ancestors()
         .take(5)
@@ -671,12 +681,16 @@ fn indexed(
                 format!(
                     "子 Agent · {}",
                     agent_name
-                        .unwrap_or(title)
+                        .unwrap_or_else(|| if title.is_empty() {
+                            "未命名任务".into()
+                        } else {
+                            title
+                        })
                         .chars()
                         .take(90)
                         .collect::<String>()
                 )
-            } else if forked {
+            } else if forked && !title.is_empty() {
                 format!(
                     "分支 · {}",
                     clean(&title).chars().take(90).collect::<String>()
@@ -692,7 +706,7 @@ pub struct Conversation {
     pub cfg: Config,
     pub engine: &'static str,
     pub native: String,
-    pub title: String,
+    pub title: Option<String>,
     pub page: Value,
     pub running: bool,
     pub origin: Origin,
@@ -1437,7 +1451,7 @@ impl Library {
                 },
                 cfg: config,
                 engine: entry.engine,
-                title: entry.title().to_owned(),
+                title: entry.known_title().map(str::to_owned),
                 native: entry.summary.native,
                 page,
             })
@@ -1715,7 +1729,7 @@ impl Library {
                 if parent.is_none() {
                     let mut items = all()
                         .filter(|e| allowed(e))
-                        .map(|e| (&e.key, e.stamp, e.title(), e.archived))
+                        .map(|e| (&e.key, e.stamp, e.known_title(), e.archived))
                         .collect::<Vec<_>>();
                     items.sort_unstable();
                     result["items_revision"] = json!(digest(serde_json::to_vec(&items)?));

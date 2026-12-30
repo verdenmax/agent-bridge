@@ -758,6 +758,13 @@ async def check_running_order(page):
         if(subtitle(unnamed).previousElementSibling.textContent!==preview.message_preview||
            subtitle(right).previousElementSibling.textContent!==right.title)
           throw Error("missing managed prompt preview or native title lost");
+        const pending={...preview,thread_ref:"header-only"},pendingKey=threadKey(pending);
+        try{
+          namesByThread.set(pendingKey,{title:"未命名任务",untitled:true});
+          if(taskTitle(pending)!==preview.message_preview)throw Error("metadata hid prompt");
+          namesByThread.set(pendingKey,{title:"未命名任务"});
+          if(taskTitle(pending)!=="未命名任务")throw Error("literal title hidden");
+        }finally{namesByThread.delete(pendingKey);}
         draw(unnamed);
         if(tags()||subtitle(unnamed).previousElementSibling.textContent!=="未命名任务")
           throw Error("unexpected ID in the untitled task");
