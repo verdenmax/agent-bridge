@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import shutil
 import signal
+import sys
 import re
 import tempfile
 
@@ -10695,8 +10696,17 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 
 
 async def independent_screens():
-    await main(preview_screens)
-    await main(offline_history)
+    # Each app owns the native library's process-wide disconnect signal.
+    # A separate browser context alone would still cancel the other phone.
+    child=await asyncio.create_subprocess_exec(sys.executable,"-B",__file__,"--independent")
+    try:
+        status=await child.wait()
+        assert status==0,f"independent screens exited with {status}"
+    finally:
+        if child.returncode is None:
+            try:child.terminate()
+            except ProcessLookupError:pass
+            await child.wait()
 
 
 async def check_screens():
@@ -10705,6 +10715,10 @@ async def check_screens():
     loop=asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM,asyncio.current_task().cancel)
     try:
+        if sys.argv[1:]==["--independent"]:
+            await main(preview_screens)
+            await main(offline_history)
+            return
         async with asyncio.TaskGroup() as runs:
             runs.create_task(independent_screens())
             runs.create_task(main(screens))
