@@ -422,8 +422,8 @@ const archivePreview=(()=>{
       path.append(el("bdi",path.title));
       bar.append(path,el("small",entries.length+" 项"));
       list.append(bar);
-      if(folder===root&&skipped)list.append(el("p","已略过 "+skipped+" 个不安全、重复或无法识别的条目。","archiveHint"));
-      if(!entries.length)list.append(el("p","此目录为空","archiveHint"));
+      if(folder===root&&skipped)list.append(el("p","已略过 "+skipped+" 个路径过长、不安全、重复或无法识别的条目。","archiveHint"));
+      else if(!entries.length)list.append(el("p","此目录为空","archiveHint"));
       const rows=el("div",null,"archiveRows");list.append(rows);
       function item(entry){
         const row=button("","quiet archiveRow",async()=>{

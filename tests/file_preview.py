@@ -318,15 +318,16 @@ async def stream_archive(page,project,store):
         await expect(viewer.locator(".archiveRow")).to_have_count(1)
         assert not await viewer.locator(".archiveRow:focus,.fileActions button:focus").count()
         assert len(reads)==2 and reads[0]==(None,0) and reads[1][0]==0 and 0<reads[1][1]<512,reads
+        member=viewer.get_by_role("button",name="说明.txt")
         for _ in range(2):
-            await viewer.get_by_text("说明.txt",exact=True).press("Enter")
+            await member.press("Enter")
             await expect(viewer.locator("pre")).to_have_text(text.decode())
             await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
             await viewer.get_by_label("返回压缩包").click()
         assert reads[2:]==[(2,len(text)),(2,0)],reads
         with tarfile.open(path,"w:gz") as out:
             out.addfile(tarfile.TarInfo("新版本.txt"))
-        await viewer.get_by_text("说明.txt",exact=True).press("Enter")
+        await member.press("Enter")
         await expect(viewer.locator(".problem")).to_contain_text("文件已更新")
         await expect(viewer.get_by_role("button",name="保存到设备")).to_be_hidden()
         await viewer.get_by_role("button",name="重新打开").click()
@@ -926,7 +927,14 @@ async def preview_contract(pc,app,device,capture):
         with zipfile.ZipFile(site,"w",zipfile.ZIP_DEFLATED) as out:
             out.writestr("图.png",PIXEL)
             out.writestr("摘要/index.html",REPORT)
+            out.writestr("库存.xlsx",workbook.getvalue())
         await show("报告.zip",site.getvalue())
+        member=popup.get_by_role("button",name="库存.xlsx")
+        await member.click()
+        await expect(popup.locator(".workbookTable tr")).to_have_text(["库存","21"])
+        await expect(popup.get_by_role("button",name="压缩目录")).to_have_count(0)
+        await popup.get_by_label("返回压缩包").click()
+        await expect(member).to_be_focused()
         await popup.get_by_text("摘要",exact=True).click()
         await popup.get_by_text("index.html",exact=True).click()
         await check_picture(popup)

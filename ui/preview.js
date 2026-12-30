@@ -641,14 +641,17 @@ const filePreview=(()=>{
 
   async function archiveView(options,blob,name,tools){
     const {view,signal,archive,copy}=options;
-    const returning=!!archive.index;
+    // An extracted workbook has its own bytes but no nested directory.
+    // Back belongs to its containing archive.
+    const returning=!!archive?.index;
     if(!/\.xlsx$/i.test(name)||returning&&!archive.worksheet)return archivePreview.mount(options);
-    if(archive.source.size===0){
+    const size=blob?.size??archive.source.size;
+    if(size===0){
       view.append(el("p","工作簿内容为空。","unavailable"));return;
     }
     // Keep member Back on the exact folder and entry. The saved worksheet
     // contains only bounded display data from the same pinned ZIP snapshot.
-    let sheet=archive.worksheet;
+    let sheet=archive?.worksheet;
     if(!returning&&blob&&blob.size<=cardLimit){
       const wait=el("p","正在读取工作表…","previewWait");
       wait.setAttribute("role","status");view.append(wait);
@@ -657,23 +660,28 @@ const filePreview=(()=>{
       wait.remove();
       if(signal.aborted)return;
     }
-    if(sheet)archive.index=sheet.index;
+    if(sheet&&archive)archive.index=sheet.index;
     if(!sheet?.rows.length){
-      const reason=(blob?.size??archive.source.size)>cardLimit?"工作簿超过 2 MiB":
+      const reason=size>cardLimit?"工作簿超过 2 MiB":
         sheet?"工作表预览范围内没有已保存的值":"无法预览此工作表";
+      if(!archive){
+        view.append(el("p",reason+"。"+options.openHint,"unavailable"));return;
+      }
       // Only offer internal files after the archive has a readable directory.
       const intro=el("small",reason+"，已显示内部文件。","workbookHint");
       return archivePreview.mount({...options,intro});
     }
-    archive.worksheet=sheet;
+    if(archive)archive.worksheet=sheet;
     const header=el("div",null,"workbookHeader"),title=sheet.name||"工作表";
     const {rows,columns,chars}=archivePreview.sheetLimit;
     const hint="首张可见表的原始值，不计算公式。"+
       (sheet.clipped?"最多 "+rows+" 行、"+columns+" 列，每格 "+chars+" 字。":"");
     header.append(el("b",title,"workbookTitle"),el("small",hint,"workbookHint"));
-    let directory,table,position;
-    const toggle=button("","quiet previewToggle",()=>directory?showSheet():showDirectory(),{keepFocus:true});
-    toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
+    let directory,table,position,toggle;
+    if(archive){
+      toggle=button("","quiet previewToggle",()=>directory?showSheet():showDirectory(),{keepFocus:true});
+      toggle.setAttribute("aria-controls","fileBody");tools.prepend(toggle);
+    }
     function showDirectory(){
       if(table)position={top:table.scrollTop,left:table.scrollLeft};
       toggle.textContent="工作表";
@@ -689,7 +697,7 @@ const filePreview=(()=>{
         table.tabIndex=0;table.setAttribute("role","region");table.setAttribute("aria-label",title+" 表格预览");
         fitTableHeader(table,signal);
       }
-      toggle.textContent="压缩目录";
+      if(toggle)toggle.textContent="压缩目录";
       view.replaceChildren(header,table);
       if(position)table.scrollTo(position);
       // innerText can add a trailing record in WebKit and cannot distinguish
@@ -850,7 +858,7 @@ const filePreview=(()=>{
           if(/\.pptx?$/i.test(name))view.classList.add("presentationView");
           return pdf(view,bytes,signal,copy,openHint,preview);
         }});
-    }else if(archive){
+    }else if(archive||blob&&mime==="application/zip"&&/\.xlsx$/i.test(name)){
       archiveView({view,signal,copy,report,archive,openHint},blob,name,tools);
     }else if(mime==="application/pdf"){
       view.classList.add("pdfView");
