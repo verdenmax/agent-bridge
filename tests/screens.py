@@ -9158,6 +9158,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await expect(last).to_be_focused()
             await app.set_viewport_size({"width":360,"height":570})
             await expect(last).to_be_in_viewport(ratio=.95)
+            # Reading a different attachment takes precedence over an off-screen tab stop.
+            await drafts.evaluate("tray=>{tray.scrollTop=0;return new Promise(requestAnimationFrame)}")
+            await app.set_viewport_size({"width":350,"height":540})
+            await expect(drafts.locator(".fileOpen").first).to_be_in_viewport(ratio=.95)
             await last.press("Shift+Tab")
             opener=drafts.get_by_label("预览 a.txt（本机 2）")
             await opener.press("Enter")
@@ -9191,6 +9195,21 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await (await choice.value).set_files([{"name":"图.png","mimeType":"image/png","buffer":photo},
                                                {"name":"笔记.txt","mimeType":"text/plain","buffer":b"only-in-preview"}])
         await expect(app.locator("#attachments .chip")).to_have_count(2)
+        # A same-name addition relabels both files. Keep the original
+        # thumbnail, including while its decode is still pending.
+        await drafts.evaluate("""async tray=>{
+          const mark=tray.querySelector(".fileMark"),file=selected[0];
+          const adding=addLocalFiles([new File([file],file.name,{type:file.type})]);
+          if(!$("send").disabled||$("attach").getAttribute("aria-busy")!=="true")
+            throw Error("unchecked file enabled Send or lacked progress");
+          await adding;
+          if(!tray.lastElementChild.textContent.includes("本机 2")||mark!==tray.querySelector(".fileMark"))
+            throw Error("copy changed thumbnail or lost numbering");
+          tray.lastElementChild.querySelector("button.quiet").click();
+          if(mark!==tray.querySelector(".fileMark")||tray.querySelector(".fileFolder")||
+              $("attach").getAttribute("aria-busy")==="true"||$("send").disabled)
+            throw Error("original attachment failed to settle");
+        }""")
         # Choosing the highlighted task again only closes the drawer.
         await app.locator("#switcher").click()
         await app.locator('#modal .entry[aria-current="true"]').click()

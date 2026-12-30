@@ -704,9 +704,11 @@ const messageFiles=(()=>{
       last={x:event.clientX,y:event.clientY,time:event.timeStamp};
     },true);
   }
-  function card(f,draft=false,preview=false,shortFolder,similar,hint){
-    const box=el("span",null,draft?"fileCard chip":"fileCard"),mark=el("span",null,"fileMark");
-    if(!preview){mark.append(icon("document"));thumbnail(mark,f);}
+  function card(f,{draft=false,preview=false,folder:shortFolder,similar,hint,previous}={}){
+    const box=el("span",null,draft?"fileCard chip":"fileCard");
+    // A new sibling can change a draft label without changing the image.
+    const mark=previous?.querySelector(".fileMark")||el("span",null,"fileMark");
+    if(!preview&&!previous){mark.append(icon("document"));thumbnail(mark,f);}
     const b=button("","fileOpen",()=>{if(!$("choicePanel").open)open(f);}),label=el("span",null,"fileLabel");
     // The adjacent save button can bypass preview. Identify its source on touch screens too.
     const copy=copyLabel(f,shortFolder);
@@ -837,7 +839,7 @@ const messageFiles=(()=>{
       const hint=f.implicit&&hints?.get(f.path);
       const key=json(f),old=list.children[i++];
       const reuse=old?.cardKey===key&&!f.local;
-      const node=reuse?old:typeof f==="string"?el("small",f):card(f,false,preview,folder,similar,hint);
+      const node=reuse?old:typeof f==="string"?el("small",f):card(f,{preview,folder,similar,hint});
       if(reuse){
         node.updateHint?.(hint);
         // A second similar filename can arrive while this one's menu is

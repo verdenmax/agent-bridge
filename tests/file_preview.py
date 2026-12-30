@@ -77,7 +77,7 @@ async def reply_cards(page,client,capture):
               const folder="资料/跨部门交接/本季度审批文档/待发布/",name="计算.ts";
               for(const [line,detail] of [[652,"第 652 行"],[null,"12 KiB"]]){
                 const card=messageFiles.card({name,path:folder+name,project:current.project,
-                  fileSession:current.session,line,size:12288},false,true);
+                  fileSession:current.session,line,size:12288},{preview:true});
                 card.style.width="280px";
                 const info=card.querySelector("small"),meta=info.lastElementChild;
                 info.style.fontSize="18px";

@@ -1222,21 +1222,31 @@ document.fonts?.addEventListener("loadingdone",()=>{
       reflowReader(view,state);
   }
 });
-// The received file list remains a sheet. The transcript always uses #scroll.
-if(mobile){
-  const body=$("dialogBody"),screen={};
-  const focusedRow=()=>document.activeElement?.matches(".copyList .settingsItem:focus-visible")&&
+// Keep a keyboard target through reflow until the reader scrolls away.
+function followFileFocus(body,selector){
+  const screen={};
+  const focusedRow=()=>document.activeElement?.matches(selector)&&
     body.contains(document.activeElement)?document.activeElement:null;
-  let followRow=false;
-  body.addEventListener("focusin",()=>{followRow=!!focusedRow();});
+  let progress;
+  body.addEventListener("focusin",()=>{progress=null;screen.top=null;});
   body.addEventListener("scroll",()=>{
-    if(!reflowing(body,screen))followRow=visibleWithin(focusedRow(),body);
+    const row=focusedRow();
+    if(!row||reflowing(body,screen)||body.scrollTop===screen.top)return;
+    const span=body.scrollHeight-body.clientHeight;
+    progress=span&&!visibleWithin(row,body)?body.scrollTop/span:null;
+    screen.top=body.scrollTop;
   },{passive:true});
   new ResizeObserver(()=>{
-    if(followRow)focusedRow()?.scrollIntoView({block:"nearest"});
-    screen.width=body.clientWidth;screen.height=body.clientHeight;
+    const row=focusedRow();
+    if(row){
+      if(progress==null)row.scrollIntoView({block:"nearest"});
+      else body.scrollTop=progress*(body.scrollHeight-body.clientHeight);
+    }
+    screen.width=body.clientWidth;screen.height=body.clientHeight;screen.top=body.scrollTop;
   }).observe(body);
 }
+if(mobile)followFileFocus($("dialogBody"),".copyList .settingsItem:focus-visible");
+followFileFocus($("attachments"),"button:focus-visible");
 // A tap within the last line can leave a short suffix after the caret.
 function caretNearEnd(field){
   const at=field.selectionEnd;
@@ -2151,7 +2161,8 @@ function controls(){
     (current.engine==="codex"||current.managed&&current.engine==="claude"));
   attach.disabled=attach.hidden||lock||!!fileCheck||!readable;
   attach.onclick=canUpload?attachmentOptions:()=>browse();
-  attach.title=canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
+  attach.setAttribute("aria-busy",String(!!fileCheck));
+  attach.title=fileCheck?"正在检查附件…":canUpload?(canBrowse?"添加附件或浏览项目":"添加附件"):"浏览项目文件";
   syncFileRemoval();
   const count=!$("attachments").hidden&&selected.length;
   attach.setAttribute("aria-label",attach.title+(count?"，已选 "+count+" 个附件":""));
@@ -3661,10 +3672,7 @@ let selected=[],fileCheck,projectFilesRemoved=false;
 // Membership marks a restricted copy even for files at the root. The relative
 // folder is only a draft label, never part of the File name or upload.
 const fromProject=new WeakMap();
-// Attachment rows can reflow from several columns to a single scrollable list.
-new ResizeObserver(()=>{
-  $("attachments").querySelector(":focus-visible")?.scrollIntoView({block:"nearest"});
-}).observe($("attachments"));
+
 function resetFiles(){
   projectFilesRemoved=false;
   selected=[];fileCheck=null;clearPicker();$("attachments").replaceChildren();$("attachments").hidden=true;
@@ -3687,16 +3695,22 @@ function renderFiles(){
   const tray=$("attachments"),session=current?.session;
   tray.hidden=!selected.length||busy.has(session)&&!!attempts.get(session)?.outgoing?.files;
   if($("deviceDraftHint"))$("deviceDraftHint").hidden=tray.hidden;
-  tray.replaceChildren();
+  // Preserve active previews and decoded thumbnails for unchanged files.
+  const prior=new Map(Array.from(tray.children,row=>[row.draftFile,row]));
   $("attach").dataset.count=selected.length;
   const folderFor=messageFiles.folderHints(selected.filter(f=>fromProject.has(f)).map(f=>fromProject.get(f)+f.name));
   const similar=messageFiles.similarNames(selected);
   const items=messageFiles.localAttachments(selected);
   syncUploadError(attempts.get(session),items);
-  for(const item of items){
+  const rows=items.map(item=>{
     const file=item.local,path=fromProject.get(file);
     const folder=path===undefined?null:folderFor(path+file.name);
-    const chip=messageFiles.card(item,true,false,folder,similar.has(file.name));
+    const display=json([item.copyNumber,folder,similar.has(file.name)]);
+    const previous=prior.get(file);
+    prior.delete(file);
+    if(previous?.draftDisplay===display)return previous;
+    const chip=messageFiles.card(item,{draft:true,folder,similar:similar.has(file.name),previous});
+    chip.draftFile=file;chip.draftDisplay=display;
     const remove=el("button",null,"quiet");
     remove.onclick=event=>{
       if(!remove.isConnected||remove.disabled)return;
@@ -3711,8 +3725,9 @@ function renderFiles(){
       }
     };
     remove.setAttribute("aria-label","移除 "+chip.querySelector(".fileOpen").title);remove.append(icon("x"));
-    chip.append(remove);tray.append(chip);
-  }
+    chip.append(remove);return chip;
+  });
+  updateRows(tray,rows);
   controls();
 }
 function checkedSelection(files){

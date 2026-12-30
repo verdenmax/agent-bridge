@@ -910,6 +910,16 @@ body:not(.mobile) #agents[open]{
 #composer:not(.listening) .toolbar:has(#attach.reserveSlot)::before{content:"";flex:0 0 34px}
 .mobile #composer:not(.listening) .toolbar:has(#attach.reserveSlot)::before{flex-basis:48px}
 .mobile .composerActions #mic{margin-right:auto}
+/* Lock Send immediately, but don't blink the toolbar for a quick local read. */
+#attach[aria-busy=true]{position:relative;opacity:1;cursor:progress}
+#attach[aria-busy=true]::before{
+  content:"检查中";position:absolute;font-size:10px;white-space:nowrap;color:var(--muted);
+  animation:drawer-hint 0s 180ms backwards
+}
+#attach[aria-busy=true] svg{opacity:0;transition:opacity 0s 180ms}
+#attach[aria-busy=true]~.composerActions :is(#send,#redirect):disabled{
+  transition:opacity 0s 180ms,background-color 0s 180ms,color 0s 180ms
+}
 /* Leave the request distinct from confirmed settings, even on icon-only controls. */
 :is(#policy,#modelPicker).awaitingSettings,#modelPicker[aria-busy=true],#policy:is(.nextReview,.reviewRequired){position:relative}
 :is(#policy,#modelPicker).awaitingSettings::after,#modelPicker[aria-busy=true]::after,#policy:is(.nextReview,.reviewRequired)::after{
