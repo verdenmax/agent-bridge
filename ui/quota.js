@@ -87,7 +87,7 @@ const quota=(()=>{
     // A retry may still be holding its previous offline view.
     if(data.status==="offline"&&list&&[...list.children].every(row=>{
       const entry=cache.get(row.dataset.harness);
-      return entry?.view?.status==="offline"&&entry.until!==Infinity;
+      return entry?.view?.status==="offline"&&(!online||entry.until!==Infinity);
     })){
       list.replaceChildren(el("p",messages.offline,"quotaOffline"));
       return;
@@ -160,13 +160,17 @@ const quota=(()=>{
   }
   function update(node,{opening=false,verified=false}={}){
     const id=cycle,key=node.dataset.harness,old=cache.get(key)?.view,read=fetchQuota(key,verified);
-    const pending=cache.get(key)?.view;
-    if(!online&&!verified&&!pending)renderCard(node,{status:"offline"});
+    const entry=cache.get(key),pending=entry.view,list=node.parentElement;
+    function show(){
+      if(id!==cycle||cache.get(key)!==entry||!inDialog(list)||!allowed())return;
+      if(list.contains(node))render(node,entry.view);
+      else if(entry.view.status!=="offline"&&list.querySelector(".quotaOffline"))populate(list);
+    }
+    // A drawer lookup may still be in flight. Show the offline state as
+    // soon as all cards are mounted, then accept any late reading in place.
+    if(!online&&!verified&&entry.until===Infinity)queueMicrotask(show);
     else if(old!==pending||opening&&hasReading(pending))renderCard(node,pending||{status:"updating"});
-    read.then(()=>{
-      const entry=cache.get(key);
-      if(id===cycle&&entry?.promise===read&&inDialog(node)&&allowed())render(node,entry.view);
-    });
+    read.then(show);
   }
   const visibleCard=key=>document.querySelector(`#modal[open].quotaPage section[data-harness="${key}"]`);
   // Keep valid windows during an outage without starting any network reads.
@@ -200,16 +204,14 @@ const quota=(()=>{
     for(const [key,entry] of cache)entry.promise.then(()=>{
       if(!online||cache.get(key)!==entry||!entry.view?.stale&&entry.view?.status!=="offline")return;
       entry.until=0;
-      const offline=document.querySelector("#modal[open].quotaPage .quotaOffline");
-      if(offline&&allowed()){
-        cache.clear();
-        populate(offline.parentElement);
-        return;
-      }
-      const row=visibleCard(key);
-      if(row&&allowed())update(row);
-      else if(key===selected())sync();
+      tick();
     });
+    // Restore the cards immediately, reusing any outstanding requests.
+    const offline=document.querySelector("#modal[open].quotaPage .quotaOffline");
+    if(offline&&allowed()){
+      for(const entry of cache.values())if(entry.until!==Infinity)entry.until=0;
+      populate(offline.parentElement);
+    }
   }
   function init(){
     for(const b of buttons())b.onclick=open;

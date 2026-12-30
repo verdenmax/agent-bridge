@@ -3245,6 +3245,14 @@ async def offline_history(b,link):
             marker=await batch.nth(79).evaluate("b=>{b.scrollIntoView({block:'center'});return b.dataset.session}")
             reading=app.locator(f'#dialogBody .entry[data-session="{marker}"]')
             await app.wait_for_function("()=>!refreshing")
+            # The drawer's first quota reading may arrive after the list fails.
+            ring=await app.evaluate_handle("""()=>{
+              const call=rpc;
+              let finish;
+              rpc=(op,args)=>op==="quota"?new Promise(resolve=>{finish=resolve}):call(op,args);
+              try{quota.reset();quota.sync();}finally{rpc=call;}
+              return finish;
+            }""")
             offline=True
             await app.evaluate("refresh()")
             await app.wait_for_function("()=>drawer?.local")
@@ -3252,12 +3260,14 @@ async def offline_history(b,link):
             await expect(reading).to_be_in_viewport()
             await expect(batch).to_have_count(121)
             assert await batch.evaluate_all("rows=>rows.every(b=>b.task.local&&!b.task.actions)")
-            # The roster has already confirmed the interruption. Opening
-            # an uncached panel must not wait on three more network timeouts.
-            await app.evaluate("quota.reset()")
+            # Neither wait for the old ring nor start new reads while offline.
             before=offline_quota_reads
             await app.locator("#modal .quotaRing").click()
             await expect(app.locator(".quotaList")).to_have_text("暂时连不上电脑")
+            await ring.evaluate('finish=>finish({status:"ok",windows:[{label:"周额度",remaining:38}]})')
+            await ring.dispose()
+            await expect(app.locator(".quotaList")).to_contain_text("剩余 38%")
+            await expect(app.locator(".quotaList")).to_contain_text("上次读取")
             assert offline_quota_reads==before
             await app.locator("#dialogBack").click()
             await expect(batch).to_have_count(121)
