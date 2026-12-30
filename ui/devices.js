@@ -913,6 +913,7 @@ const phoneAccess=(()=>{
           copy=next;
           canvas.width=0;
           redraw();
+          if(getComputedStyle(canvas).position!=="sticky")canvas.scrollIntoView({block:"nearest"});
         });
         hint.append(format);
       }
