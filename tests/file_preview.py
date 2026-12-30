@@ -179,9 +179,10 @@ async def reply_references(page):
         ["分析.ipynb","Dockerfile"],[],["说明.md","打包.7z"],"验收 清单.docx（不在当前任务目录）",[]],actual
 
     # Prose can mention nonexistent examples. Measure the initial layout
-    # before the visibility observer has a chance to fetch either file.
+    # before the visibility observer has a chance to check the files.
     first=await page.evaluate("""()=>{
-      const row=messageRow({role:"assistant",text:"`old/missing.md` `plan.md` [原件](old/explicit.md)"},current);
+      const text="`old/missing.md` `plan.md` [原件](old/explicit.md) `old/build.zip` `./原始数据.bin`";
+      const row=messageRow({role:"assistant",text},current);
       row.id="referenceProbe";
       row.style.cssText="position:fixed;inset:0;z-index:100;background:var(--surface)";
       document.body.append(row);
@@ -189,11 +190,14 @@ async def reply_references(page):
     }""")
     row=page.locator("#referenceProbe")
     try:
-        assert first==[False,False,True],first
-        await expect(row.locator(".fileLink")).to_have_count(3)
-        await expect(row.locator(".replyFile").nth(1).locator(".fileExcerpt")).to_be_visible()
-        await expect(row.locator(".replyFile").last).to_contain_text("暂时无法读取")
-        await expect(row.locator(".replyFile").first).to_be_hidden()
+        assert first==[False,False,True,False,False],first
+        await expect(row.locator(".fileLink")).to_have_count(5)
+        cards=row.locator(".replyFile")
+        await expect(cards.nth(1).locator(".fileExcerpt")).to_be_visible()
+        await expect(cards.nth(2)).to_contain_text("暂时无法读取")
+        await expect(cards.last).to_contain_text("196 KiB")
+        await expect(cards.first).to_be_hidden()
+        await expect(cards.nth(3)).to_be_hidden()
     finally:
         await row.evaluate("row=>row.remove()")
 

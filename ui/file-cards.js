@@ -235,7 +235,10 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       if(compact||f.local||snapshot&&!snapshot.blob)return;
       const photo=images.test(f.name)||f.mime?.startsWith("image/");
       const binary=photo||documentFile(f.name);
-      if(!binary&&!text.test(f.name)&&!code.test(f.name)&&!f.line&&f.mime!=="text/plain")return;
+      const metadataOnly=!binary&&!text.test(f.name)&&!code.test(f.name)&&!f.line&&f.mime!=="text/plain";
+      // A ZIP or build artifact has no automatic excerpt. Check a path
+      // inferred from prose without downloading any of the file itself.
+      if(metadataOnly&&(!hint||snapshot||!catalog?.file_policy?.ranges))return;
       const limit=binary?filePreview.cardLimit:32768;
       if(binary&&f.size>limit)return;
       // A literal path in prose can be an example. Keep its inline link
@@ -255,11 +258,11 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
         try{
           if(!live())return;
           const reader=snapshot||source(f);
-          const blob=snapshot?snapshot.blob:await reader.prefix(32768,live);
+          const blob=snapshot?snapshot.blob:metadataOnly?await reader.read(0,0,live):await reader.prefix(32768,live);
           if(!blob||!live())return;
           const total=reader.size;
           version=reader.version;
-          const result=await excerpt(f,reader,blob,{photo,binary,limit,live,signal});
+          const result=!metadataOnly&&await excerpt(f,reader,blob,{photo,binary,limit,live,signal});
           update(box,live,()=>{
             box.hidden=false;
             info(result?.detail,total);
