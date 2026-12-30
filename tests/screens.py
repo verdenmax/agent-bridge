@@ -1107,6 +1107,21 @@ async def check_composer(page):
           const output={role:"command",id:"cmd",turn:"turn",text:"first"};
           const plan={role:"plan",id:"plan",turn:"turn",text:"next step"};
           const frame={parts:[output,plan]};
+          // A delayed reconnect can cross another whole turn. A short
+          // shared turn may also end before watch ever reports it active.
+          const delayed={parts:[plan,first]};
+          for(const short of [false,true]){
+            snapshot=short?{events:prior.events}:prior;draw(snapshot);
+            await tick(stream,delayed);
+            if(!short)await tick(stream,Error("OFFLINE"));
+            await tick(watch,{snapshot:{events:final.events,last_turn:short?{id:"turn",status:"interrupted"}:null}});
+            check(false);
+            await tick(watch,{snapshot:{...final,active_turn:"other"}});
+            await tick(watch,{snapshot:{events:final.events}});
+            await tick(stream,delayed);check(false);
+            await tick(stream,{parts:[second]});check(true,1);
+            renderFlow([]);
+          }
           const running={...prior,events:[...prior.events,tool]};
           await tick(stream,frame);await tick(stream,Error("OFFLINE"));
           await tick(watch,{snapshot:running});

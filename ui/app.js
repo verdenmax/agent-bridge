@@ -1174,15 +1174,23 @@ $("agentMessages").addEventListener("toggle",e=>{
   if(e.target.matches("details")&&childReading?.frame.contains(e.target))childReading.onscroll();
 },true);
 $("earlier").onclick=()=>loadEarlier();
-let liveAssistant=false,streamReady=false,flowPaused=false,flowHadReply=false,flowRevision=0,endedFlowTurn;
+let liveAssistant=false,streamReady=false,flowPaused=false,flowHadReply=false,flowRevision=0;
 // Feed removes an assistant item independently of watch publishing its
 // history row. Keep the last rendered text until that handoff, or suppress
 // the item's late deltas if watch already published it.
 const streamedReplies=new Map();
-function finishedFlowTurn(turn){
-  if(!turn||turn===snapshot?.active_turn)return false;
-  const last=snapshot?.last_turn;
-  return turn===endedFlowTurn||turn===last?.id&&["completed","failed","interrupted"].includes(last.status);
+// One delayed stream read can outlast several watch transitions. Remember
+// only confirmed turn IDs, and renew an outstanding cursor before eviction.
+const endedFlowTurns=new Set();
+function retireFlowTurn(turn){
+  if(!turn||endedFlowTurns.has(turn))return;
+  if(endedFlowTurns.size===12){endedFlowTurns.clear();++flowRevision;}
+  endedFlowTurns.add(turn);
+}
+function finishedFlowTurn(turn,view=snapshot){
+  if(!turn||turn===view?.active_turn)return false;
+  const last=view?.last_turn;
+  return endedFlowTurns.has(turn)||turn===last?.id&&["completed","failed","interrupted"].includes(last.status);
 }
 const recordedReply=(view,part)=>part.message_ref&&view?.events.find(e=>!e.streaming&&e.message_ref===part.message_ref);
 function replyParts(parts){
@@ -1225,8 +1233,7 @@ function settleReplies(view,waiting){
     if(r.settled)continue;
     const part=r.part;
     // A delta can already belong to the next turn before watch catches up.
-    const ended=r.turn&&r.turn===snapshot?.active_turn?r.turn!==view.active_turn:
-      !view.active_turn&&waiting.includes(r);
+    const ended=finishedFlowTurn(r.turn,view)||!view.active_turn&&waiting.includes(r);
     const index=part.message_ref?-1:rows.findIndex(e=>(!r.turn||!e.turn||r.turn===e.turn)&&
       (e.text.startsWith(part.text)||e.truncated&&part.text.startsWith(e.text)||part.clipped&&e.text.endsWith(part.text)));
     const record=index>=0?rows.splice(index,1)[0]:recordedReply(view,part);
@@ -1278,7 +1285,7 @@ function reconcileFlow(events){
 function renderFlow(parts,trackReplies=false){
   flowPaused=false;
   if(trackReplies)parts=replyParts(parts);
-  else{streamedReplies.clear();endedFlowTurn=undefined;++flowRevision;}
+  else{streamedReplies.clear();endedFlowTurns.clear();++flowRevision;}
   const bottom=nearEnd(), pane=$("flow"), was=liveAssistant;
   const held=messageFiles.pressedAnchor(bottom&&end);
   liveAssistant=parts.some(p=>p.role==="assistant"&&p.text?.trim());
@@ -2618,8 +2625,10 @@ async function watch(session,active,initialText=""){
       if(data.snapshot){
         const changed=!!snapshot?.active_turn!==!!data.snapshot.active_turn;
         const availability=!!snapshot?.offline!==!!data.snapshot.offline;
-        if(snapshot?.active_turn&&snapshot.active_turn!==data.snapshot.active_turn)endedFlowTurn=snapshot.active_turn;
-        else if(pausedTurn&&!data.snapshot.active_turn)endedFlowTurn=pausedTurn;
+        if(snapshot?.active_turn&&snapshot.active_turn!==data.snapshot.active_turn)retireFlowTurn(snapshot.active_turn);
+        else if(pausedTurn&&!data.snapshot.active_turn)retireFlowTurn(pausedTurn);
+        // Preserve a short shared turn before the next snapshot replaces last_turn.
+        if(finishedFlowTurn(snapshot?.last_turn?.id))retireFlowTurn(snapshot.last_turn.id);
         const settled=settleReplies(data.snapshot,waiting);
         // For managed Codex both channels read the same engine feed.
         // The feed can change and revert between two snapshots. Compare
