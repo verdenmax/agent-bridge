@@ -1801,7 +1801,7 @@ function directoryWindow(scroll,list,item,estimate=66){
 // for reads still requires a positive reply for this exact scope and version.
 function directoryCache(){
   const saved=new Map();
-  const capacity=5000,childPage=500;
+  const capacity=5000,prefixLimit=capacity-500; // Reserve one child page.
   const key=(directory,options)=>json([directory,options]);
   const get=(directory,options)=>saved.get(key(directory,options));
   let count=0;
@@ -1843,11 +1843,11 @@ function directoryCache(){
     }
     return items;
   }
-  return {get,forget,updateSize,preview,put(directory,options,page){
+  return {get,forget,updateSize,preview,prefixLimit,put(directory,options,page){
     const id=key(directory,options);
     // Leave room for one child page. Keep only a real page boundary with
     // the same revision, never invent a cursor for a sliced array.
-    if(page.items.length>(page.next?capacity-childPage:capacity)){
+    if(page.items.length>(page.next?prefixLimit:capacity)){
       if(!page.listing_revision||saved.get(id)?.listing_revision!==page.listing_revision)drop(id);
       return;
     }
@@ -2123,13 +2123,16 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
       }
       const atTrigger=()=>trigger&&document.activeElement===trigger&&(visit?atVisit():nearEnd());
       loading=true;next=null;
-      // Tabbing to the button also scrolls it into view and can start the read.
-      if(trigger){
-        ++sheetPage;
-        trigger.setAttribute("aria-disabled","true");
-        if(after&&!trigger.matches(":focus,.readRetry"))ifStillReading(trigger,()=>{trigger.textContent=progress;});
-        else trigger.textContent=progress;
-      }else reading(foot,progress);
+      // A multi-page return is a single wait. Resetting the delay per
+      // cursor either flashes the hint or hides it for the entire visit.
+      if(!visit||!after){
+        if(trigger){
+          ++sheetPage;
+          trigger.setAttribute("aria-disabled","true");
+          if(after&&!trigger.matches(":focus,.readRetry"))ifStillReading(trigger,()=>{trigger.textContent=progress;});
+          else trigger.textContent=progress;
+        }else reading(foot,progress);
+      }
       const options=filters(),grant=catalog;
       if(visit&&!after){visit.pending=new Map();visit.extended=false;}
       let scopeKey,saved,base;
@@ -2200,7 +2203,13 @@ function fileBrowser({session,project,back,choose,mount,explainScope=false}={}){
         revision=after&&revision!==page.listing_revision?null:page.listing_revision;
         const found=visit&&(visit.refresh?received.has(visit.name):received.get(visit.name)?.directory);
         if(next&&visit&&(visit.refresh||!found)){
-          if(received.size<visit.count)return load(next);
+          if(received.size<visit.count){
+            // A changed parent can outgrow the cache before its rows are
+            // published. Keep the last complete, validated page boundary.
+            if(!unchanged&&revision&&received.size===cache.prefixLimit)
+              cache.put(scopeKey,options,{items:[...received.values()],next,listing_revision:revision});
+            return load(next);
+          }
           if(!found&&visit.name&&!visit.extended&&(visit.refresh||entries.at(-1)?.directory)&&document.activeElement===$("dialogTitle")){
             visit.extended=true;return load(next);
           }
