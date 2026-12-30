@@ -226,8 +226,6 @@ pub(super) fn sensitive(name: &str) -> bool {
             | "id_ecdsa"
             | "id_dsa"
             | "credentials"
-            | "node_modules"
-            | "target"
     ) || lower.starts_with(".env")
         || lower.starts_with("bridge.db")
         || [

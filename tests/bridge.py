@@ -287,6 +287,21 @@ async def file_chunks(call,project):
     import base64
     import tempfile
     await archive_chunks(call,project)
+    # Generated reports and dependency docs use the same scoped reads as source.
+    with tempfile.TemporaryDirectory(dir=project) as tmp:
+        root=Path(tmp)
+        for name in ("target","node_modules"):
+            folder=root/name
+            folder.mkdir()
+            (folder/"report.md").write_bytes(b"report")
+            (folder/"credentials.json").write_bytes(b"private")
+            base=folder.relative_to(project).as_posix()
+            assert [r["name"] for r in (await call("files","--folder",base))["items"]]==["report.md"]
+            assert (await call("read-file",base+"/report.md"))["text"]=="report"
+            part=await call("file-chunk",base+"/report.md","--length","3")
+            assert base64.b64decode(part["data"])==b"rep"
+            await call("file-chunk",base+"/credentials.json",error="DENIED")
+        assert {r["name"] for r in (await call("files","--folder",root.name))["items"]}=={"target","node_modules"}
     with tempfile.TemporaryDirectory(dir=project,prefix="目录 ") as tmp:
         folder=Path(tmp)
         (folder/"子目录").mkdir()
