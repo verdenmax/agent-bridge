@@ -5,7 +5,7 @@
 const conversationNav=(()=>{
   let trigger,windowView,bar,rail,root,frame,scrollFrame;
   let mounted=[],chunks=[],items=[],panel,loading,opening,visit,highlight;
-  let hover,closing,serial=0;
+  let hover,closing,drag,preview,serial=0;
   const source=()=>pages.local?.row||current;
   const sheetOpen=()=>!!(mobile&&panel&&$("modal").open&&panel.box.isConnected);
   const canRead=()=>current&&online&&!pages.local&&catalog?.conversation_navigation;
@@ -50,7 +50,7 @@ const conversationNav=(()=>{
       }
       collect();
       trigger.hidden=!items.length&&base()==null;
-      if(!trigger.hidden)updateMarks();
+      updateMarks();
       updateBar();
       if(active()){
         render();
@@ -75,25 +75,139 @@ const conversationNav=(()=>{
     return mounted[Math.max(0,low-1)]?.key;
   }
   function updateMarks(){
-    if(mobile||trigger.hidden)return;
-    const n=Math.min(Math.max(1,Math.floor((root.clientHeight-24)/9)),28,items.length||3);
+    const height=drag?.height??root.clientHeight;
+    if(mobile){
+      rail.hidden=trigger.hidden||height<186;
+      if(rail.hidden&&drag)cancelDrag();
+    }
+    if(trigger.hidden||rail.hidden)return;
+    const rows=drag?.rows||items;
+    const n=mobile?Math.min(19,Math.floor((height-144)/11),rows.length||3):
+      Math.min(Math.max(1,Math.floor((height-24)/9)),28,rows.length||3);
+    if(mobile&&!drag){
+      const size=Math.min(height-144,Math.max(72,(n-1)*12+22))+"px";
+      if(rail.style.height!==size)rail.style.height=size;
+    }
     if(rail.childElementCount!==n)
       rail.replaceChildren(...Array.from({length:n},()=>el("i")));
-    const key=currentKey(),at=items.findIndex(x=>x.key===key);
-    const tick=at<0?-1:Math.round(at*(n-1)/Math.max(1,items.length-1));
+    const key=drag?.rows?null:currentKey(),at=drag?.index??rows.findIndex(x=>x.key===key);
+    const tick=at<0?-1:Math.round(at*(n-1)/Math.max(1,rows.length-1));
     for(let i=0;i<n;i++)rail.children[i].classList.toggle("here",i===tick);
+  }
+  // The round button remains the accessible path to the same directory.
+  // Keep the narrow touch strip outside the scroll container and off the text.
+  function bindScrubber(){
+    preview=el("div");
+    preview.id="outlinePreview";preview.setAttribute("aria-hidden","true");
+    rail.hidden=preview.hidden=true;
+    trigger.before(rail,preview);
+    rail.oncontextmenu=e=>e.preventDefault();
+    rail.onpointerdown=e=>{
+      if(!e.isPrimary||e.button!==0||drag||opening||active()||tour.active())return;
+      // WebKit can otherwise start a native text drag outside the strip
+      // and never deliver the matching pointerup.
+      e.preventDefault();
+      rail.setPointerCapture(e.pointerId);
+      const d=drag={id:e.pointerId,x:e.clientX,y:e.clientY,start:e.clientY,
+        rect:rail.getBoundingClientRect(),height:root.clientHeight};
+      d.hold=setTimeout(()=>startDrag(d),190);
+    };
+    rail.onpointermove=e=>{
+      if(drag?.id!==e.pointerId)return;
+      // Slide left to abandon the jump, even outside the original strip.
+      if(e.clientX<drag.x-66){cancelDrag();return;}
+      const moved=Math.abs(e.clientY-drag.start)>5;
+      drag.y=e.clientY;
+      if(!drag.started&&moved)startDrag(drag);
+      else if(drag.rows)showPrompt(drag);
+    };
+    rail.onpointercancel=rail.onlostpointercapture=e=>{
+      if(drag?.id===e.pointerId)cancelDrag();
+    };
+    rail.onpointerup=e=>{
+      const d=drag;
+      if(d?.id!==e.pointerId)return;
+      const selected=d.rows?.[d.index];
+      cancelDrag();
+      if(e.clientX<d.x-66||document.hidden||document.querySelector("dialog[open]"))return;
+      // Releasing a hold before an older page arrives must not open a
+      // second reader or repeat its pending request.
+      if(!d.started){open();return;}
+      if(!selected)return;
+      // Resolve the original key against the latest page, never its ordinal.
+      const item=items.find(row=>row.key===selected.key);
+      if(item)jump(item);
+      else flash("记录已变化，请重新选择");
+    };
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelDrag();});
+    document.addEventListener("pointerdown",e=>{if(drag&&e.pointerId!==drag.id)cancelDrag();},true);
+    window.addEventListener("blur",cancelDrag);
+  }
+  async function startDrag(d){
+    if(drag!==d||d.started)return;
+    d.started=true;
+    // A recent window can contain only tool output. Fill that gap on
+    // deliberate contact, never on each move or each transcript update.
+    try{
+      for(let i=0;i<4&&items.length<2&&boundary()!=null;i++){
+        if(!d.wait)d.wait=setTimeout(()=>{
+          preview.style.bottom="calc(var(--reader-height)/2)";
+          preview.textContent="正在查找提问…";preview.hidden=false;
+        },160);
+        const before=boundary(),chunk=await fetchChunk(before,d);
+        if(drag!==d)return;
+        if(before!==boundary())break;
+        chunks.push(chunk);collect();
+      }
+    }catch(e){
+      if(drag!==d)return;
+      if(e.message==="DENIED"){failureHint(e);return;}
+    }
+    clearTimeout(d.wait);
+    if(!items.length){
+      preview.style.bottom="calc(var(--reader-height)/2)";
+      preview.textContent="轻点刻度，在目录中查找更早的提问";
+      preview.hidden=false;
+      return;
+    }
+    // collect() publishes a new array. Preserve this one until release so
+    // a watch or cache handoff cannot change what is under the finger.
+    d.rows=items;
+    rail.classList.add("scrubbing");
+    showPrompt(d);
+  }
+  function showPrompt(d){
+    const top=d.rect.top+10,span=d.rect.height-20;
+    const ratio=Math.min(1,Math.max(0,(d.y-top)/span));
+    const index=Math.round(ratio*(d.rows.length-1));
+    if(index===d.index)return;
+    d.index=index;
+    const item=d.rows[index];
+    label(preview,item,"",index+1+" / "+d.rows.length);
+    const offset=d.rows.length===1?0:(.5-index/(d.rows.length-1))*span;
+    preview.style.bottom=(d.height/2+offset)+"px";
+    preview.hidden=false;
+    updateMarks();
+  }
+  function cancelDrag(){
+    if(!drag)return;
+    clearTimeout(drag.hold);clearTimeout(drag.wait);
+    drag=null;
+    rail.classList.remove("scrubbing");
+    preview.hidden=true;preview.replaceChildren();preview.signature=null;
+    updateMarks();
   }
   function describe(item){
     const docs=item.attachments-item.images;
     return [item.images?item.images+" 张图片":"",docs?docs+" 个文件":""].filter(Boolean).join(" · ");
   }
   // Keep hits in long messages visible without transferring the entire text.
-  function label(node,item,query){
+  function label(node,item,query,ordinal=""){
     const text=item.hit||item.text,at=query?text.toLowerCase().indexOf(query):-1;
     const start=Math.max(0,at-22),end=start+Math.max(130,query.length+54);
     const before=start||item.prefix?"…":"",after=text.length>end||item.clipped?"…":"";
     const file=describe(item),preview=text.slice(start,end);
-    const signature=json([preview,query,file,item.timestamp,before,after]);
+    const signature=json([preview,query,file,item.timestamp,before,after,ordinal]);
     if(node.signature===signature)return;
     node.signature=signature;
     const body=el("span",null,"outlineText");
@@ -101,7 +215,8 @@ const conversationNav=(()=>{
     if(at<0)body.append(before+preview+after);
     else body.append(before+text.slice(start,at),el("mark",text.slice(at,at+query.length)),text.slice(at+query.length,end)+after);
     node.replaceChildren(body);
-    if(item.timestamp)node.append(el("time",clockLabel(item.timestamp,true)));
+    const stamp=item.timestamp&&clockLabel(item.timestamp,true);
+    if(stamp||ordinal)node.append(el("time",[ordinal,stamp].filter(Boolean).join(" · ")));
   }
   function firstVisible(list,top){
     let low=0,high=list.children.length;
@@ -153,7 +268,7 @@ const conversationNav=(()=>{
   async function fetchChunk(before,token=loading){
     const chunk={before};
     const cached=mobile&&await historyCache.navigationPage(before);
-    if(token!==loading&&token!==opening)throw Error("CANCELLED");
+    if(token!==loading&&token!==opening&&token!==drag)throw Error("CANCELLED");
     if(cached){
       chunk.saved=cached.saved;
       chunk.next=cached.before;
@@ -233,6 +348,7 @@ const conversationNav=(()=>{
     for(const item of items)delete item.hit;
   }
   function open(preview=false){
+    cancelDrag();
     if(active()){
       if(!preview){panel.pinned=true;panel.input.focus({preventScroll:true});}
       return;
@@ -442,6 +558,7 @@ const conversationNav=(()=>{
     if(at>=0)await jump(items[at+direction]);
   }
   function back(latest=false){
+    if(drag){cancelDrag();return true;}
     if(active()){close();return true;}
     if(!visit)return false;
     opening=null;
@@ -456,7 +573,8 @@ const conversationNav=(()=>{
   }
   function reset(){
     if(!trigger)return;
-    close();clearWindow();
+    cancelDrag();close();clearWindow();
+    if(mobile)rail.hidden=true;
     mounted=[];chunks=[];items=[];visit=null;
     trigger.hidden=bar.hidden=true;
     highlight?.classList.remove("jumpTarget");highlight=null;
@@ -472,6 +590,7 @@ const conversationNav=(()=>{
     }
   }
   function sent(){
+    cancelDrag();
     if(!visit&&!panel)return;
     close();clearWindow();
     visit=null;updateBar();
@@ -481,6 +600,7 @@ const conversationNav=(()=>{
   function init(){
     trigger=$("outlineButton");rail=$("outlineTicks");bar=$("jumpBar");
     windowView=$("jumpWindow");root=$("scroll");
+    if(mobile)bindScrubber();
     trigger.onclick=()=>{if(active()&&panel.pinned)close();else open();};
     trigger.onpointerenter=e=>{
       if(!mobile&&e.pointerType==="mouse"){
@@ -510,6 +630,7 @@ const conversationNav=(()=>{
     },{passive:true});
     new ResizeObserver(()=>{
       trigger.parentElement.style.setProperty("--reader-height",root.clientHeight+"px");
+      if(mobile){cancelDrag();updateMarks();}
     }).observe(root);
   }
   return {init,sync,sheetOpen,reset,expire,savedRows,sent,back};

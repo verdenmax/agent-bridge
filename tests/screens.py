@@ -3237,7 +3237,7 @@ async def offline_history(b,link):
     def message(i):
         hint=" [查看材料](offline.txt#L1)" if i in (13,169) else ""
         return json.dumps({"type":"response_item","payload":{"type":"message",
-            "role":"assistant" if i else "user","content":[{"text":f"Cached message {i}."+hint}]}})
+            "role":"user" if i in (0,2) else "assistant","content":[{"text":f"Cached message {i}."+hint}]}})
     def trace():
         for i in range(170):
             if i==169:
@@ -3400,7 +3400,8 @@ async def offline_history(b,link):
             assert len(stored)==3 and transfers
             # The mobile library can jump to an uncached page. Neither the
             # outline nor the historical window may replace the cached head.
-            await app.locator("#outlineButton").tap()
+            ticks=app.locator("#outlineTicks")
+            await ticks.tap()
             await app.locator(".outlineEntry").filter(has_text="Cached message 0.").tap()
             await expect(app.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
             await app.locator("#jumpBack").tap()
@@ -3506,11 +3507,41 @@ async def offline_history(b,link):
             await expect(app.locator("#messages")).to_contain_text("Cached message 169.")
             # No network or live binding. A prompt in the linked older page
             # can be read without disturbing the original cached transcript.
+            await expect(ticks).to_be_visible()
+            box=await ticks.bounding_box()
+            x,y=box["x"]+box["width"]/2,box["y"]
+            preview=app.locator("#outlinePreview")
+            transcript=app.locator("#scroll")
+            start=await transcript.evaluate("n=>n.scrollTop")
+            await app.mouse.move(x,y+8)
+            await app.mouse.down()
+            try:
+                await expect(preview).to_contain_text("Cached message 0.")
+                # Keep tracking beyond the strip without scrolling the chat.
+                await app.mouse.move(x-22,y+box["height"]-8)
+                await expect(preview).to_contain_text("Cached message 2.")
+                assert await transcript.evaluate("n=>n.scrollTop")==start
+                await app.mouse.move(x-90,y)
+            finally:
+                await app.mouse.up()
+            await expect(preview).to_be_hidden()
+            await expect(app.locator("#jumpBar")).to_be_hidden()
+            await expect(app.locator("#modal")).to_be_hidden()
             await app.locator("#outlineButton").tap()
             entry=app.locator(".outlineEntry")
-            await expect(entry).to_have_count(1)
-            await expect(entry).to_contain_text("Cached message 0.")
-            await entry.tap()
+            await expect(entry).to_have_count(2)
+            await entry.filter(has_text="Cached message 2.").tap()
+            await expect(app.locator("#jumpWindow .jumpTarget")).to_contain_text("Cached message 2.")
+            await app.locator("#jumpBack").tap()
+            await app.mouse.move(x,y+box["height"]-8)
+            await app.mouse.down()
+            try:
+                await app.mouse.move(x,y+8)
+                await expect(preview).to_contain_text("Cached message 0.")
+            finally:
+                await app.mouse.up()
+            await expect(preview).to_be_hidden()
+            await expect(app.locator("#jumpWindow .jumpTarget")).to_contain_text("Cached message 0.")
             await expect(app.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
             await expect(app.locator("#jumpWindow")).to_contain_text("Cached message 12.")
             await app.locator("#jumpBack").tap()
