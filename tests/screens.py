@@ -17,7 +17,7 @@ from playwright.async_api import async_playwright, expect
 import zxingcpp
 from clients import Phone, main
 from phone_ui import Device, FileStore, agent_contract, touch_targets
-from file_preview import download_once,preview_contract,reply_cards,reply_file_limits
+from file_preview import download_once,preview_contract,reply_cards,reply_file_limits,reply_references
 
 
 async def hold_key(page,key):
@@ -6583,6 +6583,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                     ["./交付 1.txt","docs/交付 1.txt"],["src/main.rs","docs/src/main.rs"],
                     [r".\目录 B\复核 2.txt","docs/目录 B/复核 2.txt"]]
             # Adjacent project cards may save different files with the same basename.
+            await reply_references(page)
             await reply_file_limits(page,b.project)
             assert await page.evaluate("""()=>{
               const thread={engine:"codex",project:"/work"},paths=["初稿  A/说明.txt","终稿 B/说明.txt"];

@@ -90,6 +90,43 @@ async def reply_cards(page,client,capture):
             await expect(hit).to_have_text("UI preview safe <script>demo</script>")
 
 
+async def reply_references(page):
+    """One reference grammar for streamed replies, independent of the engine."""
+    assert await page.evaluate("""()=>{
+      const thread={project:"/work"};
+      const shown=e=>messageFiles.tool(e,thread)?.querySelector(".fileOpen")?.title;
+      const edit={name:"NotebookEdit",input:JSON.stringify({notebook_path:"/work/book.ipynb"})};
+      return shown(edit)==="book.ipynb"&&!shown({...edit,status:"denied"})&&
+        shown({name:"view_image",input:'{"path":"image.png"}'})==="image.png"&&
+        shown({name:"inspect",attachments:[{path:"/work/src/main.rs",line:3}]})==="src/main.rs · 第 3 行";
+    }""")
+    actual=await page.evaluate(r"""()=>{
+      const cards=(text,project="/work",role="assistant")=>{
+        const row=messageRow({text,role},{session:"test",engine:"codex",project});
+        return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
+      };
+      const cite=':codex-file-citation{path="/work/验收 清单.docx" purpose="output"}';
+      const outside=messageRow({role:"assistant",text:cite},{project:"/other",engine:"codex"});
+      const links='[修复前](sandbox:/work/图%201.png) · [修复后](sandbox:/work/after.png)';
+      const source=':codex-file-citation[来源]{line_range_start=8 purpose="source" path="src/a%20b.rs"}';
+      const inert=[cite.slice(0,-1),cite.replace('purpose','path'),"`"+cite+"`","~~~\n"+links+"\n~~~",
+        "\\"+cite,"["+cite+"](https://example.org)",":codex-file-citation{path='/other/file.docx'}",
+        "[越界](sandbox:/work/%2e%2e/key.txt) [伪装](sandbox://work/a.png) [网络](file://host/work/a.png)",
+        "[损坏](sandbox:/work/%ff.txt) [查询](sandbox:/work/file.pdf?q=x) [外部](sandbox:/work2/x.docx)",
+        "https://example.org/path/sandbox:/work/a.png","`cat 报告.docx`","[坏路径](file:///work/%7f.txt)"];
+      return [
+        cards(links+" "+cite+"\n"+cite),cards(source),
+        cards("file://localhost/work/docs/a%2520b.pdf `sandbox:/work/src/lib.rs#L9`"),
+        cards(":codex-file-citation{path=\"C:\\\\work\\\\文件.pptx\"} [报告](sandbox:/C:/work/a.pdf)","C:\\work"),
+        cards("报告.docx"),cards("`分析.ipynb` 和 `Dockerfile`"),cards(cite,"/work","user"),
+        cards("说明.md\n`打包.7z`"),outside.querySelector(".bubble").textContent,inert.filter(s=>cards(s).length)
+      ];
+    }""")
+    assert actual==[["图 1.png","after.png","验收 清单.docx"],["src/a%20b.rs · 第 8 行"],
+        ["docs/a%20b.pdf","src/lib.rs · 第 9 行"],["文件.pptx","a.pdf"],["报告.docx"],
+        ["分析.ipynb","Dockerfile"],[],["说明.md","打包.7z"],"验收 清单.docx（不在当前任务目录）",[]],actual
+
+
 async def reply_file_limits(page,project):
     """A limit learned from a reply must follow its path, never a basename."""
     with TemporaryDirectory(dir=project) as directory:
@@ -97,7 +134,7 @@ async def reply_file_limits(page,project):
         path=other.relative_to(project).as_posix()
         with other.open("wb") as stream:stream.truncate(64*1024*1024+1)
         await page.evaluate("""path=>{
-          const row=messageRow({role:"assistant",text:"[原稿](plan.md) 和 [第二份]("+path+")"},current);
+          const row=messageRow({role:"assistant",text:'[原稿](sandbox:'+current.project+'/plan.md) 和 :codex-file-citation{path="'+path+'" purpose="output"}'},current);
           row.id="limitProbe";
           row.style.cssText="position:fixed;inset:0;z-index:100;background:var(--surface)";
           document.body.append(row);
@@ -174,6 +211,13 @@ async def preview_contract(pc,app,device,capture):
         out.writestr("../skip.txt","outside")
         out.writestr("corrupt.txt","BAD-CHECKSUM")
     packed=archive.getvalue().replace(b"BAD-CHECKSUM",b"BAD-CHECKSU!")
+    document=io.BytesIO()
+    with zipfile.ZipFile(document,"w",zipfile.ZIP_DEFLATED) as out:
+        out.writestr("word/document.xml",'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                     '<w:body><w:p><w:r><w:t>项目清单</w:t></w:r></w:p><w:p>'
+                     '<w:del><w:r><w:t>旧版</w:t></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:t>隐藏</w:t></w:r>'
+                     '<w:r><w:t>数量</w:t><w:tab/><w:t>8 &lt;img&gt;</w:t></w:r></w:p></w:body></w:document>')
+        out.writestr("word/header1.xml","外部内容")
     workbook=io.BytesIO()
     with zipfile.ZipFile(workbook,"w") as out:
         out.writestr("xl/workbook.xml",'<workbook xmlns:r="urn:relations"><sheets>'
@@ -588,6 +632,12 @@ async def preview_contract(pc,app,device,capture):
         await expect(grid).to_have_js_property("scrollLeft",90)
         await close.click()
         # Workbook cards and the reader must agree on saved values.
+        await show("清单.docx",document.getvalue())
+        await expect(popup.locator(".wordText")).to_have_text("项目清单 数量 8 <img>")
+        assert await popup.locator(".wordText img").count()==0
+        await copy("复制正文")
+        assert await copied()=="项目清单\n数量\t8 <img>"
+        await close.click()
         await show("库存.xlsx",workbook.getvalue())
         table=popup.locator(".workbookTable")
         await expect(table.locator("tr")).to_have_text(["库存","21"])

@@ -1462,6 +1462,7 @@ article.fileMarkdown{border:1px solid var(--line);padding:clamp(14px,3vw,26px);f
 .fileMarkdown>:first-child{margin-top:0}.fileMarkdown>:last-child{margin-bottom:0}
 .fileTable{border:1px solid var(--line);margin:0}
 .workbookHeader{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap;overflow-wrap:anywhere}
+.fileMarkdown.wordText{white-space:pre-wrap;overflow-wrap:anywhere}
 .workbookHint{font-size:12px;color:var(--secondary)}
 .fileTable table,.fileMarkdown table{width:100%;line-height:1.5}
 .fileTable th,.fileTable td{white-space:pre;vertical-align:top}

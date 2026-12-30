@@ -1483,6 +1483,8 @@ async def main(root):
         calls=[e for e in recovered["events"] if e["kind"]=="tool"]
         assert [e["status"] for e in calls]==["done","failed"],calls
         assert calls[0]["id"]!=calls[1]["id"]
+        assert calls[0]["attachments"]==[{"path":str(b.project/"example.txt"),"line":3}]
+        assert not calls[1].get("attachments")
         for call,status in zip(calls,("completed","failed")):
             detail=await b.call("tool-detail",other,call["id"],"--raw")
             first,last=json.loads(detail["text"])

@@ -161,10 +161,8 @@ const archivePreview=(()=>{
     finally{signal.removeEventListener("abort",stop);}
   }
 
-  // Cards and the worksheet reader use the same complete snapshot. Resolve the first
-  // visible sheet through its relationship, never a URL or another host path.
-  const sheetLimit={rows:100,columns:24,chars:512};
-  async function worksheet(blob,signal,brief=true){
+  // Both readers use the same bounded ZIP snapshot and XML validation.
+  async function office(blob,signal){
     if(signal.aborted||blob.size>filePreview.cardLimit)throw invalid();
     const input={size:blob.size,read:(at,n)=>blob.slice(at,at+n)};
     const index=await directory(input,signal);
@@ -182,6 +180,42 @@ const archivePreview=(()=>{
       if(doc.documentElement.localName!==tag||doc.querySelector("parsererror"))throw invalid();
       return doc;
     }
+    return {index,xml};
+  }
+  // Extract only Word body text. Never load relationships, linked objects,
+  // style sheets or embedded media, nor interpret text as HTML or Markdown.
+  async function wordText(blob,signal){
+    const {xml}=await office(blob,signal);
+    const doc=await xml("word/document.xml","document");
+    const ns=doc.documentElement.namespaceURI;
+    if(!["http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        "http://purl.oclc.org/ooxml/wordprocessingml/main"].includes(ns))throw invalid();
+    const body=doc.getElementsByTagNameNS(ns,"body")[0];
+    if(!body)throw invalid();
+    const parts=[];
+    function read(node,depth){
+      if(depth>96)throw invalid();
+      if(node.namespaceURI!==ns)return;
+      switch(node.localName){
+        case "del":case "moveFrom":case "drawing":case "object":case "pict":return;
+        case "r":
+          if(node.getElementsByTagNameNS(ns,"vanish").length)return;
+          break;
+        case "t":parts.push(node.textContent);return;
+        case "tab":parts.push("\t");return;
+        case "br":case "cr":parts.push("\n");return;
+      }
+      for(const child of node.children)read(child,depth+1);
+      if(node.localName==="p")parts.push("\n");
+    }
+    read(body,0);
+    return parts.join("").trim();
+  }
+
+  // Resolve the first visible sheet through its relationship, never a URL or another host path.
+  const sheetLimit={rows:100,columns:24,chars:512};
+  async function worksheet(blob,signal,brief=true){
+    const {index,xml}=await office(blob,signal);
     const all=(node,tag)=>node.getElementsByTagNameNS("*",tag);
     const book=await xml("xl/workbook.xml","workbook");
     const rels=await xml("xl/_rels/workbook.xml.rels","Relationships");
@@ -373,5 +407,5 @@ const archivePreview=(()=>{
     draw(current,archive.focus);
     if(!archive.focus&&archive.top)list.scrollTop=archive.top;
   }
-  return {mount,worksheet,sheetLimit};
+  return {mount,worksheet,sheetLimit,wordText};
 })();

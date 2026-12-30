@@ -215,6 +215,44 @@ fn tool_reverse_order_and_duplicate() {
         assert!(!preview[field].as_str().unwrap().contains("[已隐藏]"));
     }
 
+    for (name, field) in [("view_image", "path"), ("NotebookEdit", "notebook_path")] {
+        let input = json!({(field):"sample.txt","content":"x".repeat(4600)});
+        let row = detail(tool(&json!("read"), &json!(name), "done"), "input", &input);
+        assert_eq!(
+            row["_tool_paths"]["attachments"],
+            json!([{"path":"sample.txt"}])
+        );
+    }
+
+    // Location updates can arrive without input and require both grants.
+    let path = std::env::temp_dir().join("example.rs");
+    let mut row = tool(&json!("loc"), &json!("inspect"), "running");
+    tool_locations(
+        &mut row,
+        &[
+            json!({"path":path, "line":2}),
+            json!({"path":path}),
+            json!({"path":"relative.rs"}),
+            json!({"path":path.with_file_name("token=test")}),
+        ],
+    );
+    let mut changed = tool(&json!("loc"), &Value::Null, "done");
+    merge_tool(&mut row, &changed);
+    for (details, files) in [(false, true), (true, false), (true, true)] {
+        let view = project_view(snapshot(vec![row.clone()], None, false), details, files);
+        let event = &view["events"][0];
+        assert!(event.get("_locations").is_none());
+        if details && files {
+            assert_eq!(event["attachments"], json!([{"path":path,"line":2}]));
+        } else {
+            assert!(event["attachments"].is_null());
+        }
+    }
+    tool_locations(&mut changed, &[]);
+    merge_tool(&mut row, &changed);
+    let view = project_view(snapshot(vec![row], None, false), true, true);
+    assert!(view["events"][0]["attachments"].is_null());
+
     // A result can arrive before a large file change. Preserve the input
     // paths without exposing extra data to a peer lacking file access.
     let id = json!("change");

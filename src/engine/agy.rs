@@ -511,7 +511,10 @@ impl View {
                     None
                 };
                 let name = v.get("title").or(previous).unwrap_or(&v["kind"]);
-                let e = detail(tool(&json!(id), name, status), "input", &v["rawInput"]);
+                let mut e = detail(tool(&json!(id), name, status), "input", &v["rawInput"]);
+                if let Some(locations) = v["locations"].as_array() {
+                    tool_locations(&mut e, locations);
+                }
                 let out = v.get("rawOutput").unwrap_or(&v["content"]);
                 self.append(native(detail(e, "output", out), v))
             }
