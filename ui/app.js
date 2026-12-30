@@ -369,6 +369,8 @@ function attachmentId(file){
 function pressCommand(button){
   // One button serves both manual pairing and cancelling the current request.
   if(button?.id==="paste")return json([button.id,pairGeneration,!!pairingRequest]);
+  // A status lookup can turn Check Branch into a fresh create under a held press.
+  if(button?.id==="forkWriter")return json([version,composerRevision,button.id,current&&pendingBranch(current)?.id]);
   // The same plus button can switch between a picker and direct browsing.
   if(button?.id==="attach")return json([version,button.id,button.onclick===attachmentOptions]);
   // Follow-up answers can stay mounted as the same turn becomes idle
@@ -521,7 +523,7 @@ document.addEventListener("click",event=>{
   const removing=control?.matches("#attachments .chip button.quiet,.fileGrantOptions .row button.quiet");
   // A fast rejection can put the same submission back under the finger.
   // Editing its field already clears lastSurfaceTap.
-  const submission=mobile&&control?.matches("[data-control]");
+  const submission=control?.id==="forkWriter"||mobile&&control?.matches("[data-control]");
   if(last&&!reopen&&(last.guided||last.layer!==layer||layer&&last.page!==sheetPage&&!navigate||
      pageRow||repeatCommand||repeatTask||submission&&last.submission||deciding&&last.decision||removing&&last.removing)&&
      (last.held||repeatTap(last,event))){
@@ -1803,8 +1805,8 @@ function controls(){
   // A subscription changes the action list even when the terminal is
   // waiting on exactly the same question and watch has no new snapshot.
   if(snapshot?.waiting_on&&!snapshot.pending?.length)decisions([],null,snapshot.waiting_on);
-  // A held action must not survive a loss of readiness.
-  if(!ready)++composerRevision;
+  // Retire a held action when its connection or writer notice disappears.
+  if(!ready||!occupied&&!$("writerNotice").hidden)++composerRevision;
   // A connection lock is independent of each request's submission lock.
   for(const group of $("decisions").querySelectorAll("fieldset,.terminalWait button"))
     group.toggleAttribute("disabled",!ready);

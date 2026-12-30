@@ -2423,13 +2423,22 @@ async def check_composer(page):
         const priorRoster=roster,priorHistory=historyModels;
         try{
           const task={...idle,thread_ref:"choice-thread",project:"/choice"};
-          current={...task,session:"log-choice",state:"history",can_resume:true,same_project:true};
+          current={...task,session:"log-choice",state:"history",can_resume:true,can_fork:true,same_project:true};
           historyModels=null;
           mode.dataset.intent="permission";mode.value="auto_review";
           roster=[{...task,readonly_reason:"WRITER_BUSY",actions:["history","models","fork"]}];
           historyOptions(current,snapshot);
           if(mode.value!=="auto_review"||has("permission")||!writerBusy(current,snapshot))
             throw Error("history lock discarded or enabled the draft preset");
+          // Resolving the old fork from the footer changes the same button
+          // from a lookup to a write. Releasing Space cannot create another.
+          const fork=$("forkWriter"),prior={id:"fork",session:current.session,op:"create",fork:true,check:true};
+          unconfirmed.add(prior);controls();
+          if(fork.textContent!=="核对分支")throw Error("missing branch check");
+          fork.dispatchEvent(new KeyboardEvent("keydown",{key:" ",bubbles:true}));
+          unconfirmed.delete(prior);controls();
+          if(fork.textContent!=="分支对话"||fork.dispatchEvent(new KeyboardEvent("keyup",{key:" ",bubbles:true,cancelable:true})))
+            throw Error("held branch check became a create");
           roster=[{...task,actions:["history","send","reviewer","permission"]}];
           historyOptions(current,snapshot);
           if(mode.value!=="auto_review"||!has("permission")||withdrawnReview)
