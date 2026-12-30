@@ -5701,8 +5701,13 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
     const files=button("电脑文件","sideButton drawerFiles",()=>computerFiles()?fileBrowser({back:drawerBack(".drawerFiles")}):browse());
     files.id="drawerFiles";
     files.prepend(icon("folder"));
+    // Keep keyboard focus in the drawer without raising the soft keyboard.
+    function hideAction(action,hidden){
+      if(hidden&&document.activeElement===action)$("close").focus({preventScroll:true});
+      action.hidden=hidden;
+    }
     drawer.syncAccess=()=>{
-      files.hidden=local||!computerFiles()&&(!!current||!projectFiles());
+      hideAction(files,local||!computerFiles()&&(!!current||!projectFiles()));
       files.lastChild.textContent=computerFiles()?"电脑文件":"浏览项目文件";
     };
     drawer.syncAccess();
@@ -5728,7 +5733,7 @@ async function fillDrawer({top,tools,offline,panel,visit,local,search},grant){
     scope.append(panel.filters,count);
     top.after(files);offline.after(scope,list);
     drawer.syncAccess=()=>{
-      create.hidden=local||!catalog?.write;
+      hideAction(create,local||!catalog?.write);
       syncFiles();
     };
     drawer.syncAccess();

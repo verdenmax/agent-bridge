@@ -5845,12 +5845,14 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(notices).to_have_attribute("aria-checked","false")
         # A delayed scope read alone must not restore controls during a list outage.
         defaults=app.get_by_text("新任务默认设置",exact=True)
+        await notices.focus()
         device_ui.list_offline=True
         try:
             await app.evaluate("refresh()")
             await expect(defaults).to_have_count(0)
             await app.evaluate("queryScope()")
             await expect(notices).to_have_count(0)
+            await expect(app.locator(".settingsAccess",has_text="后台审批提醒")).to_be_focused()
             await app.locator("#replayTour").click()
             await expect(app.locator("#dialogError")).to_contain_text("连接电脑后")
         finally:
@@ -7665,10 +7667,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         assert await app.evaluate("""()=>{
           const saved=catalog,create=document.querySelector(".drawerTools .primary");
           try{
+            create.focus({preventScroll:true});
             applyScope({...saved,write:false,decide:false,files:false});
             if(!create.hidden||!$("modal").open||drawer.count.textContent.includes("可操作"))return false;
           }finally{applyScope(saved,true);}
-          return create.isConnected&&!create.hidden;
+          return create.isConnected&&!create.hidden&&document.activeElement===$("close");
         }""")
         await capture(app,"phone-drawer-landscape")
         delayed_search=await app.evaluate_handle("()=>drawer.panel.load")

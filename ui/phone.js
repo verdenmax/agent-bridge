@@ -703,8 +703,14 @@ const phone=(()=>{
   }
   function settingStatus(symbol,text){
     const row=el("div",null,"settingsAccess");
+    row.tabIndex=-1;
     row.append(icon(symbol),el("p",text));
     return row;
+  }
+  function replaceSetting(row,next,control=next){
+    const focused=row.contains(document.activeElement);
+    row.replaceWith(next);
+    if(focused)control.focus({preventScroll:true});
   }
   function permissions(){
     const rows=el("div",null,"systemPermissions"),help=el("p","需要使用相应功能时，应用才会请求权限。","settingsHelp");
@@ -768,7 +774,6 @@ const phone=(()=>{
     const old=target,id=cycle,scope=el("p","正在读取权限…","connectionGrant"),options=el("div",null,"connectionOptions");
     const route=el(connection?"p":"small","正在检查连接…","connectionPath");
     const access=settingStatus("layers","正在核对电脑权限…");
-    access.tabIndex=-1;
     const active=()=>id===cycle&&target===old&&inDialog(route);
     const automatic=old.v===2&&old.fallback==="forward";
     const policy=hostedVersion(old.v)?"自建中继 · P2P 优先":automatic?"P2P 优先 · 自动回切":old.v===2?"仅 P2P 直连":old.relay?"允许中继":"使用配对时的入口";
@@ -928,18 +933,12 @@ const phone=(()=>{
       if(value?.workspace&&value.write){
         if(access.isConnected){
           const defaults=settingRow("新任务默认设置","layers",()=>taskDialog(true));
-          const focused=document.activeElement===access;
-          access.replaceWith(defaults);
-          if(focused)defaults.focus({preventScroll:true});
+          replaceSetting(access,defaults);
         }
       }else{
         access.lastChild.textContent=value?"当前授权不包含新任务设置。":
           isConnecting()?"正在核对电脑权限…":"暂时无法核对电脑权限。";
-        if(!access.isConnected){
-          const focused=document.activeElement===options.firstElementChild;
-          options.firstElementChild.replaceWith(access);
-          if(focused)access.focus({preventScroll:true});
-        }
+        if(!access.isConnected)replaceSetting(options.firstElementChild,access);
       }
       allowAlerts?.(!!(value?.write&&value.decide));
     }
@@ -967,13 +966,13 @@ const phone=(()=>{
       hint.textContent=enabled||allowed?note:"请在电脑上核对手机授权。";
       detail.textContent=enabled||allowed?codex:"允许发送消息和处理审批后，可在这里开启提醒。";
       if($("dialogError").textContent===unconfirmed)$("dialogError").textContent="";
-      if(!enabled&&!allowed){panel.replaceWith(off);return;}
-      if(!panel.isConnected)off.replaceWith(panel);
+      if(!enabled&&!allowed){replaceSetting(panel,off);return;}
       toggle.hidden=false;
       toggle.replaceChildren(icon("bell"),el("span","后台审批提醒"),el("i",null,"noticeSwitch"));
       toggle.setAttribute("role","switch");
       toggle.setAttribute("aria-checked",String(enabled));
       state.hidden=true;
+      if(!panel.isConnected)replaceSetting(off,panel,toggle);
     }
     // The persistent notification can stop alerts outside this page. Only
     // refresh the mounted panel, never race the system permission prompt.
