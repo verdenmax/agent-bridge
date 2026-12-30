@@ -453,6 +453,33 @@ async def check_surface(page, selector, *, dark=False):
     }""",dark), (selector,dark)
 
 
+async def check_child_foreground(page,row):
+    # A suspended WebView may reply after the new foreground read.
+    await row.evaluate("""row=>{
+      const original=rpc,session=row.dataset.session;
+      const check=window.childRead={reads:0,restore(){rpc=original;check.release?.();}};
+      rpc=async(op,args,signal)=>{
+        if(op!=="transcript"||args.session!==session)return original(op,args,signal);
+        const first=++check.reads===1;
+        if(first)await new Promise(resolve=>check.release=resolve);
+        return {events:[{kind:"text",role:"assistant",text:first?"旧记录":"已重新读取"}]};
+      };
+    }""")
+    try:
+        await row.press("Enter")
+        await page.wait_for_function("()=>!!childRead.release")
+        await visibility(page,True)
+        await visibility(page,False)
+        await expect(page.locator("#agentMessages")).to_contain_text("已重新读取")
+        await page.evaluate("async()=>{childRead.release();await new Promise(requestAnimationFrame)}")
+        await expect(page.locator("#agentMessages")).to_contain_text("已重新读取")
+        assert await page.evaluate("childRead.reads===2")
+        await page.locator("#agentClose").press("Enter")
+        await expect(row).to_be_focused()
+    finally:
+        await page.evaluate("()=>{childRead.restore();delete window.childRead}")
+
+
 async def check_nested_return(page,mobile):
     # Only the visible leaf is queried while its parent is covered. Its
     # filtered running count cannot replace that of the whole sibling list.
@@ -5911,6 +5938,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await capture(pc,"child-sidebar")
         # A sibling update while pressing the child must not swallow the click.
         worker=pc.locator("#agentRows .agentRow").filter(has_text="test_runner")
+        await check_child_foreground(pc,worker)
         await worker.evaluate("""row=>row.addEventListener("pointerdown",()=>{
           agentRows($("agentRows"),childPage,childView,()=>subagents(true));
         },{once:true})""")
@@ -10067,6 +10095,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await touch_targets(app,"#agentToggle,#agentsClose,#agents .agentRow")
         await device_ui.check_sheet("#agents")
         await capture(app,"phone-children")
+        await check_child_foreground(app,app.locator("#agentRows .agentRow").filter(has_text="test_runner"))
         await app.get_by_text("test_runner",exact=True).click()
         reader=app.locator("#agentDialog")
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))

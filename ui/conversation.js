@@ -147,9 +147,15 @@ async function agentRange(parent,active,depth,previous,extend,selection){
      !page.items.some(r=>r.session===selected))return libraryRange({parent},active,0,page);
   return page;
 }
+// The desktop aborts the old fetch. A phone may still deliver its reply.
+// Resume only the interrupted page and only after the foreground roster.
+function resumeChildPage(reader){
+  if(reader?.loading&&reader.loading.observation!==observationRevision&&online&&!awaitingRoster())reader.load();
+}
 async function subagents(extend=false){
   const ref=current?.thread_ref,id=version,panel=$("agents"),previous=childPage;
   if(document.hidden||!ref||!catalog?.workspace||current.engine!=="codex")return;
+  resumeChildPage(childReading);
   if(extend?previous?.next==null:childPoll>Date.now())return;
   childPoll=Date.now()+16000;
   const scope=grantKey(catalog),observation=observationRevision;
@@ -418,6 +424,7 @@ function backChild(){
   if(child.source&&scroll.contains(child.source))restoreChildTool(child.source,scroll,parent);
   else parent.focus?.focus({preventScroll:true});
   if(parent.pending)parent.load();
+  else resumeChildPage(parent);
   if(child.listTop!=null)childList(child.row.session,child.listTop);
 }
 function rootReader(){
@@ -468,7 +475,7 @@ function childView(row,listTop,source){
   const position=childReading={row,frame,up,listTop,source,load,refresh,top:0,following:true};
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   // A loaded page may consist entirely of tools now grouped in the live body.
-  let cursor,tail,refreshError,paged=false,loading=false,refreshing=false,failed=false;
+  let cursor,tail,refreshError,paged=false,refreshing=false,failed=false;
   const latest=button("查看最新记录","quiet earlier",()=>refresh(true),{keepFocus:true});
   latest.hidden=true;
   childHeader(position);
@@ -489,7 +496,7 @@ function childView(row,listTop,source){
   // Use the parent's ordinary list poll. A nested reader only needs its own
   // entry from its immediate parent, never the transcripts of hidden layers.
   async function refresh(jump=false){
-    if(!tail||loading||refreshing||!active()||!jump&&!latest.hidden)return;
+    if(!tail||position.loading||refreshing||!active()||!jump&&!latest.hidden)return;
     const index=childPage,grant=grantKey(catalog),observation=observationRevision;
     const valid=()=>active()&&index===childPage&&observation===observationRevision&&grant===grantKey(catalog);
     const foreground=()=>valid()&&online&&!document.hidden&&!document.querySelector("dialog[open]:not(#agents,#agentDialog,#modal)");
@@ -503,7 +510,7 @@ function childView(row,listTop,source){
     try{
       const next=up?(await rpc("library",{parent:up.row.thread_ref,query:row.session})).items
         .find(item=>sameCodexLog(item,row)):root;
-      if(!visible()||loading||!next?.actions?.includes("transcript"))return;
+      if(!visible()||position.loading||!next?.actions?.includes("transcript"))return;
       if(up)rememberChild(up,next);
       if(next.title!==row.title)row=position.row={...row,title:next.title};
       childTitle(position);
@@ -519,7 +526,7 @@ function childView(row,listTop,source){
         return;
       }
       const page=await readingPage(row);
-      if(!visible()||loading)return;
+      if(!visible()||position.loading)return;
       refreshError?.remove();
       const events=page.events;
       const selection=getSelection();
@@ -563,10 +570,12 @@ function childView(row,listTop,source){
     }finally{refreshing=false;}
   }
   async function load(){
-    if(loading||!active())return;
-    loading=true;more.setAttribute("aria-disabled","true");failed=false;
+    if(position.loading?.observation===observationRevision||!active())return;
+    const request=position.loading={observation:observationRevision};
+    more.setAttribute("aria-disabled","true");failed=false;
     try{
       const page=position.pending??await readingPage(row,cursor);
+      if(request.observation!==observationRevision)return;
       position.pending=null;
       if(!active()){
         // Measure the prepended page only when its reader owns the viewport.
@@ -590,10 +599,14 @@ function childView(row,listTop,source){
       rememberReading(scroll,position,first||atTail(scroll));
       if(first&&row.thread_ref)readBranch(position);
     }catch(e){
-      if(id!==version||!frame.isConnected)return;
+      if(request.observation!==observationRevision||id!==version||!frame.isConnected)return;
       if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();return;}
       failed=true;more.textContent=failure(e)+" · 重试";
-    }finally{loading=false;more.removeAttribute("aria-disabled");}
+    }finally{
+      if(request.observation===observationRevision){
+        position.loading=null;more.removeAttribute("aria-disabled");
+      }
+    }
   }
   load();
 }
