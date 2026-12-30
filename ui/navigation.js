@@ -315,13 +315,13 @@ const conversationNav=(()=>{
   function clearWindow(){
     root.inert=false;
     windowView.hidden=true;windowView.replaceChildren();
-    if(visit)visit.saved.clear();
+    if(visit){visit.saved.clear();visit.reading=null;}
   }
   const jumpInset=.2;
   // Preserve a jump through rotation only while the row remains where we
   // placed it. Once the reader scrolls, the usual paragraph anchor wins.
   function jumpAnchor(reader,bounds){
-    if(!highlight||reader!==root||!reader.contains(highlight))return;
+    if(!highlight||!reader.contains(highlight))return;
     const delta=highlight.getBoundingClientRect().top-bounds.top-reader.clientHeight*jumpInset;
     if(Math.abs(delta)<2)return {row:highlight,offset:0,align:jumpInset};
   }
@@ -331,6 +331,10 @@ const conversationNav=(()=>{
     reader.scrollTop+=node.getBoundingClientRect().top-reader.getBoundingClientRect().top-reader.clientHeight*jumpInset;
     node.tabIndex=-1;node.focus({preventScroll:true});
     if(reader===root)trackTranscript();
+    else{
+      visit.reading={};
+      rememberReading(reader,visit.reading,false);
+    }
   }
   // Open an isolated reading window, never turn an older page into the live
   // snapshot. The original composer, pending requests and watch stay mounted.
@@ -519,6 +523,16 @@ const conversationNav=(()=>{
         if(back()){e.preventDefault();if(menu)trigger.focus({preventScroll:true});}
       }
     });
+    // A jump to an unmounted page has its own scroll position. Reuse the
+    // transcript's reflow rules without changing the live reader behind it.
+    windowView.addEventListener("scroll",()=>{
+      const state=visit?.reading;
+      if(state&&!reflowing(windowView,state))rememberReading(windowView,state,atTail(windowView));
+    },{passive:true});
+    new ResizeObserver(()=>{
+      const state=visit?.reading;
+      if(state&&reflowing(windowView,state))reflowReader(windowView,state);
+    }).observe(windowView);
     root.addEventListener("scroll",()=>{
       if(!scrollFrame)scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;updateMarks();});
     },{passive:true});

@@ -930,13 +930,15 @@ async def check_live_pages(pc,append):
     # Editing the query cancels a slow jump. Choosing a different row in
     # the same results must also work before the old location comes back.
     release=asyncio.Event()
-    held=0
+    held=[]
     async def delay_jump(route):
-        nonlocal held
-        if route.request.post_data_json["op"]=="around" and held<2:
-            held+=1
-            await release.wait()
+        if route.request.post_data_json["op"]!="around" or len(held)>=2:
+            return await route.fallback()
+        done=asyncio.Event()
+        held.append(done)
+        await release.wait()
         await route.continue_()
+        done.set()
     await pc.route("**/rpc",delay_jump)
     try:
         status=menu.get_by_role("status")
@@ -949,10 +951,18 @@ async def check_live_pages(pc,append):
         await expect(pc.locator("#jumpWindow .jumpTarget")).to_contain_text(history_line(38))
     finally:
         release.set()
+        # Chromium resumes outstanding interceptions when the last handler
+        # is removed. Finish both controlled requests before detaching it.
+        for done in held:await asyncio.wait_for(done.wait(),6)
         await pc.unroute("**/rpc",delay_jump)
+    assert len(held)==2
     await expect(pc.locator("#jumpWindow .jumpTarget")).to_be_in_viewport()
     await pc.locator("#jumpNext").click()
-    await expect(pc.locator("#jumpWindow .jumpTarget")).to_contain_text(history_line(136))
+    older_target=pc.locator("#jumpWindow .jumpTarget")
+    await expect(older_target).to_contain_text(history_line(136))
+    for viewport in ({"width":650,"height":360},pc.viewport_size):
+        await pc.set_viewport_size(viewport)
+        await expect(older_target.locator(".bubble")).to_be_in_viewport(ratio=.95)
     await pc.locator("#jumpBack").click()
     await expect(pc.locator("#jumpWindow")).to_be_hidden()
     await expect(pc.locator("#text")).to_have_value(draft)
