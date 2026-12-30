@@ -6778,11 +6778,16 @@ async function refreshActivity(row,outdated){
 }
 async function refreshDesktop(){
   if(!catalog?.workspace||(!historyPanels().length&&current?.state!=="history"&&!idleTask(current)))return;
-  const id=version,row=current,stale=historyReadGuard();
+  const row=current,stale=historyReadGuard();
   const permission=watchScopeRevision;
   const outdated=()=>permission!==watchScopeRevision||stale();
   const due=Date.now()>=nextActivity;
-  if(due)refreshActivity(row,outdated);
+  // Controls repaint as soon as their read succeeds. An explicit refresh
+  // still completes only after both the pins and the reader have caught up.
+  await Promise.all([due&&refreshActivity(row,outdated),refreshReader(row,due,outdated,stale)]);
+}
+async function refreshReader(row,due,outdated,stale){
+  const id=version;
   if(row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
   const observed=snapshot;
   try{
