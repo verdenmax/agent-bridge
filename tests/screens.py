@@ -1149,6 +1149,7 @@ async def check_project_browser(page,home,change_scope,store):
     await page.evaluate("readScope()")
     await expect(page.locator(".filePane")).to_have_count(0)
     await expect(browse).to_be_hidden()
+    await expect(page.locator("#taskProjectButton")).to_be_focused()
     await expect(page.locator("#prompt")).to_have_value(draft)
     await expect(project).to_have_value(str(folder))
 

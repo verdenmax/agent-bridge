@@ -5570,7 +5570,10 @@ function pickTaskFolder(trigger,select){
     parentPage(parent);heading.textContent=title;
     for(const node of editor)node.hidden=false;
     body.scrollTop=top;
-    (trigger.hidden||trigger.disabled?heading:trigger).focus({preventScroll:true});
+    // The new grant is already known, but controls() has yet to hide Browse.
+    const focus=computerFiles()&&online&&!trigger.hidden&&!trigger.disabled?trigger:
+      body.querySelector("#taskProjectButton:enabled")||heading;
+    focus.focus({preventScroll:true});
   }
   fileBrowser({
     back:restore,
