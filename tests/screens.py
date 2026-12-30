@@ -8934,6 +8934,12 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                   await new Promise(requestAnimationFrame);
                   if(finish===pending)throw Error("stale quota result after detection: "+status);
                 }
+                finish({status:"unavailable",live_error:"bad_path"});
+                await new Promise(requestAnimationFrame);
+                if(!document.querySelector(".quotaList").textContent.includes(errors.HARNESS_BAD_PATH))
+                  throw Error("installation problem lost on quota card");
+                quota.recheckInstallations();
+                await new Promise(requestAnimationFrame);
                 const weekly={label:"每周限额",remaining:41};
                 const sample={status:"ok",plan:"pro",source:"standalone",checked:Date.now()/1000};
                 const shortWindow={label:"5 小时限额",remaining:0,resets:sample.checked+9};

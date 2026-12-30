@@ -1565,7 +1565,8 @@ async def installation_paths(root):
         # ENOENT while launching an installed script need not mean the CLI
         # itself disappeared. Distinguish the missing interpreter on both paths.
         expected["claude"].write_text("#!/missing/bridge-test-interpreter\n")
-        assert (await b.call("quota","claude"))["status"]=="unavailable"
+        usage=await b.call("quota","claude")
+        assert usage["status"]=="unavailable" and usage["live_error"]=="launch",usage
         task=await b.call("create","--harness","claude","--id","broken-launcher")
         failed=await b.call("send",task["session"],"synthetic","--id","broken-send")
         assert failed["detail"]=="HARNESS_START_FAILED",failed
@@ -1645,8 +1646,10 @@ async def installation_paths(root):
     async with Bridge(env,root,root/"state") as b:
         rows=await scan(b)
         assert rows["codex"]["selected"]=="configured" and rows["codex"]["path"]==env["BRIDGE_CODEX_EXE"]
-        for key in ["claude","antigravity"]:
+        for key,path in [("claude",env["BRIDGE_CLAUDE_EXE"]),("antigravity",env["BRIDGE_AGY_EXE"])]:
             assert rows[key]["status"]=="incomplete" and rows[key]["sources"]==["configured"],rows
+            usage=await b.call("quota",key)
+            assert usage["live_error"]=="bad_path" and path not in str(usage),usage
 
 
 async def main(root):

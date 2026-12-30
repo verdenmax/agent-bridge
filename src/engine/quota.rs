@@ -104,12 +104,29 @@ impl Quotas {
             {
                 json!({"status":"missing"})
             }
-            _ => json!({"status":"unavailable"}),
+            Ok(Err(error)) => json!({
+                "status":"unavailable",
+                "live_error": launch_error(&error.to_string())
+            }),
+            Err(_) => json!({"status":"unavailable","live_error":"timeout"}),
         };
         view["harness"] = json!(engine);
         view["checked"] = json!(seconds());
         *slot = Some((Instant::now(), view.clone()));
         Ok(view)
+    }
+}
+
+// Keep paths and native diagnostics on the host. A mobile owner can act
+// on the same bounded launch failures as the task creation dialog.
+fn launch_error(code: &str) -> &'static str {
+    match code {
+        "HARNESS_DENIED" => "permission",
+        "HARNESS_BAD_PATH" => "bad_path",
+        "HARNESS_WRAPPER_ONLY" => "wrapper",
+        "HARNESS_DESKTOP_ONLY" => "desktop",
+        "HARNESS_START_FAILED" => "launch",
+        _ => "unavailable",
     }
 }
 
@@ -139,10 +156,10 @@ async fn probe(cfg: &Config, library: &library::Library, engine: &str) -> Result
                     "NO_PLAN" => return Ok(json!({"status":"no_plan"})),
                     "CODEX_AUTH_REQUIRED" => return Ok(json!({"status":"sign_in"})),
                     "CODEX_QUOTA_DENIED" => "forbidden",
-                    "HARNESS_UNAVAILABLE" | "HARNESS_DESKTOP_ONLY" => "missing",
-                    "HARNESS_DENIED" | "HARNESS_START_FAILED" | "CODEX_EXITED" => "launch",
+                    "HARNESS_UNAVAILABLE" => "missing",
+                    "CODEX_EXITED" => "launch",
                     "UNSUPPORTED" => "unsupported",
-                    _ => "unavailable",
+                    code => launch_error(code),
                 },
             };
             // A second live route may have a valid login. History cannot establish one.
