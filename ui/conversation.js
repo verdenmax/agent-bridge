@@ -728,7 +728,10 @@ function taskButton(r,log){
   summary.append(el("span",null,"taskPlace"),el("span",null,"taskInfo"));
   info.append(summary,el("span",null,"taskWhen"));
   body.append(el("b"),info);
-  b.append(badge(r.engine),body);
+  const mark=badge(r.engine);
+  mark.setAttribute("role","img");
+  mark.setAttribute("aria-label",mark.title);
+  b.append(mark,body);
   return b;
 }
 function highlightTask(b,selected){
@@ -891,7 +894,11 @@ function taskEntries(list,markers,panel){
         }
         syncPlainText(b.taskCode.firstChild,marker);
       }else if(b.taskCode){b.taskCode.remove();b.taskCode=null;}
-      const detail=(origin?[state,r.local&&source]:[state,source,!place&&!log&&names[r.engine]]).filter(Boolean).join(" · ");
+      // The badge distinguishes otherwise identical titles across engines.
+      // A live row without a directory may already spell it out in the subtitle.
+      const engineLabel=!origin&&!place&&!log&&names[r.engine];
+      b.firstElementChild.setAttribute("aria-hidden",String(!!engineLabel));
+      const detail=(origin?[state,r.local&&source]:[state,source,engineLabel]).filter(Boolean).join(" · ");
       syncTaskInfo(meta.querySelector(".taskInfo"),origin,detail);
       meta.classList.toggle("hasOrigin",!!origin);
       const stamp=clockLabel(time);
@@ -901,7 +908,7 @@ function taskEntries(list,markers,panel){
         if(!field.firstChild)field.textContent=text;
         else if(field.firstChild.data!==text)field.firstChild.data=text;
       }
-      b.title=[title,r.project,origin&&origin.full+"创建",marker,!log&&names[r.engine],state,source,clockLabel(time,true)].filter(Boolean).join(" · ");
+      b.title=[title,r.project,origin&&origin.full+"创建",marker,names[r.engine],state,source,clockLabel(time,true)].filter(Boolean).join(" · ");
       const mark=b.querySelector(".pinMark");
       if(pinned&&!mark){
         const pin=el("i",null,"pinMark");

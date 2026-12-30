@@ -8570,6 +8570,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(active).to_have_count(1)
         await expect(active.locator(".taskInfo")).to_have_text(re.compile("^仅查看"))
         await expect(active.locator(".taskSpinner")).to_have_accessible_name("正在执行")
+        await expect(active).to_have_accessible_name(re.compile("Codex.*分析输入记录.*正在执行"))
         # The running log wins over its idle binding. Its stale pin cannot
         # cover the new roster while the next activity poll is still pending.
         for pinned in (True,False):
@@ -8703,6 +8704,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(selected).to_contain_text("分析输入记录")
         await expect(selected.get_by_role("img",name="正在执行")).to_have_count(0)
         await expect(selected.get_by_role("img",name="有未读回复")).to_be_visible()
+        await expect(selected).to_have_accessible_name(re.compile("Codex.*分析输入记录.*有未读回复"))
         await b.call("create","--resume","log-missing","--id","index-stop")
         await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
         await expect(active).to_have_count(0)
