@@ -1056,9 +1056,11 @@ function nearEnd(){
   // The first long reply can push a selected output or focused disclosure
   // out of a transcript that previously fit on screen.
   const selection=getSelection();
-  const reader=selection&&!selection.isCollapsed?selection.focusNode?.parentElement:
+  // A long output may still be visible after scrolling past the selection.
+  const range=selection&&!selection.isCollapsed&&selection.getRangeAt(0);
+  const reader=range?selection.focusNode?.parentElement:
     document.activeElement?.matches(":focus-visible")?document.activeElement:null;
-  if(reader?.closest(".activityLog,.record,.steps,.note,.delta")&&s.contains(reader)&&visibleWithin(reader,s))return false;
+  if(reader?.closest(".activityLog,.record,.steps,.note,.delta")&&s.contains(reader)&&visibleWithin(range||reader,s))return false;
   // A scroll event for the old layout may arrive before ResizeObserver.
   // Keep the previous follow intent until the new viewport is measured.
   return reflowing(s,pages)?$("latest").hidden:atTail(s);

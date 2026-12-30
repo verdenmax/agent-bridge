@@ -1170,10 +1170,16 @@ async def check_composer(page):
             if(live)await tick(stream,{parts:[output]});
             const block=(live?$("flow"):$("messages")).querySelector("pre");
             selection.selectAllChildren(block);
-            if(live)await tick(stream,{parts:[output,{...first,text:plain}]});
+            const longer={...output,text:output.text+plain};
+            if(live)await tick(stream,{parts:[longer]});
             else await tick(watch,{snapshot:{events:[...snapshot.events,{...older,position:2,text:plain}]}});
-            if(!visibleWithin(block,reader)||$("latest").hidden||selection.toString()!==block.textContent)
+            if(!visibleWithin(selection.getRangeAt(0),reader)||$("latest").hidden||selection.toString()!==(live?output:plan).text)
               throw Error("the first long reply pushed selected output out of view");
+            if(live){
+              $("latest").click();
+              await tick(stream,{parts:[longer,{...first,text:plain}]});
+              if(!atTail(reader))throw Error("offscreen selection prevented following the tail");
+            }
             selection.removeAllRanges();renderFlow([]);
           }
           const mark=node=>{
