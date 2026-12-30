@@ -883,6 +883,14 @@ async def check_running_order(page):
              subtitle(right).closest("button").querySelector(".taskPending")||
              Math.abs(height(left.session)-expected)>1)throw Error("ambiguous pending task");
         }
+        // The binding source can use spare room but must not squeeze the
+        // directory just to show its own ellipsis before the code.
+        const duplicate={...left,managed:true,project:"/上海大区华东渠道订单中心工作区"};
+        draw(duplicate,{...duplicate,session:right.session});
+        const details=subtitle(duplicate),folder=details.querySelector(".taskPlace"),source=details.querySelector(".taskInfo");
+        if(folder.scrollWidth>folder.clientWidth+1&&source.clientWidth&&source.scrollWidth>source.clientWidth+1)
+          throw Error("two truncated labels before the task code");
+        if(!source.textContent.includes("Bridge"))throw Error("missing task source");
         draw({...left,title:long},ordinary);
         if(tags()||height(left.session)!==expected)throw Error("list jumped when collision cleared");
         // Identical native titles can survive a fork. Use the creation day,

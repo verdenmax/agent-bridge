@@ -537,6 +537,9 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
    makes the summary itself narrower. */
 .entry .hasOrigin .taskPlace:not(:empty)+.taskInfo{flex-shrink:0;max-width:80cqi}
 .entry .taskSummary:has(.taskCode) .taskPlace+.taskInfo{flex-shrink:3}
+/* Without a creation date, use only the room left by the folder and
+   collision code for the source. Avoid two adjacent ellipses. */
+.entry small:not(.hasOrigin) .taskSummary:has(.taskCode) .taskPlace:not(:empty)+.taskInfo{flex:1 1 0}
 .entry .hasOrigin .taskWhen{margin-inline-start:auto;padding-inline-start:8px}
 .entry .taskBrief{display:none;grid-template-columns:minmax(0,auto) max-content;min-width:0;flex:1}
 /* A date with both a year and a minute needs four more em. */
