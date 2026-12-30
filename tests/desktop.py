@@ -1358,8 +1358,8 @@ async def acp_history(root):
     env={"HOME":str(root),"PATH":str(fixture_path(root)),"TMPDIR":str(root),"LANG":"C.UTF-8","USER":"tester"}
     (root/"acp-startup").write_text("archive")
     async with Bridge(env,root,root/"state",("--network","direct")) as b:
-        slow=root/"slow-directory"
-        slow.touch()
+        slow=root/"acp-handshake-delay"
+        slow.write_text("2.4")
         partial=await b.call("library","--defer-acp")
         assert not partial["items"] and partial["antigravity_history"]=="pending",partial
         row,=(await b.call("library","--project",str(root),"--query","Archived"))["items"]
@@ -1422,7 +1422,12 @@ async def acp_history(root):
         (root/"ambiguous").touch()
         assert (await b.call("create","--resume",key,"--id","collision"))["detail"]=="NO_HISTORY"
         (root/"ambiguous").unlink()
-        live=(await b.call("create","--resume",key,"--id","continue"))["session"]
+        # Two ACP cold starts (directory + load) must fit the outer deadline.
+        slow.write_text("8.3")
+        resumed=await b.call("create","--resume",key,"--id","continue")
+        slow.unlink()
+        assert resumed["state"]=="idle",resumed
+        live=resumed["session"]
         assert live!=fork["session"] and (await b.call("history",live))["events"][-1]["text"]=="replayed"
         assert (await b.call("models",live))["models"]==["a","b"]
         assert (await b.call("create","--resume",key,"--id","reuse"))["session"]==live

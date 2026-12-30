@@ -1480,7 +1480,8 @@ impl Host {
             // Leave room for managed CLI cold start + model validation, below
             // the 30 s owner transport deadline. Other queues keep their budget.
             let managed_start = matches!(op, Op::Send{session,..}|Op::Control{session,..} if session.starts_with("task-"))
-                || matches!(op, Op::Create { fork: Some(_), .. });
+                || matches!(op, Op::Create { fork: Some(_), .. })
+                || matches!(op, Op::Create { resume: Some(key), .. } if key.starts_with("log-agy-"));
             let budget = if managed_start { 25 } else { 12 };
             let r = timeout(Duration::from_secs(budget), async {
                 if let Op::Control {

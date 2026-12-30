@@ -59,6 +59,10 @@ for line in sys.stdin:
         output(id=key,error=dict(code=-32601,message="unsupported"))
         continue
     if method == "initialize":
+        delay=home/"acp-handshake-delay"
+        if mode=="archive" and delay.exists():
+            import time
+            time.sleep(float(delay.read_text()))
         if mode=="bad-initialize":
             print("private local diagnostic",flush=True)
             sys.exit(1)
@@ -86,9 +90,6 @@ for line in sys.stdin:
     elif method=="session/list":
         assert mode=="archive"
         if not p:
-            if (home/"slow-directory").exists():
-                import time
-                time.sleep(2.4)
             if (home/"broken-directory").exists():
                 output(id=key,result={})
                 continue

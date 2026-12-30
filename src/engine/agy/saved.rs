@@ -231,7 +231,7 @@ pub(super) async fn replay(pipe: &mut Pipe, cfg: &Config, id: &str) -> Result<Vi
 
 // A transient reader has no writer route, approval channel, or prompt operation.
 pub(crate) async fn transcript(cfg: &Config, record: &Saved, before: Option<u64>) -> Result<Value> {
-    let (mut pipe, init) = Pipe::start(cfg).await?;
+    let (mut pipe, init) = Pipe::start_with_timeout(cfg, HISTORY_HANDSHAKE).await?;
     ensure!(init.history(), "UNSUPPORTED");
     let mut view = replay(&mut pipe, cfg, &record.id).await?;
     // The library can use this transient page for either projection or tool detail.

@@ -1730,8 +1730,10 @@ impl Library {
                     Op::Transcript { before, .. } => (None, *before),
                     _ => unreachable!(),
                 };
+                // Allow directory verification, writer status and ACP replay
+                // to finish under the same ceiling as a managed continuation.
                 tokio::time::timeout(
-                    Duration::from_secs(10),
+                    Duration::from_secs(25),
                     self.saved_page(cfg, session, machine, pins.writable, since, before),
                 )
                 .await
