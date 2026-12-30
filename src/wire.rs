@@ -190,6 +190,10 @@ pub enum Op {
     /// Read account quota for one harness without starting a turn.
     Quota {
         harness: String,
+        /// Bypass an earlier observation, sharing any live probe already in flight.
+        #[arg(long)]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        refresh: bool,
     },
     /// Available engines, per-model effort options and project defaults.
     Catalog {

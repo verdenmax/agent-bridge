@@ -9194,6 +9194,29 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             assert "never return me" not in str(await page.evaluate("rpc('quota',{harness:'codex'})"))
             if page is pc:
                 assert await pc.evaluate("Math.abs($('close').getBoundingClientRect().top-quotaClose)<1")
+            # Exercise the same action on desktop and phone. Hold the reply so
+            # repeat taps cannot queue another probe or blank the old reading.
+            reload=page.get_by_role("button",name="刷新 Codex 额度")
+            await expect(reload).to_be_enabled()
+            await page.evaluate("""()=>{
+              const call=rpc;
+              window.forced=[];
+              rpc=async(op,args,signal)=>{
+                if(op==="quota"&&args.refresh){
+                  forced.push(args.harness);
+                  await new Promise(resolve=>window.finishQuota=()=>{rpc=call; resolve()});
+                }
+                return call(op,args,signal);
+              };
+            }""")
+            await reload.click()
+            await expect(reload).to_have_attribute("aria-busy","true")
+            await reload.evaluate("button=>button.click()")
+            await expect(page.locator(".quotaList")).to_contain_text("剩余 43%")
+            assert await page.evaluate("forced")==["codex"]
+            await page.evaluate("finishQuota()")
+            await expect(reload).to_be_enabled()
+            await expect(page.locator(".quotaList")).to_contain_text("剩余 43%")
             await capture(page,tag+"-quota")
             await check_quota_layout(page)
             # A still-open card must advance when the cache expires. A slow

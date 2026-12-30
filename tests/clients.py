@@ -195,6 +195,7 @@ async def protocol(b, link):
         assert not await phone.call("list")
         assert (await phone.call("library"))["total"]==0
         await phone.call("quota",harness="codex",error="DENIED")
+        await phone.call("quota",harness="codex",refresh=True,error="DENIED")
         await phone.call("create",id="blocked",error="DENIED")
         temp=(await local("new"))["session"]
         row,=await phone.call("list")
@@ -519,6 +520,8 @@ async def codex_receipts(b, _link):
             if method == "initialize":
                 result = {"userAgent":"codex/"+version} if version else {"userAgent":None}
             elif method=="account/rateLimits/read":
+                # Do not discard a shared observation that takes over two seconds.
+                await asyncio.sleep(2.4)
                 result={"rateLimits":{"primary":{"usedPercent":36,"windowDurationMins":300}}}
             elif method == "thread/loaded/list":
                 result = {"data":[{} if stop=="unknown-row" else thread["id"]]}

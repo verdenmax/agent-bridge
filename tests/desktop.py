@@ -1476,8 +1476,22 @@ async def quota_sources(root):
 
     # The legacy single bucket can lack an ID. An explicit ID still wins
     # over the compatibility field name or even a contradictory map key.
-    old=await read(result=dict(rateLimits=dict(primary=dict(usedPercent=24))))
-    assert old["source"]=="standalone" and old["windows"][0]["remaining"]==76,old
+    live=root/"quota-live"
+    live.write_text(json.dumps(dict(result=dict(rateLimits=dict(primary=dict(usedPercent=24))))))
+    async with Bridge(env,root,root/"svc",("--network","direct")) as b:
+        old=await b.call("quota","codex")
+        assert old["source"]=="standalone" and old["windows"][0]["remaining"]==76,old
+        live.write_text(json.dumps(dict(result=dict(rateLimits=dict(secondary=dict(usedPercent=28,windowDurationMins=10080))))))
+        assert await b.call("quota","codex")==old
+        slow=root/"slow-quota"
+        slow.touch()
+        fresh,again=await asyncio.gather(b.call("quota","codex","--refresh"),
+            b.call("action",stdin=b'{"op":"quota","harness":"codex","refresh":true}'))
+        slow.unlink()
+        assert fresh==again and fresh["source"]=="standalone",fresh
+        assert [w["remaining"] for w in fresh["windows"]]==[72],fresh
+        assert len((root/"quota-reads").read_text().splitlines())==2
+        assert await b.call("quota","codex")==fresh
     other=dict(limitId="other",primary=dict(usedPercent=91))
     log(1,sample(-10,limit_id="other",primary=dict(used_percent=91)))
     log(2,sample(-90000,primary=dict(used_percent=12)))
@@ -1503,6 +1517,7 @@ async def quota_sources(root):
     # A proxy challenge must not suppress the still-valid local reading.
     proxy=await read(error=dict(code=407,message="Proxy Authentication Required"))
     assert proxy.get("source")=="history" and proxy["live_error"]=="unavailable",proxy
+    assert proxy["retry_after"]==5
     # A transport error mentioning the login server is not a login prompt.
     for name in ("claude","agy"):
         cli=root/name

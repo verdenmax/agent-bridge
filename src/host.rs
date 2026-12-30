@@ -909,7 +909,11 @@ impl Host {
             | Op::ReadFile { .. }
             | Op::FileChunk { .. }
             | Op::RevealFile { .. } => self.browse_files(&a, op.clone()).await?,
-            Op::Quota { harness } => self.quotas.read(&self.cfg, &self.library, harness).await?,
+            Op::Quota { harness, refresh } => {
+                self.quotas
+                    .read(&self.cfg, &self.library, harness, *refresh)
+                    .await?
+            }
             Op::Catalog {
                 scope_only: false,
                 project: None,
@@ -1269,6 +1273,7 @@ impl Host {
             v["attachment_ranges"] = json!(true);
             v["conversation_navigation"] = json!(true);
             v["defer_acp"] = json!(true);
+            v["quota_refresh"] = json!(true);
             if a.peer != LOCAL {
                 v["grant_revision"] = json!(digest(&a.revision));
                 v["event_cache"] = json!({"version":1,"expires":a.expires});

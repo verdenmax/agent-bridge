@@ -1256,6 +1256,13 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 .quotaList section:last-child{padding-bottom:2px}
 .quotaList section+section{border-top:1px solid var(--line)}
 .quotaList h3,.quotaLine{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:0;font-size:15px}
+.quotaTop{display:flex;align-items:center;gap:8px}
+.quotaTop h3{flex:1;min-width:0;overflow-wrap:anywhere}
+.quotaRefresh{flex:none;width:34px;height:34px;border-radius:50%;padding:0;color:var(--secondary)}
+.mobile .quotaRefresh{width:48px;height:48px}
+.quotaRefresh[aria-disabled=true]{opacity:.55;cursor:default}
+.quotaRefresh[aria-disabled=false]:hover{background:var(--hot);color:var(--ink)}
+@media(prefers-reduced-motion:no-preference){.quotaRefresh[aria-busy=true] svg{animation:task-spin 1s linear infinite}}
 .quotaList h3 small{margin-left:auto;font-weight:400;color:var(--secondary)}
 .quotaList .badge{width:26px;height:26px}
 .quotaLine{justify-content:space-between;gap:0 8px;margin-top:9px;font-size:14px}
