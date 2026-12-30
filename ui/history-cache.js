@@ -291,7 +291,7 @@ const historyCache=(()=>{
       clearTimeout(expiry);
       // The new grant may already have returned a roster while the OS
       // was reading an obsolete index. Its titles never belong to disk.
-      s.clearingDirectory=includeFiles||!staleIndex;
+      s.clearingDirectory=!staleIndex||includeFiles&&s.enabled;
       if(s.clearingDirectory)forgetDirectory(s);
       s.book=null;s.blocks=null;s.hot.clear();s.busy="正在清空…";s.error=null;
       const epoch=++s.epoch;
@@ -429,7 +429,10 @@ const historyCache=(()=>{
     return s.ready=serial(async()=>{
       // A disabled computer must finish removing both stores even if the
       // process stopped just after persisting the preference.
-      if(!s.enabled||uncleared.has(peer)){erase(peer,!s.enabled).catch(()=>{});return;}
+      // Startup cleanup predates this visit's verified, memory-only titles.
+      if(!s.enabled||uncleared.has(peer)){
+        erase(peer,!s.enabled,{staleIndex:!s.enabled}).catch(()=>{});return;
+      }
       const raw=await disk(peer,"read");
       if(s!==state||s.epoch!==epoch||raw==null)return;
       // Older versions invalidated the chat index with an empty string.

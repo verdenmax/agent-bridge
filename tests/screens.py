@@ -2887,7 +2887,7 @@ async def offline_history(b,link):
     saved=target
     offline=fail_clear=fail_index=fail_copies=False
     offline_quota_reads=0
-    index_gate=denied_offset=None
+    index_gate=denied_offset=startup_clear=None
     first_read=asyncio.Event()
     async def native(raw):
         nonlocal saved,offline_quota_reads
@@ -2913,6 +2913,7 @@ async def offline_history(b,link):
             if fail_index and slot==-1 and v["op"]=="read":
                 return dict(ok=False,error="DEVICE_STORAGE")
             if v["op"]=="clear":
+                if startup_clear:await startup_clear.wait()
                 if fail_clear:return dict(ok=False,error="DEVICE_STORAGE")
                 files.clear()
             if v["op"]=="read" and slot>=0:body_reads.append(slot)
@@ -3475,8 +3476,16 @@ async def offline_history(b,link):
             await app.evaluate("refresh()")
             await expect(app.locator("#emptyBody")).to_contain_text(await app.evaluate("computers.title()"))
             offline=False
-            await app.reload()
-            await open_log(f"Cached message {count-1}.")
+            # Disabled storage can still be clearing when the first list arrives.
+            startup_clear=asyncio.Event()
+            try:
+                await app.reload()
+                await open_log(f"Cached message {count-1}.")
+                assert await app.evaluate('historyCache.tasks().some(row=>row.title==="Another task")')
+            finally:
+                startup_clear.set()
+                startup_clear=None
+            await app.wait_for_function("()=>!pending.size&&!refreshing")
             assert not files and "event_base" not in requests[-1][0]
             await open_file("final revision")
             assert not stored
