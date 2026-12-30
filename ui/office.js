@@ -137,8 +137,8 @@ const officePreview=(()=>{
     });
     const size=find(doc,"sldSz"),w=Number(attr(size,"cx"))||12192000,h=Number(attr(size,"cy"))||6858000;
     if(!(w>0&&h>0&&w/h>=0.4&&w/h<=4))throw missing();
-    return {count:pages.length,async page(n,signal,brief=false){
-      const reader=pkg.reader(signal),file=pages[n],doc=await reader.xml(file,"sld");
+    return {count:pages.length,async page(n,signal,brief=false,initial=false){
+      const reader=pkg.reader(signal,initial),file=pages[n],doc=await reader.xml(file,"sld");
       const shapes=find(doc,"spTree");
       if(!shapes)throw missing();
       const images=pictures(reader,file,signal),parts=[],node=el("div",null,"slidePaper");
@@ -236,7 +236,7 @@ const officePreview=(()=>{
     }
     try{
       if(legacy.test(name)&&source?.smallFile)source=await source.smallFile(16*1024*1024,()=>!signal.aborted);
-      doc=await open(source,name,signal);
+      doc=await open(archive?.opening||source?.group?.()||source,name,signal);
     }catch(e){fail(e);return;}
     if(signal.aborted)return;
     wait.remove();
@@ -270,7 +270,7 @@ const officePreview=(()=>{
       page.tabIndex=0;page.setAttribute("aria-label","第 "+(index+1)+" 张幻灯片");
       holder.replaceChildren(page);
     }
-    async function go(n){
+    async function go(n,initial=false){
       if(signal.aborted||n<0||n>=doc.count)return;
       active?.abort();clearError?.();
       // Keep keyboard navigation in the page controls when Retry disappears
@@ -282,7 +282,7 @@ const officePreview=(()=>{
       index=n;current=null;select.value=String(n);prev.disabled=n===0;next.disabled=n===doc.count-1;
       mode.disabled=true;copy("复制本页文字");holder.replaceChildren(wait);
       try{
-        const page=await doc.page(n,ctl.signal);
+        const page=await doc.page(n,ctl.signal,false,initial);
         if(ctl.signal.aborted)return;
         current=page;mode.disabled=false;show();
         if(page.text)copy("复制本页文字",()=>page.text);
@@ -296,7 +296,7 @@ const officePreview=(()=>{
         if(interrupted)archive?.offerCopy(holder);
       }
     }
-    await go(0);
+    await go(0,true);
   }
   return {supported,legacy,excerpt,mount};
 })();

@@ -147,6 +147,12 @@ async def protocol(b, link):
         await local("shutdown", error="DENIED")
         about = await local("about")
         assert about["network"]=="direct" and about["version"].startswith("v") and about["platform"]
+        assert about["defer_models"] is True
+        base=await local("catalog",defer_models=True)
+        assert base["defaults"]["harness"]=="codex" and base["harnesses"]["codex"]
+        assert "deferred_models" not in base
+        await local("catalog",scope_only=True,defer_models=True,error="BAD_INPUT")
+        await local("catalog",project=str(b.project),defer_models=True,error="BAD_INPUT")
         assert {"check_update","engine_check","reveal_file"} <= (await local("actions")).keys()
         for op in ("check_update","engine_check"):
             await local(op,error="BAD_FIELD",url="https://example.invalid/")

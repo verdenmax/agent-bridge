@@ -4,12 +4,12 @@
 // a grant: each independent read checks today's permission before using a hit.
 const fileSnapshots=(()=>{
   const entries=new Map(),pending=new Map();
-  let used=0;
+  let used=0,epoch=0;
   function discard(key){
     const item=entries.get(key);
     if(item){used-=item.bytes;entries.delete(key);}
   }
-  function clear(){entries.clear();pending.clear();used=0;}
+  function clear(){epoch++;entries.clear();pending.clear();used=0;}
   function waitFor(owner,live){
     // The previous row can disappear while its RPC is still on the wire.
     // Check liveness only while two consumers are contending for a file.
@@ -56,7 +56,7 @@ const fileSnapshots=(()=>{
       if(parts[0]==="file"&&typeof parts[3]==="string")return parts[3];
     }catch{} // The display label is optional in earlier indexes.
   }
-  function source(f,request,zipHeader,member){
+  function source(f,request,member){
     // Prefix and tail belong to one reader, including across a manual clear.
     // A decoded stream must never replace its archive in the offline store.
     const key=member?JSON.stringify(["member",identity(f),...member]):identity(f);
@@ -83,7 +83,7 @@ const fileSnapshots=(()=>{
       }finally{if(pending.get(key)===owner)pending.delete(key);}
     }
     const hasRanges=()=>!!catalog?.file_policy?.ranges||!!(f.id&&catalog?.attachment_ranges);
-    async function fill(start,length,owner,progress=()=>{},detectZip=false,{cap,whole=false}={}){
+    async function fill(start,length,owner,progress=()=>{},probe,{cap,whole=false,checked}={}){
       const {live}=owner,ranges=hasRanges();
       if(f.path&&!ranges&&length!==undefined)throw Error("请更新电脑端后再按需浏览 ZIP。");
       if(!ranges&&cap&&!whole)return null;
@@ -120,12 +120,22 @@ const fileSnapshots=(()=>{
       const last=local&&Math.min(goal??local.size,local.size);
       const verify=local&&last>start&&!(cached&&[...cached.ranges].some(
         ([pos,part])=>pos<=start&&pos+part.size>=last));
+      // A previous successful host read applies to this operation only.
+      // Both memory and disk still require the same size and pinned version.
+      const same=checked&&online&&catalog?.files&&checked.epoch===epoch&&
+        checked.connection===fileConnection&&checked.grant===catalog.grant_revision&&
+        checked.policy===catalog.file_policy?.revision;
       if(verify){
-        await get(0,0);
+        if(!same)await get(0,0);
         if(local.stamp===stamp&&local.size===total&&(!whole||total<=cap)){
-          const blob=await offlineFiles.verified(local,live,start,last);
+          const span=await offlineFiles.verified(local,live,start,last,!!checked);
           if(!live())throw Error("CANCELLED");
-          if(blob)cached={stamp,size:total,ranges:new Map([[start,blob]])};
+          if(span){
+            const {at,blob}=span;
+            cached={stamp,size:total,ranges:new Map([[at,blob]])};
+            if((at!==start||blob.size!==last-start)&&pending.get(key)===owner)
+              remember(key,stamp,total,at,blob);
+          }
         }
       }
       // If the beginning is missing, the first gap read doubles as the
@@ -133,10 +143,11 @@ const fileSnapshots=(()=>{
       const spans=cached?[...cached.ranges]
         .filter(([pos,part])=>pos+part.size>start&&(goal===undefined||pos<goal))
         .sort(([a],[b])=>a-b):[];
-      if(!verify&&((whole&&ranges)||(spans.length&&spans[0][0]<=offset)))await get(0,0);
+      if(!verify&&((whole&&ranges)||(!same&&spans.length&&spans[0][0]<=offset)))await get(0,0);
       if(whole&&total>cap)return null;
       const end=()=>total===undefined?goal:Math.min(goal??total,total);
-      let sniff=detectZip&&ranges&&!start;
+      let sniff=probe&&!start;
+      const header=12; // Longest supported signature, including WebP.
       while(total===undefined||offset<end()){
         if(!live())throw Error("CANCELLED");
         if(total!==undefined){
@@ -152,15 +163,18 @@ const fileSnapshots=(()=>{
           parts.push(pos===offset&&pos+blob.size===until?blob:blob.slice(offset-pos,until-pos));
           spans.shift();offset=until;
         }else{
-          const until=Math.min(sniff?4:Infinity,pos??Infinity,goal??Infinity);
+          const until=Math.min(sniff&&ranges?header:Infinity,pos??Infinity,goal??Infinity);
           const bytes=await get(offset,Number.isFinite(until)?until-offset:undefined);
           if(whole&&total>cap)return null;
-          if(detectZip&&!ranges&&!offset&&zipHeader(bytes))return null;
           parts.push(bytes);offset+=bytes.length;
         }
-        if(sniff&&(offset>=4||offset===total)){
-          const head=new Blob(parts).slice(0,4);
-          if(zipHeader(new Uint8Array(await head.arrayBuffer())))return null;
+        if(sniff&&(offset>=header||offset===total)){
+          const head=new Blob(parts).slice(0,header);
+          if(probe(new Uint8Array(await head.arrayBuffer()),total)){
+            // An explicit export can continue from these checked bytes.
+            owner.checkpoint?.();
+            return null;
+          }
           sniff=false;
         }
         progress(offset-start,end()-start);
@@ -176,12 +190,28 @@ const fileSnapshots=(()=>{
     }
     // Give an already buffered ZIP member one checked Blob. Cold reads
     // still stream with backpressure instead of buffering the whole member.
-    function cachedRange(start,length,live){
+    function cachedRange(start,length,live,load=read){
       const entry=entries.get(key);
       if(length&&entry&&stamp===entry.stamp&&[...entry.ranges].some(([pos,b])=>
-        pos<=start&&pos+b.size>=start+length))return read(start,length,live);
+        pos<=start&&pos+b.size>=start+length))return load(start,length,live);
     }
-    return {read,cachedRange,prefix:(cap,live)=>read(0,undefined,live,undefined,false,{cap}),
+    // Each initial directory/document read, page or selected member owns
+    // a separate range reader. Never put this state on a shared file source.
+    function group(){
+      let checked;
+      async function part(start,length,live){
+        const before={epoch,connection:fileConnection,grant:catalog?.grant_revision,
+          policy:catalog?.file_policy?.revision};
+        const previous=checked;
+        checked=null;
+        const blob=await read(start,length,live,undefined,false,{checked:previous});
+        checked=before;
+        return blob;
+      }
+      return {read:part,cachedRange:(at,n,live)=>cachedRange(at,n,live,part),
+        group,get size(){return total;}};
+    }
+    return {read,cachedRange,group,prefix:(cap,live)=>read(0,undefined,live,undefined,false,{cap}),
       smallFile:(cap,live,progress)=>read(0,undefined,live,progress,false,{cap,whole:true}),
       get size(){return total;},get version(){return stamp;}};
   }

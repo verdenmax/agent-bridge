@@ -673,7 +673,7 @@ const filePreview=(()=>{
     if(returning)showDirectory();else showSheet();
   }
 
-  function mount({view,blob,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report,loadImage}){
+  function mount({view,blob,size=blob?.size,name,line,text,mime,archive,canExport,source,picture,sendImage,live,report,loadImage}){
     const controller=new AbortController(),signal=controller.signal;
     const tools=$("previewTools"),viewer=$("fileViewer");
     const original=archive&&!officeName.test(name)?"压缩包":"原件";
@@ -942,7 +942,7 @@ const filePreview=(()=>{
     }else{
       // Unsupported binary data can also exceed the text limit. Don't
       // guess the file format from its extension.
-      const limit=blob.size>textLimit?"文件大小已超过文本预览上限（16 MiB）。":"";
+      const limit=size>textLimit?"文件大小已超过文本预览上限（16 MiB）。":"";
       view.append(el("p","此文件无法预览。"+limit+openHint,"unavailable"));
     }
     return preview;

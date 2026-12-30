@@ -279,13 +279,28 @@ async def check_history_reply(b,pc):
     await b.call("create","--resume","log-missing","--id","index-search-stopped")
     await pc.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
     await expect(pc.locator("#recent .taskUnread")).to_be_visible()
+    draft=pc.locator("#text")
+    await draft.evaluate("box=>box.setSelectionRange(1,3,'backward')")
     await pc.locator("#recent .entry").click()
     await expect(pc.locator("#messages")).to_contain_text("完成答复")
     await expect(pc.locator("#messages")).to_contain_text("本轮已中断")
     await expect(pc.locator("#sessionPane .taskUnread")).to_have_count(0)
     # A second client resumes the log after this reader has left it.
     source=await pc.evaluate("current.session")
-    await pc.locator("#text").fill("接续前的草稿")
+    # Equal draft values can retain the preceding task's native undo stack.
+    await draft.fill("只属于新任务")
+    await draft.press("Control+a")
+    await pc.keyboard.insert_text("保留草稿")
+    await query.fill("Passive task")
+    await pc.locator("#recent .entry").click()
+    await expect(draft).to_be_editable()
+    assert await draft.evaluate("e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]")==[1,3,"backward"]
+    await draft.press("Control+z")
+    await expect(draft).to_have_value("保留草稿")
+    await query.fill("新建后完成")
+    await pc.locator("#recent .entry").click()
+    await expect(draft).to_have_value("保留草稿")
+    await draft.fill("接续前的草稿")
     await query.fill("Passive task")
     await pc.locator("#recent .entry").click()
     binding=await b.call("create","--resume",source,"--id","resume-elsewhere")
@@ -885,7 +900,7 @@ async def check_editor_reconnect(page):
 async def hold_background_catalog(page,*,hold_reply=False):
     started,release,handled=asyncio.Event(),asyncio.Event(),asyncio.Event()
     async def hold_catalog(route):
-        if route.request.post_data_json!={"op":"catalog"} or started.is_set():
+        if route.request.post_data_json not in ({"op":"catalog"},{"op":"catalog","defer_models":True}) or started.is_set():
             return await route.fallback()
         reply=await route.fetch() if hold_reply else None
         started.set()
@@ -905,6 +920,48 @@ async def hold_background_catalog(page,*,hold_reply=False):
         # Finish delivery first so it cannot race the delayed response.
         if started.is_set():await asyncio.wait_for(handled.wait(),6)
         await page.unroute("**/rpc",hold_catalog)
+
+
+async def check_lost_close(b,link,browser):
+    # A poll can remove the original row before the response is lost. A new
+    # roster must recover the draft once, without guessing a history binding.
+    session=(await b.call("new"))["session"]
+    page=await browser.new_page()
+    closed,release=asyncio.Event(),asyncio.Event()
+    async def delay(route):
+        if route.request.post_data_json["op"]!="close":
+            return await route.continue_()
+        result=await (await route.fetch()).json()
+        assert result["data"]["closed"]
+        closed.set()
+        await release.wait()
+        await route.abort()
+    try:
+        await page.goto(link)
+        await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
+        await page.locator("#text").fill("断开期间的草稿")
+        await page.locator("#commands").click()
+        menu=page.locator("#choicePanel")
+        copy=menu.locator(".actionRow[aria-haspopup]")
+        await copy.press("ArrowRight")
+        await expect(menu.get_by_text("项目路径",exact=True)).to_be_visible()
+        await page.keyboard.press("Escape")
+        await expect(copy).to_be_focused()
+        await menu.get_by_text("断开 Bridge 连接",exact=True).click()
+        await page.route("**/rpc",delay)
+        await page.get_by_role("button",name="确认断开").click()
+        await asyncio.wait_for(closed.wait(),8)
+        await page.evaluate("refresh()")
+        await page.wait_for_function("()=>closing&&!roster.length")
+        release.set()
+        await page.wait_for_function("()=>!closing&&!current?.managed")
+        if await page.locator("#modal").is_visible():await page.keyboard.press("Escape")
+        await page.get_by_role("button",name="查看已断开任务的草稿").click()
+        await expect(page.locator("#dialogBody .bubble")).to_have_text(["断开期间的草稿"])
+        assert not await b.call("list")
+    finally:
+        release.set()
+        await page.close()
 
 
 async def check_project_models(b,link,browser):
@@ -989,7 +1046,14 @@ async def check_project_models(b,link,browser):
         picker=page.locator("#modelPicker")
         await expect(picker).to_have_attribute("title","GPT-5.7 · High")
         assert not requests
-        await picker.click()
+        # Escape dismisses the first invitation. Reopening in the same view
+        # before the result arrives must share the one project lookup.
+        await picker.focus()
+        await picker.evaluate("""button=>{
+          button.click();
+          button.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+          button.click();
+        }""")
         await page.locator("#choicePanel .pickerModel").click()
         await expect(page.locator("#choicePanel [data-model]")).to_have_attribute("data-model","gpt-5.7")
         await page.locator("#choicePanel [data-model]").click()
@@ -1571,6 +1635,33 @@ async def check_composer(page):
               throw Error("lost position or selection in streamed reply");
             selection.removeAllRanges();end();
             await tick(stream,{parts:[]});
+          }
+          // Removing a delta must not select the unpicked suffix of the
+          // published reply, even when one end is in a preceding message.
+          if(!mobile)for(const mode of ["forward","backward","heading","all","changed","truncated","clipped","inserted"]){
+            snapshot=prior;draw(snapshot);end();
+            const text="## "+needle+"\\n"+plain;
+            await tick(stream,{parts:[{...first,text,clipped:mode==="clipped"}]});
+            const block=$("flow").querySelector(".replyDelta pre"),stop=3+needle.length;
+            const user=$("messages").querySelector(".me .bubble").firstChild;
+            if(mode==="all")selection.selectAllChildren(block);
+            else if(mode==="heading")selection.setBaseAndExtent(block.firstChild,0,block.firstChild,stop);
+            else if(mode==="backward")selection.setBaseAndExtent(block.firstChild,stop,user,1);
+            else selection.setBaseAndExtent(user,1,block.firstChild,stop);
+            const shown=mode==="changed"?"replacement":mode==="truncated"?text.slice(0,7):
+              mode==="clipped"?"unseen prefix "+text:text;
+            const record={...older,position:4,text:shown,truncated:mode==="truncated",message_ref:first.message_ref};
+            const extra=mode==="inserted"?[{...older,position:3,text:"another reply"}]:[];
+            await tick(watch,{snapshot:{events:[...prior.events,...extra,record]}});
+            if(["changed","truncated","clipped","inserted"].includes(mode)){
+              if(!selection.isCollapsed)throw Error("selection expanded into unseen content");
+            }else if(mode==="all"){
+              if(!selection.toString().endsWith(lines.at(-1)))throw Error("lost a whole selected block");
+            }else if(!selection.toString().endsWith(needle)||
+              mode==="heading"&&selection.toString()!==needle||
+              mode==="forward"&&selection.anchorNode!==user||mode==="backward"&&selection.focusNode!==user)
+              throw Error("stream selection changed at publication: "+mode);
+            selection.removeAllRanges();await tick(stream,{parts:[]});
           }
           // The first watch may precede the first stream on a slow connection.
           {
@@ -3037,6 +3128,8 @@ async def check_acp_history(b, link, browser):
     await b.call("configure","antigravity","--model","b")
     await b.call("close",old)
     key=(await b.call("library"))["items"][0]["session"]
+    probes=root/"model-probes"
+    probes.touch()
     (root/"held").touch()
     page=await browser.new_page()
     try:
@@ -3044,6 +3137,17 @@ async def check_acp_history(b, link, browser):
         await page.locator("#new").click()
         await expect(page.locator("#taskModel")).to_have_value("b")
         await expect(page.locator("#startTask")).to_be_enabled()
+        # The saved ACP preference needs no Codex CLI. Its first explicit
+        # selection uses the base project and the form retains both choices.
+        assert not probes.read_text()
+        assert await page.evaluate("catalog.deferred_models?.includes('codex')&&catalog.harnesses.codex.length===0")
+        await page.locator(".taskOptions summary").click()
+        for _ in range(2):
+            await page.locator("#harness").select_option("codex")
+            await expect(page.locator('#taskModel option[value="gpt-5.5"]')).to_have_count(1)
+            await page.locator("#harness").select_option("antigravity")
+            await expect(page.locator("#taskModel")).to_have_value("b")
+        assert probes.read_text().splitlines()==["model/list"]
         await page.locator("#close").click()
         await page.locator(f'[data-session="{key}"]:visible').first.click()
         await expect(page.locator("#writerMessage")).to_contain_text("Antigravity")
@@ -3071,6 +3175,22 @@ async def check_acp_history(b, link, browser):
         await page.locator("#retryWriter").click()
         await expect(page.locator("#messages")).to_contain_text("replayed")
         assert not await b.call("list")
+        # A newly occupied writer may no longer permit replay. Preserve only
+        # what this reader has already seen, and do not send the draft.
+        (root/"held").touch()
+        await page.locator("#text").fill("等待释放")
+        await page.evaluate("async()=>{nextActivity=0;await refreshDesktop()}")
+        await expect(page.locator("#writerNotice")).to_be_visible()
+        await expect(page.locator("#send")).to_be_disabled()
+        await page.locator("#retryWriter").press("Enter")
+        await expect(page.locator("#writerMessage")).to_contain_text("仍被占用")
+        await expect(page.locator("#retryWriter")).to_be_focused()
+        await expect(page.locator("#messages")).to_contain_text("replayed")
+        (root/"held").unlink()
+        await page.locator("#retryWriter").press("Enter")
+        await expect(page.locator("#send")).to_be_enabled()
+        await expect(page.locator("#text")).to_have_value("等待释放")
+        await page.locator("#text").fill("")
         # Observe real foreground polling through a resume and task switch.
         # The HTTP connection must be retired even if the host is still quiet.
         await page.evaluate("""()=>{
@@ -4182,6 +4302,7 @@ async def screens(b, link):
         browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         await main(lambda host,url:check_acp_history(host,url,browser))
         await main(lambda host,url:check_project_models(host,url,browser))
+        await main(lambda host,url:check_lost_close(host,url,browser))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))
@@ -4960,6 +5081,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await pc.locator("#text").fill("只用一次")
         await pc.locator("#send").click()
         await expect(pc.locator("#receipt")).to_contain_text("查询状态")
+        await expect(pc.locator("#text")).to_be_focused()
         await expect(pc.locator("#attachments .chip")).to_have_count(0)
         await pc.locator("#text").fill("继续原会话")
         await pc.locator("#send").click()
@@ -5303,7 +5425,13 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 body["data"]["harnesses"]["codex"]=[]
             await route.fulfill(response=result,json=body)
         await pc.route("**/rpc",refreshed)
-        await retry_models.click()
+        # Inspect synchronously before a fast host can reply.
+        await retry_models.evaluate("""button=>{
+          button.focus();button.click();
+          if($("prompt").matches(":disabled")||!$("startTask").disabled||
+              !document.querySelector(".taskLoading")?.textContent.includes("正在重新检测"))
+            throw Error("Cannot continue drafting during a model retry");
+        }""")
         await expect(pc.locator(".defaultWarning")).to_contain_text("gpt-5.5")
         await expect(retry_models).to_be_focused()
         await expect(pc.locator(".installHint")).to_contain_text("未读到 Codex 模型列表")
@@ -5358,6 +5486,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogError")).to_be_empty()
         await expect(retry_models).not_to_be_visible()
         rejection="PROJECT_UNAVAILABLE"
+        # Recheck replaces the old retry control before the catalog returns.
+        await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#startTask").press("Enter")
         await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).press("Enter")
         await expect(pc.locator("#taskProject")).to_be_focused()
@@ -6050,6 +6180,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 store["plan_reads"].append(len(base64.b64decode(result["data"]["data"])))
             if op=="file_chunk" and "archive_reads" in store and v["body"]["path"].endswith("资料.tar.gz") and result.get("ok"):
                 store["archive_reads"].append((v["body"].get("archive_entry"),len(base64.b64decode(result["data"]["data"]))))
+            if op=="file_chunk" and "binary_reads" in store and result.get("ok") and v["body"]["path"]==binary.name:
+                store["binary_reads"].append(len(base64.b64decode(result["data"]["data"])))
             if op=="file_chunk" and "zip_reads" in store and result.get("ok") and v["body"]["path"]==package.name:
                 part=result["data"]
                 store["zip_reads"].append((part["offset"],len(base64.b64decode(part["data"]))))
@@ -6576,11 +6708,37 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
         # Back reuses the pinned directory. No reads of the large sibling or the index.
         assert all(first_selected<=pos<pos+length<=central for pos,length in reads[3:]),reads
+        # Reopening the same ZIP and choosing a member are separate
+        # actions. Each checks the host once, even with every range cached.
+        await app.locator("#fileClose").click()
+        reads.clear()
+        await entry.click()
+        await expect(viewer.get_by_text("摘要.html",exact=True)).to_be_visible()
+        assert reads==[(0,0)],reads
+        await viewer.get_by_text("摘要.html",exact=True).click()
+        await expect(viewer.locator(".fileHtml h1")).to_have_text("项目摘要")
+        assert reads==[(0,0),(0,0)],reads
         del store["zip_reads"]
         await expect(viewer.get_by_role("button",name="保存到设备")).to_have_count(0)
         await change_scope(True)
         await app.evaluate("queryScope()")
         await expect(viewer).to_be_hidden()
+        # An unsupported prefix should not transfer an entire file. An
+        # explicit export must still produce every byte of the original.
+        binary=b.project/"原始数据.bin"
+        binary.write_bytes(b"\0"+b"data"*50000)
+        reads=store["binary_reads"]=[]
+        await app.evaluate("""name=>messageFiles.open({name,path:name,
+            project:current.project,fileSession:current.session})""",binary.name)
+        await expect(viewer.locator(".unavailable")).to_contain_text("无法预览")
+        assert 0<sum(reads)<=64,reads
+        save=viewer.get_by_role("button",name="保存到设备")
+        await save.click()
+        await expect(save).to_be_enabled()
+        assert device_ui.exports.pop(binary.name)==binary.read_bytes()
+        assert sum(reads)==binary.stat().st_size
+        del store["binary_reads"]
+        await app.locator("#fileClose").click()
         # A replaced archive must never satisfy a member read from the old index.
         await app.evaluate("""name=>messageFiles.open({name,path:name,
             project:current.project,fileSession:current.session})""",package.name)

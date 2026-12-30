@@ -221,10 +221,14 @@ const offlineFiles=(()=>{
     return new Blob(parts).slice(start-first,end-first,row.mime);
   }
   // Only a successful metadata read may reuse a copy as the current host file.
-  async function verified(row,live,start,end){
+  async function verified(row,live,start,end,align=false){
     const s=currentStore;
     if(!s||lookup(row.key)!==row)return;
-    try{return await read(s.peer,row,()=>live()&&lookup(row.key)===row,start,end);}
+    // Native storage reads complete authenticated chunks. A grouped reader
+    // can retain those exact chunks without touching additional slots.
+    const at=align?start-start%chunk:start;
+    const until=align?Math.min(row.size,Math.ceil(end/chunk)*chunk):end;
+    try{return {at,blob:await read(s.peer,row,()=>live()&&lookup(row.key)===row,at,until)};}
     catch{return undefined;}
   }
   function show(peer,row,f={}){

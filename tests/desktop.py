@@ -1312,12 +1312,25 @@ async def acp_history(root):
         assert page["can_upload"] and page["model_options"][0]["id"]=="a"
         assert [e.get("role",e["kind"]) for e in page["events"]]==["user","tool","assistant"],page
         assert page["events"][-1]["text"]=="replayed" and not await b.call("list")
+        # Native ownership may change without an ACP updatedAt change.
         (root/"held").touch()
-        assert (await b.call("transcript",key))["writer_busy"]
+        taken=await b.call("watch",key,"--since",page["observation"])
+        assert taken["snapshot"]["writer_busy"] and taken["snapshot"]["can_fork"]
+        assert not taken["snapshot"]["events"]
+        assert (await b.call("watch",key,"--since",taken["cursor"]))=={"cursor":taken["cursor"]}
         assert (await b.call("create","--resume",key,"--id","busy"))["detail"]=="WRITER_BUSY"
         fork=await b.call("create","--fork",key,"--harness","antigravity","--id","child")
         assert fork["state"]=="idle",fork
         (root/"held").unlink()
+        (root/"ambiguous").touch()
+        await b.call("watch",key,"--since",taken["cursor"],error="NO_HISTORY")
+        (root/"ambiguous").unlink()
+        (root/"no-fork").touch()
+        restored=await b.call("transcript",key)
+        assert restored["can_resume"] and not restored["can_fork"]
+        assert restored["events"][-1]["text"]=="replayed"
+        (root/"no-fork").unlink()
+        assert (await b.call("transcript",key))["can_fork"]
         phone=root/"reader"
         peer=await b.call("identity",state=phone)
         addr=await b.call("address")

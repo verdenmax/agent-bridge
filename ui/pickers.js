@@ -71,19 +71,27 @@ const pickers=(()=>{
         const action=Array.from(box.querySelectorAll("button[data-key]")).find(b=>b.dataset.key===e.key.toUpperCase());
         if(action){e.preventDefault();action.click();return;}
       }
+      if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&e.target.matches(".actionRow")){
+        if(e.key==="ArrowLeft"&&back){e.preventDefault();cancel();return;}
+        if(e.key==="ArrowRight"&&e.target.hasAttribute("aria-haspopup")){e.preventDefault();e.target.click();return;}
+      }
       if(!["ArrowUp","ArrowDown","Home","End"].includes(e.key)||e.target.tagName==="INPUT")return;
       const choices=Array.from(box.querySelectorAll("button:enabled"));
       const i=choices.indexOf(document.activeElement);
       const next=e.key==="Home"?0:e.key==="End"?choices.length-1:(i+(e.key==="ArrowDown"?1:-1)+choices.length)%choices.length;
       choices[next]?.focus();e.preventDefault();
     };
-    window.addEventListener("resize",resize);
+    // Wait for the sidebar breakpoint to move the trigger before measuring.
+    window.addEventListener("resize",()=>requestAnimationFrame(resize));
     window.visualViewport?.addEventListener("resize",resize);
     window.visualViewport?.addEventListener("scroll",position);
     document.addEventListener("visibilitychange",()=>{if(document.hidden)close();});
   }
-  function begin(trigger,allowed){
-    close();anchor=trigger;valid=allowed;
+  function begin(trigger,allowed,submenu=false){
+    // Page changes in a nested action menu keep the dialog and its focus
+    // boundary. Toggling showModal twice would re-layout the transcript.
+    if(!submenu||anchor!==trigger||!panel().open)close();
+    anchor=trigger;valid=allowed;
     trigger.setAttribute("aria-expanded","true");
   }
   function draw(title,items,previous=null){
@@ -284,17 +292,18 @@ const pickers=(()=>{
     draw("审批方式",items);
   }
   function actions(trigger,groups,allowed,title="会话操作",previous=null,at=null){
-    begin(trigger,allowed);
+    begin(trigger,allowed,!!(previous||back));
     point=at;
     const items=[],dynamic=[];
     function action([symbol,label,run,key]){
       const node=button("","actionRow",async()=>{
         if(!node.isConnected||!check())return;
-        close();await run();
+        if(key!=="›")close();
+        await run();
       },{anchor:trigger});
       node.disabled=!run;
       node.append(icon(symbol),el("span",label));
-      if(key==="›")node.append(icon("chevron"));
+      if(key==="›"){node.setAttribute("aria-haspopup","dialog");node.append(icon("chevron"));}
       else if(key){node.dataset.key=key;node.append(el("kbd",key));}
       if(symbol==="stop")node.classList.add("danger");
       return node;
@@ -314,7 +323,10 @@ const pickers=(()=>{
         });
       }
     }
-    draw(title,items,previous);
+    draw(title,items,previous&&(()=>{
+      previous();
+      if(anchor===trigger)panel().querySelector(".actionRow[aria-haspopup]")?.focus();
+    }));
     // Preserve focus and the original text snapshot when a live action ends.
     return ()=>{
       if(anchor!==trigger||!items[0]?.isConnected)return;

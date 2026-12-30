@@ -444,7 +444,24 @@ function repeatedVoiceTap(event){
   return last?.composer==="cancelVoice"&&(last.held||repeatTap(last,event))||
     last?.voice?.held||repeatTap(last?.voice,event);
 }
+const removeAction="#attachments .chip button.quiet,.fileGrantOptions .row button.quiet";
+function composerButton(control){
+  return control?.matches("#send,#stop,#finishVoice,#cancelVoice,#mic")?control.id:null;
+}
+function repeatComposer(action,last){
+  // Starting another dictation is intentional unless Send or Stop disappeared.
+  return action==="mic"?["send","stop"].includes(last?.composer):action&&last?.composer;
+}
 document.addEventListener("mousedown",event=>{
+  const button=event.target.closest?.("button"),last=lastSurfaceTap;
+  // A second press must not put keyboard focus on the replacement Stop or
+  // Remove button. Pressing Enter there would bypass the click guard.
+  if(!tour.active()&&last&&(last.held||repeatTap(last,event))&&
+      (repeatComposer(composerButton(button),last)||last.removing&&button?.matches(removeAction)||
+       last.submenu&&button?.matches(".actionRow")))
+    event.preventDefault();
+  if(!mobile&&document.activeElement===$("text")&&button?.matches("#send,#stop,#attachments .chip button.quiet"))
+    event.preventDefault();
   // Suppress the native focus change as well as the click. Otherwise Enter
   // can submit the form after a rejected double click moved focus to Save.
   if(event.target.closest?.("#composer")&&repeatedVoiceTap(event)||
@@ -502,7 +519,7 @@ document.addEventListener("click",event=>{
   // Acknowledging Send may immediately reveal Stop or restore a rejected draft.
   // The guide already restricts clicks to its highlighted control, which
   // may intentionally overlap the next step in a small window.
-  const composer=control?.matches("#send,#stop,#finishVoice,#cancelVoice,#mic")?control.id:null,guided=tour.active();
+  const composer=composerButton(control),guided=tour.active();
   const last=guided?null:lastSurfaceTap;
   // Consecutive navigation inside the same dialog is intentional. Archive
   // folders share a page, but Retry replaces it with a fresh list.
@@ -510,14 +527,12 @@ document.addEventListener("click",event=>{
   // Desktop forms can put the next step at identical coordinates. A double
   // click on a folder must not open a new row that appeared in its place.
   const fileDoubleClick=event.detail>1&&control?.matches(".filePane .fileEntry");
-  const navigate=(layer==="modal"||layer==="choicePanel")&&pressed?.mouse&&!fileDoubleClick||
+  const navigate=(layer==="modal"||layer==="choicePanel"&&!last?.submenu)&&pressed?.mouse&&!fileDoubleClick||
     back&&last?.back||control?.matches(".cancel");
   // "Add computer" can occupy the same spot as the read-only way back.
   // Reopening the list cannot select a device or begin pairing.
   const reopen=last?.adding&&control?.id==="savedDevices";
-  // Starting another dictation is intentional. Only guard Mic when a turn
-  // action vanishes and leaves the microphone under the finger.
-  const repeatCommand=composer==="mic"?["send","stop"].includes(last?.composer):composer&&last?.composer;
+  const repeatCommand=repeatComposer(composer,last);
   // A deferred or incomplete answer dispatches nothing. A new approval
   // may still arrive under the same finger before the next tap.
   const deciding=control?.matches(".decision .row button");
@@ -527,7 +542,7 @@ document.addEventListener("click",event=>{
   // A successful retry can move Create or Save under the pointer.
   const repeatTask=last?.editingTask&&control?.id==="startTask";
   // Removing one attachment or directory can put another under the same finger.
-  const removing=control?.matches("#attachments .chip button.quiet,.fileGrantOptions .row button.quiet");
+  const removing=control?.matches(removeAction);
   // A fast rejection can put the same submission back under the finger.
   // Editing its field already clears lastSurfaceTap.
   const submission=control?.matches("#forkWriter,[data-control]");
@@ -537,14 +552,14 @@ document.addEventListener("click",event=>{
     resetRowFocus();
     event.preventDefault();event.stopImmediatePropagation();return;
   }
-  lastSurfaceTap={layer,page:sheetPage,guided,adding:control?.classList.contains("addComputer"),
-    checkingEngines:control?.id==="recheckEngines",
+  lastSurfaceTap={layer,page:sheetPage,guided,touch:pressed?.touch,adding:control?.classList.contains("addComputer"),
+    submenu:control?.matches(".actionRow[aria-haspopup]"),checkingEngines:control?.id==="recheckEngines",
     checkingUpdate:control?.matches("#desktopUpdate,#recheckUpdate,#phoneRecheck"),
     editingTask:!!control?.closest(".taskSetup,.taskDefaults,.taskReceipt,#startTask"),
     composer,back,removing,submission,paging:control?.matches(".more"),decision:!!control?.closest(".decision"),
     x:event.clientX,y:event.clientY,time:event.timeStamp};
 },true);
-let modalBack,editorAllowed,draftDialog=false,dialogSession=null,drawerVisit;
+let modalBack,editorAllowed,retireEditor,draftDialog=false,dialogSession=null,drawerVisit;
 function parentPage(action){
   modalBack=action;
   $("dialogBack").hidden=!action;
@@ -673,12 +688,16 @@ function visibleWithin(item,container=$("dialogBody")){
   const row=item.getBoundingClientRect(),view=container.getBoundingClientRect();
   return row.top<view.bottom&&row.bottom>view.top;
 }
+function leaveEditor(){
+  retireEditor?.();retireEditor=null;
+  editorAllowed=null;draftDialog=false;
+}
 function modal(title,...children) {
   messageActions.cancelShare();
   sheetPage++;
   if(drawer)drawerVisit=saveDrawer();
   else if($("modal").classList.contains("navDrawer"))rememberPreview(drawerVisit);
-  editorAllowed=null;draftDialog=false;
+  leaveEditor();
   dialogSession=null;
   parentPage(null);
   drawer=null;
@@ -710,7 +729,7 @@ function dismiss(){
   const reading=mobile&&!current&&online&&roster.length&&$("modal").open&&
     $("dialogBody").querySelector(".copyList");
   messageActions.cancelShare();
-  editorAllowed=null;draftDialog=false;
+  leaveEditor();
   rememberTaskRows();
   drawer=null;drawerVisit=null;
   pickers.close();
@@ -1025,9 +1044,6 @@ function mountSidebar(selector){
     const panel=sidebar,position=railFilter.position,reveal=railFilter.reveal;
     delete railFilter.reveal;
     const pane=$("sessionPane");
-    // A short, remounted sidebar can inherit a scroll offset even before
-    // the first page. Only a subsequent scroll should cancel restoration.
-    pane.scrollTop=0;
     if(selector){
       pane.focus({preventScroll:true});
       openingFocus={anchor:pane,selector};
@@ -1041,6 +1057,9 @@ function mountSidebar(selector){
       if(chosen)chosen.scrollIntoView({block:"nearest"});
       else if(position)restoreRail(pane,position);
     });
+    // Start the index before resetting a remounted rail. Setting scrollTop
+    // can force the first visible layout while the request is still waiting.
+    pane.scrollTop=0;
   }
 }
 function focusFilter(field,range){
@@ -1072,7 +1091,7 @@ compactWindow.addEventListener("change",()=>{
     focus?.matches("#disconnect")?$("settings"):focus?.matches(".drawerTools button")?$("new"):
     focus?.matches("#drawerFiles")?$("computerFiles"):focus?.matches("#switcher,.navDrawer #close")?$("filter"):null;
   openingFocus=null;
-  if($("modal").classList.contains("navDrawer"))dismiss();
+  if($("modal").matches("[open].navDrawer"))dismiss();
   mountSidebar(selector);controls();
   if($("resetRail"))desktopLayout.syncReset();
   if(sidebar){
@@ -1160,31 +1179,59 @@ function caretNearEnd(field){
   const em=parseFloat(getComputedStyle(field).fontSize);
   return (field.value.length-at)*em<field.clientWidth-em*2&&!field.value.includes("\n",at);
 }
-// A keyboard or a narrower window can hide the selected last line
-// inside a textarea. Follow the end only when it was already in view.
+function draftView(box){
+  const {width,padding,fontSize,lineHeight,fontFamily,fontWeight,letterSpacing,overflowWrap,borderWidth}=getComputedStyle(box);
+  return {style:{width,padding,fontSize,lineHeight,fontFamily,fontWeight,letterSpacing,overflowWrap,borderWidth},width:box.clientWidth,height:box.clientHeight,top:box.scrollTop};
+}
+// A keyboard, rotation or a turn change can rewrap a long draft.
+// Measure the active end without focusing the editor or opening the IME.
+function revealDraft(box,prior,view=draftView(box)){
+  if(!view.height||box.scrollHeight<=view.height)return;
+  if(prior&&prior.height<=view.height&&json(prior.style)===json(view.style))return;
+  const at=box.selectionDirection==="backward"?box.selectionStart:box.selectionEnd;
+  if(!prior&&at===box.value.length){box.scrollTop=box.scrollHeight;return;}
+  const prefix=el("textarea");
+  prefix.rows=1;prefix.inert=true;
+  Object.assign(prefix.style,{position:"fixed",top:"0",left:"0",visibility:"hidden",minHeight:"0"});
+  prefix.value=box.value.slice(0,at);
+  document.body.append(prefix);
+  try{
+    if(prior){
+      // Do not follow a selection the user scrolled away from.
+      Object.assign(prefix.style,prior.style);
+      const end=prefix.scrollHeight-prior.top;
+      if(end<=0||end-prefix.clientHeight>=prior.height)return;
+    }
+    Object.assign(prefix.style,view.style);
+    const bottom=prefix.scrollHeight,top=bottom-prefix.clientHeight;
+    view.top=box.scrollTop=Math.max(bottom-view.height,Math.min(view.top,top));
+  }finally{prefix.remove();}
+}
+// Follow the active end across keyboard, padding and width changes.
+// Keep a deliberate scroll away from the selection, even on the last line.
 {
-  let width,height,line,following=false;
-  function remember(field){
-    width=field.clientWidth;height=field.clientHeight;
-    line=parseFloat(getComputedStyle(field).lineHeight)||0;
-    following=field.scrollHeight-field.scrollTop<=height+line;
-  }
+  let prior;
   const size=new ResizeObserver(([{target:field}])=>{
-    if(field!==document.activeElement||!field.clientHeight)return;
-    // Closing a landscape keyboard restores taller lines in the task
-    // prompt. Its contents can grow faster than the editor itself.
-    if(following&&caretNearEnd(field)&&
-       (field.clientHeight<height||field.clientWidth!==width||
-        parseFloat(getComputedStyle(field).lineHeight)>line))field.scrollTop=field.scrollHeight;
-    remember(field);
+    if(field!==document.activeElement||!prior||!field.clientHeight)return;
+    const view=draftView(field);
+    if(prior.following&&field.selectionDirection!=="backward"&&caretNearEnd(field)){
+      if(view.height<prior.height||json(view.style)!==json(prior.style))
+        view.top=field.scrollTop=field.scrollHeight;
+    }else revealDraft(field,prior,view);
+    remember(field,view);
   });
+  function remember(field,view){
+    prior=view;
+    prior.top=field.scrollTop;
+    prior.following=field.scrollHeight-prior.top<=view.height+(parseFloat(view.style.lineHeight)||0);
+  }
   document.addEventListener("focusin",({target})=>{
-    if(target.matches("textarea")){remember(target);size.observe(target);}
+    if(target.matches("textarea")){remember(target,draftView(target));size.observe(target);}
   });
-  document.addEventListener("focusout",()=>size.disconnect());
+  document.addEventListener("focusout",()=>{prior=null;size.disconnect();});
   document.addEventListener("scroll",({target})=>{
-    if(target===document.activeElement&&target.matches("textarea")&&
-       target.clientWidth===width&&target.clientHeight===height)remember(target);
+    if(prior&&target===document.activeElement&&target.matches("textarea")&&
+       target.clientWidth===prior.width&&target.clientHeight===prior.height)remember(target,prior);
   },true);
 }
 // Native tabbing can stop underneath the sticky reply actions. The keyboard
@@ -1591,7 +1638,15 @@ $("modelPicker").onclick=async()=>{
       const pending=()=>historyModels===scope&&scope.read===read;
       controls();
       try{
-        const data=await projectCatalog(scope.project,viewSignal());
+        // Leaving the button cancels opening the menu, not a read that
+        // another click on the same view can still join.
+        if(scope.probe?.revision!==revision){
+          const promise=projectCatalog(scope.project,viewSignal()).finally(()=>{
+            if(scope.probe?.promise===promise)scope.probe=null;
+          });
+          scope.probe={revision,promise};
+        }
+        const data=await scope.probe.promise;
         if(!pending()||!active())return;
         if(!data.harnesses.codex.length)throw Error("CODEX_MODELS_FAILED");
         scope.options=data.harnesses.codex;
@@ -1659,6 +1714,9 @@ function saveEditorDraft(session,text,store=drafts){
   const mode=$("reviewer");
   const warning=withdrawnReview||(mode.value&&text.trim()&&!outgoingReview()?mode.selectedOptions[0].text:"");
   saveDraft(session,text,warning,store);
+  const box=$("text");
+  if(text&&text===box.value)
+    store.get(session).cursor={range:[box.selectionStart,box.selectionEnd,box.selectionDirection],view:draftView(box)};
   const proof=text&&historyDraftProof(session);
   if(proof)store.get(session).history=proof;
 }
@@ -1875,10 +1933,14 @@ function controls(){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
     syncPlainText($("writerTitle"),running?"其他应用正在执行此对话":"其他应用仍占用此对话");
     const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行。";
-    const message=current.engine==="antigravity"?"请在原 Antigravity 客户端关闭此对话后重试。":
+    const checking=checkingWriter===version;
+    const message=current.engine==="antigravity"?
+      (rechecked===version?"仍被占用。":"")+"请在原 Antigravity 客户端关闭此对话后重试。"+
+        (snapshot.events?.length?"当前显示上次读取的记录。":""):
       "请在原客户端关闭此对话后重试。"+state;
-    syncPlainText($("writerMessage"),message);
-    $("retryWriter").disabled=lock||checkingWriter===version;
+    syncPlainText($("writerMessage"),checking?"正在核对原会话…":message);
+    $("retryWriter").disabled=lock;
+    $("retryWriter").setAttribute("aria-disabled",String(checking||lock));
     $("forkWriter").hidden=!canBranch(current);
     $("forkWriter").disabled=!ready||branchBlocked(current);
     const pending=pendingBranch(current);
@@ -2107,7 +2169,7 @@ function keepFirstDraft(session,text){
 }
 // Only the client that closed a binding receives the verified history
 // destination. Offer a copy, never guess from a title.
-const closedDrafts=new Map(),unlistedCreations=new Map();
+const closedDrafts=new Map(),pendingBindings=new Map();
 function unviewedDrafts(record,includeReplies=true){
   const items=new Map();
   // Two file batches may both have empty text. Their notices identify
@@ -2152,17 +2214,18 @@ function rememberManagedDrafts(saved,remaining,read){
   }
   // A running binding can become idle and close between two reads.
   for(const row of roster)if(row.managed)remember(row);
-  // A creation receipt can arrive after the binding has already closed.
-  // Only a roster started after that receipt can confirm its absence.
-  for(const [session,row] of unlistedCreations){
+  // A create can be acknowledged after close, and a close can disappear
+  // from the roster before its receipt is lost. In either case only a list
+  // started after that outcome can independently confirm absence.
+  for(const [session,row] of pendingBindings){
     if(remaining&&row.after>=rosterRead&&!remaining.has(session))continue;
     remember(row);
-    if(remaining)unlistedCreations.delete(session);
+    if(remaining)pendingBindings.delete(session);
   }
 }
 function observeClosedDrafts(list){
   if(mobile&&(!catalog?.workspace||!catalog.write||computers.sealed()))return;
-  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size&&!unlistedCreations.size)return;
+  if(!roster.length&&!closedDrafts.size&&!questionDrafts.size&&!pendingBindings.size)return;
   const remaining=new Set(list.map(row=>row.session));
   const before=closedDrafts.size;
   for(const [key,item] of closedDrafts)if(remaining.has(item.session||key))closedDrafts.delete(key);
@@ -2243,7 +2306,7 @@ function recoverCreation(r,out){
         confirmation("确认丢弃","border danger",()=>{releaseCreation(r);taskChecks();}));
     }));
 }
-function showReceipt(out,r,onSettled){
+function showReceipt(out,r,onSettled,retry){
   const inCard=out.classList.contains("replyStatus"),keepFocus=inCard||!!r?.creation;
   const refocus=keepFocus&&out.contains(document.activeElement);
   out.classList.toggle("receiptIssue",!!r?.message&&(r.failed||r.check));
@@ -2291,12 +2354,15 @@ function showReceipt(out,r,onSettled){
     if(r.check&&!r.checking)r.checking=checkReceipt(r,onSettled);
     if(r.checking){
       query.textContent="正在查询…";
-      await r.checking;
+      // A retry guard and a receipt check can overlap. Keep the native
+      // repeat-tap guard independent from this longer wait.
+      retry?.setAttribute("aria-disabled","true");
+      try{await r.checking;}finally{retry?.removeAttribute("aria-disabled");}
     }
     if(generation!==cycle||!query.isConnected)return;
     query.disabled=false;query.textContent="查询状态";
     if(!r.check&&(r.control||r.fork))onSettled?.(r);
-    if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled);
+    if(out!==$("receipt")&&out.isConnected&&!inCard)showReceipt(out,r,onSettled,retry);
   }
 }
 // A receipt can be open in multiple views. Apply the result once; views
@@ -2617,6 +2683,7 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   // Retiring the old page on an error does not constitute a successful read.
   awaitingResume=resuming;
   rejectedSelection=false;
+  const changeEditor=current?.session!==row?.session;
   current=row;snapshot=null;observing=null;watchError="";historyModels=null;modelOptions=[];$("effort").replaceChildren();
   taskReplies.opened(row);
   streamReady=false;resetFiles();renderFlow([]);$("reviewer").value="";withdrawnReview="";liveSettings=null;catalogModel="";
@@ -2627,7 +2694,8 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   }
   firstDraft=initialText;
   const saved=firstDraft?null:drafts.get(row?.session);
-  $("text").value=saved?.text||"";
+  const editor=changeEditor?fitDraft.renew():$("text");
+  editor.value=saved?.text||"";
   withdrawnReview=saved?.warning||"";
   $("model").replaceChildren(new Option("默认模型",""));
   if(row&&!initialText&&!resuming)restoreDraftModel(row,$("text").value);
@@ -2639,10 +2707,18 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
   drawer?.syncAccess?.();
   banner(branchErrors.get(row?.session)||"");branchErrors.delete(row?.session);
   header();renderList();resize();subagents();quota.sync();
+  if(saved?.cursor){
+    editor.setSelectionRange(...saved.cursor.range);
+    editor.scrollTop=saved.cursor.view.top;
+    revealDraft(editor,saved.cursor.view);
+  }
   if(row&&row.state!=="history"){
     // Reuse the form’s confirmed project models, even for an empty task.
     // A second app-server can race the first turn on a cold Windows host.
-    if(row.engine==="codex"&&(initialText||initialModels?.length&&createdAtRevision===firstSendKey())){
+    // Claude starts with the same aliases. The first negotiated
+    // model_revision still replaces them on watch.
+    const fromForm=row.engine!=="antigravity"&&initialModels?.length&&createdAtRevision===firstSendKey();
+    if(fromForm||row.engine==="codex"&&initialText){
       if(initialModels?.length)installModels(initialModels);
       else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
     }else if(row.engine!=="antigravity"){
@@ -2673,6 +2749,10 @@ let watchSequence=0,watchRetry;
 // foreground reads to the view, never commands or receipt recovery.
 let viewReader,watchReader;
 function retireReaders(){
+  if(!mobile&&modelRead){
+    clearTimeout(modelRead.timer);
+    modelRead={id:modelRead.id,paused:true};
+  }
   watchReader?.abort();
   viewReader?.abort();
   watchReader=viewReader=undefined;
@@ -2727,18 +2807,19 @@ function models(session,id,defer=false){
   if(modelRead?.id===id&&modelRead.promise)return modelRead.promise;
   clearTimeout(modelRead?.timer);
   const pending=modelRead={id};
+  if(!mobile&&document.hidden){pending.paused=true;return;}
   if(defer){
     pending.timer=setTimeout(()=>models(session,id),180);
     return;
   }
-  pending.promise=readModels(session,id);
+  pending.promise=readModels(session,id,pending);
   return pending.promise;
 }
-async function readModels(session,id){
+async function readModels(session,id,pending){
   const requested=snapshot?.model_revision;
   try{
     const list=await rpc("models",{session},viewSignal());
-    if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
+    if(modelRead!==pending||id!==version||!has("models")||requested!==snapshot?.model_revision)return;
     // A failed native Codex enumeration may return an empty model list.
     // Let the user retry without reselecting or losing the draft.
     modelReadFailed=!list.models.length&&current.engine==="codex"?id:undefined;
@@ -2746,13 +2827,13 @@ async function readModels(session,id){
     installModels(list.models.map(id=>list.options?.find(m=>m.id===id)||{id,efforts:[]}));
     controls();
   }catch{
-    if(id===version&&requested===snapshot?.model_revision&&!modelOptions.length){
+    if(modelRead===pending&&id===version&&requested===snapshot?.model_revision&&!modelOptions.length){
       modelReadFailed=id;
       controls();
     }
   }
   finally{
-    if(modelRead?.id===id){
+    if(modelRead===pending){
       modelRead=undefined;
       if(id===version&&requested!==snapshot?.model_revision)models(session,id);
     }
@@ -3044,7 +3125,8 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true}={})
       const load=!has("models")&&next.actions.includes("models");
       reconcileReviewer(next);
       if(!next.title&&current.title)next.title=current.title;
-      current=next;header();if(load)models(current.session,version);
+      current=next;header();
+      if(load||modelRead?.paused&&modelRead.id===version)models(current.session,version,!load);
     }else if(!reading&&$("empty").hidden)select(null);
     // Start with the final selection. Selecting the first live task changes
     // version and would immediately retire this initial activity read.
@@ -3096,7 +3178,8 @@ $("model").onchange=()=>{
   efforts($("effort"),modelOptions,$("model").value);controls();
 };
 const fitDraft=(()=>{
-  const box=$("text"),nativeSize=CSS.supports("field-sizing:content");
+  let box=$("text");
+  const nativeSize=CSS.supports("field-sizing:content");
   function followCaret(){
     if(box===document.activeElement&&box.selectionStart===box.value.length)
       box.scrollTop=box.scrollHeight;
@@ -3114,13 +3197,28 @@ const fitDraft=(()=>{
     followCaret();
   }
   let width;
-  new ResizeObserver(([entry])=>{
+  const observer=new ResizeObserver(([entry])=>{
     // The shared textarea observer owns keyboard-only resizes. Leave a
     // reader who has deliberately scrolled away from the caret in place.
     const next=entry.contentRect.width;
     if(!nativeSize&&next&&next!==width)requestAnimationFrame(fit);
     width=next;
-  }).observe(box);
+  });
+  observer.observe(box);
+  // Assigning the same string does not reset native undo. A different
+  // conversation must not inherit edits from the previous editor.
+  fit.renew=()=>{
+    const old=box;
+    observer.unobserve(old);
+    box=old.cloneNode(false);
+    box.oninput=old.oninput;
+    box.onkeydown=old.onkeydown;
+    box.onpaste=old.onpaste;
+    old.replaceWith(box);
+    width=undefined;
+    observer.observe(box);
+    return box;
+  };
   return fit;
 })();
 function resize(){
@@ -3136,6 +3234,7 @@ function clearEmptyDraftWarnings(){
 }
 let editedBindingVersion;
 $("text").oninput=event=>{
+  if(current?.state==="history"&&current.engine==="antigravity")writerInterest=performance.now()+activityInterval;
   // An automatically selected live task may be edited before its first
   // explicit visit. Clearing that new edit must not revive an older log draft.
   if(drafts.size&&current?.thread_ref&&current.state!=="history"&&editedBindingVersion!==version){
@@ -3161,6 +3260,14 @@ function focusOpenedTask(){
   if(document.activeElement===$("scroll")&&!document.hidden&&!snapshot.pending?.length&&!$("text").disabled)
     $("text").focus({preventScroll:true});
 }
+function focusTaskReader(){
+  $("scroll").focus({preventScroll:true});
+  if(!mobile){keyboardTask=version;focusOpenedTask();}
+}
+function focusNewDraft(focus,...origins){
+  if(focus&&!document.hidden&&!document.querySelector("dialog[open]")&&
+      (document.activeElement===document.body||origins.includes(document.activeElement)))focusTaskReader();
+}
 function taskNavigation(){
   if(!$("modal").open)return {list:$("sessionPane"),search:sidebar?.search};
   if(drawer)return {list:drawer.panel?.root||drawer.list,search:drawer.panel?.search};
@@ -3179,10 +3286,7 @@ function navigateTasks(e){
     if(!row||!e.target.dataset.session)return;
     e.preventDefault();
     e.target.click();
-    if(current&&e.target.dataset.thread===threadKey(current)){
-      $("scroll").focus({preventScroll:true});
-      if(!mobile){keyboardTask=version;focusOpenedTask();}
-    }
+    if(current&&e.target.dataset.thread===threadKey(current))focusTaskReader();
     return;
   }
   if(!row&&e.key==="ArrowUp")return;
@@ -3329,7 +3433,11 @@ function chooseFiles(id){
   const picker=$("picker");
   picker.oncancel=()=>clearPicker(picker);
   picker.onchange=()=>{
-    if(picker.isConnected&&id===version)addLocalFiles(picker.files);
+    if(picker.isConnected&&id===version){
+      if(!mobile&&document.activeElement===$("attach")&&!document.querySelector("dialog[open]"))
+        $("text").focus({preventScroll:true});
+      addLocalFiles(picker.files);
+    }
     clearPicker(picker);
   };
   picker.click();
@@ -3368,18 +3476,22 @@ function attachmentOptions(){
   projectChoice.id="browseAttachment";projectChoice.hidden=!projectFiles();
   composerModal("添加到对话",...items,projectChoice);
 }
-async function upload(session,file,checkDraft,prior){
+async function upload(session,file,checkDraft,prior,progress){
+  let reported=0;
   let token,offset=0;
   while(offset<file.size){
     const end=Math.min(offset+32768,file.size);
     const bytes=new Uint8Array(await file.slice(offset,end).arrayBuffer());
     checkDraft();
-    const data=btoa(String.fromCharCode(...bytes));
+    const data=bytes.toBase64?.()??btoa(String.fromCharCode(...bytes));
     const result=await rpc("upload",{session,name:file.name,offset,data,token,finish:end===file.size});
     // A new file starts its own reference. Every later chunk must confirm it.
     if(result?.offset!==end||result.finished!==(end===file.size)||typeof result.token!=="string"||
        !result.token||(offset?result.token!==token:prior.includes(result.token)))throw Error("附件上传未完成");
     token=result.token;offset=end;
+    // Use acknowledged bytes, with at most twenty paints per file.
+    const percent=Math.floor(end*100/file.size);
+    if(end<file.size&&percent>=reported+5){reported=percent;progress?.(percent);}
   }
   return token;
 }
@@ -3614,7 +3726,7 @@ function finishOutgoing(r,late=false,lockedChoice){
 function confirmCreation(session,{origin,spec,text}){
   // Keep only draft provenance. This receipt never supplies a writable row.
   if(text&&!roster.some(row=>row.session===session))
-    unlistedCreations.set(session,{session,engine:spec.harness,title:"新任务",after:activityRead});
+    pendingBindings.set(session,{session,engine:spec.harness,title:"新任务",after:activityRead});
   // The next form checks the ACP revision via scope. Older hosts lack
   // that signal, so they still need full discovery after a new connection.
   if(spec?.harness==="antigravity"&&!catalog?.acp_revision)invalidateTaskCatalog();
@@ -3720,6 +3832,8 @@ async function submit(op,reply){
   if(op!=="interrupt"&&((!text.trim()&&!selected.length)||!fitsMessage(text))){
     banner("请输入消息，长度不超过 32 KiB。");return;
   }
+  if(!mobile&&!reply&&document.activeElement?.matches("#send,#stop")&&!$("text").disabled)
+    $("text").focus({preventScroll:true});
   if(!reply&&op!=="interrupt"&&localCommand(text))return;
   if(!reply&&op!=="interrupt"&&withdrawnReview)return;
   if(!reply&&op==="send"&&!turn&&modelNeedsReview())return;
@@ -3867,9 +3981,13 @@ async function submit(op,reply){
     try{
       if(files.length)args.attachments=[];
       for(const file of uploads){
-        r.message="正在发送附件 "+(args.attachments.length+1)+" / "+files.length;
-        if(version===guard)syncOutgoing();
-        args.attachments.push(await upload(session,file,checkDraft,args.attachments));
+        const label="正在上传附件 "+(args.attachments.length+1)+" / "+files.length;
+        const progress=percent=>{
+          r.message=percent?label+" · "+percent+"%":label;
+          if(version===guard)syncOutgoing();
+        };
+        progress(0);
+        args.attachments.push(await upload(session,file,checkDraft,args.attachments,progress));
       }
       checkDraft();
     }catch(e){
@@ -4433,7 +4551,7 @@ function clearWorkspaceMemory(){
   dispatching.clear();branching.clear();branchErrors.clear();
   singleSession=null;
   railFilter.depth=0;
-  closedDrafts.clear();unlistedCreations.clear();$("taskCheck").hidden=true;
+  closedDrafts.clear();pendingBindings.clear();$("taskCheck").hidden=true;
   drafts.clear();draftModels.clear();questionDrafts.clear();refusedAnswers.clear();deferredQuestions.clear();answeredFollowups.clear();previews.clear();namesByThread.clear();
   attempts.clear();unconfirmed.clear();desktopEnds.clear();desktopRefs.clear();desktopStarts.clear();
 }
@@ -4880,6 +4998,7 @@ async function taskCatalog(verified=false){
   if(catalogAt===null||!catalog.harnesses||!catalog.defaults)return loadCatalog();
   if(catalog.acp_revision!==catalogAcp)return loadCatalog(false);
   const saved=catalog.defaults;
+  if(catalog.deferred_models?.includes(saved.harness))return loadCatalog(false);
   if(saved.model&&!matchesDefaults(saved,catalogDefaults)){
     const row=catalog.harnesses[saved.harness]?.find(m=>m.id===saved.model);
     if(!row||saved.effort&&!row.efforts?.includes(saved.effort))return loadCatalog(false);
@@ -4890,9 +5009,9 @@ function reusableCatalog(){
   return catalogRequest?.generation===cycle&&!catalogRequest.expired&&catalogRequest.revision===defaultsRevision&&
     catalogRequest.observation===observationRevision;
 }
-function loadCatalog(share=true){
-  if(share&&reusableCatalog())return catalogRequest.promise;
-  const request={generation:cycle,revision:defaultsRevision,observation:observationRevision};
+function loadCatalog(share=true,eager=false){
+  if(share&&reusableCatalog()&&(!eager||catalogRequest.eager))return catalogRequest.promise;
+  const request={generation:cycle,revision:defaultsRevision,observation:observationRevision,eager};
   request.promise=readCatalog(request).finally(()=>{
     if(catalogRequest===request)catalogRequest=null;
   });
@@ -5069,7 +5188,11 @@ function applyScope(data,full=false,request=++scopeRead){
   return data;
 }
 async function readCatalog(pending){
-  const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog");
+  // The console already knows the host capability. Old hosts and phone
+  // clients keep the original full request, as does an explicit recheck.
+  const deferred=catalog?.deferred_models?.includes("codex");
+  const options=!mobile&&about?.defer_models&&!pending.eager?{defer_models:true}:undefined;
+  const id=cycle, revision=defaultsRevision, request=++scopeRead, data=await rpc("catalog",options);
   if(id!==cycle)throw Error("DENIED");
   if(pending.replacement)return pending.replacement;
   // A project probe can verify an installation while this reply is in
@@ -5077,12 +5200,19 @@ async function readCatalog(pending){
   const checked=pending.projectRead;
   if(checked&&grantKey(checked)===grantKey(data)&&json(checked.installations)!==json(data.installations))
     pending.expired=true;
-  if(pending.expired)return loadCatalog();
+  if(pending.expired)return loadCatalog(true,pending.eager);
   // Scope reads can update defaults without updating model discovery.
   const discovered=data.defaults,acp=data.acp_revision;
   if(revision!==defaultsRevision&&data.workspace){
-    if(!catalog?.defaults)return loadCatalog();
+    if(!catalog?.defaults)return loadCatalog(true,pending.eager);
     data.defaults=catalog.defaults;
+  }
+  // A warm refresh can finish after this form has already fetched the
+  // base project's models. Carry forward just that newly completed list.
+  if(deferred&&data.deferred_models?.includes("codex")&&catalog?.deferred_models?.includes("codex")===false&&
+      grantKey(data)===grantKey(catalog)&&json(data.installations?.codex)===json(catalog.installations?.codex)){
+    data.harnesses.codex=catalog.harnesses.codex;
+    data.deferred_models=data.deferred_models.filter(h=>h!=="codex");
   }
   const latest=applyScope(data,true,request);
   if(latest===data){catalogAt=performance.now();catalogDefaults=discovered;catalogAcp=acp;subagents();}
@@ -5105,16 +5235,16 @@ function efforts(select,options,model,preferred=""){
   if(values.includes(preferred))select.value=preferred;
   select.disabled=values.length===0;
 }
-function knownProjects(data,preferred){
-  return [...new Set([preferred,...(data?.projects||[]),...roster.map(r=>r.project),data?.project].filter(Boolean))];
+function knownProjects(data,preferred,visible=[]){
+  return [...new Set([preferred,...(data?.projects||[]),...visible,...roster.map(r=>r.project),data?.project].filter(Boolean))];
 }
 // Native option labels collapse spaces. Keep the path value literal.
 function projectOptionLabel(label){
   return label.replace(/^ +| {2,}| $/g,spaces=>"\u00a0".repeat(spaces.length));
 }
-function projectField(data,preferred,manual=false){
+function projectField(data,preferred,manual=false,visible=[]){
   if(!data.machine)return {nodes:[el("p",data.project,"fixedProject")],value:()=>data.project};
-  const paths=knownProjects(data,!manual&&preferred||data.project),labels=projectLabels(paths);
+  const paths=knownProjects(data,!manual&&preferred||data.project,visible),labels=projectLabels(paths);
   const control=el("select");control.id="taskProject";
   // Native selects clip long common prefixes. Use the rail's distinguishing
   // names and leave the exact destination visible outside the select.
@@ -5150,7 +5280,9 @@ function projectField(data,preferred,manual=false){
 async function taskDialog(settings=false,initialText="",origin=null,recovery=null,
   projectHint=recovery?.creation.project||(drawer?.panel?.project()??sidebar?.project())||current?.project||null){
   const top=el("p"),prompt=el("textarea");
-  const fields=el("div",null,settings?"taskDefaults":"taskSetup");
+  const fields=el("fieldset",null,"dialogFields "+(settings?"taskDefaults":"taskSetup"));
+  // The activity list may know newer projects than a warm model catalog.
+  const visibleProjects=(drawer?.panel||sidebar)?.projects?.()||[],projectScope=catalog&&grantKey(catalog);
   const loading=el("p",null,"taskLoading");
   loading.setAttribute("role","status");
   const form=el("fieldset",null,"dialogFields");
@@ -5246,7 +5378,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(!data.workspace||!data.write)throw Error("DENIED");
     let options=data.harnesses,installed=data.installations;
     const defaults=recovery?.creation.spec||data.defaults;
-    const project=settings?null:projectField(data,projectHint,recovery?.creation.manual);
+    const project=settings?null:projectField(data,projectHint,recovery?.creation.manual,
+      projectScope===grantKey(data)?visibleProjects:[]);
     const h=el("select"),m=el("select"),e=el("select"),section=el("details",null,"taskOptions"),title=el("summary");
     h.id="harness";m.id="taskModel";e.id="taskEffort";section.open=settings;
     for(const key of Object.keys(names))if(options[key])h.add(new Option(names[key],key));
@@ -5281,10 +5414,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // Blurring the manual path starts discovery just before a tap lands.
       // The engine default can be submitted while its catalog is loading.
       const checking=probe==="loading"||probe==="editing"||probe==="offline";
-      go.disabled=!online||conflict||!missing.hidden||settings&&!fields.changed()||!!rejectedChoice()||
-        (checking||probeError===projectError)&&!!preferred().model||
+      const wait=checking&&(preferred().model||!differentProject());
+      go.disabled=fields.disabled||!online||conflict||!missing.hidden||settings&&!fields.changed()||!!rejectedChoice()||
+        wait||probeError===projectError&&!!preferred().model||
         (!settings&&(installationErrors.has(h.value)||!!info&&!info.selected));
-      const label=online&&checking?(preferred().model?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
+      const label=online&&checking?(wait?"等待读取模型":"使用引擎默认值创建"):pending.textContent;
       if(!form.disabled)syncPlainText(go,label+(online?"":"（等待连接）"));
       const detect=installHint.querySelector("button");
       if(detect)detect.disabled=!online;
@@ -5367,9 +5501,11 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           const restore=holdFocus(),byProject=differentProject()&&project.value().trim();
           try{
             if(byProject)return await syncModels({force:true});
-            form.disabled=true;
+            fields.disabled=true;updateAction();
+            loading.textContent="正在重新检测引擎和模型…";
+            installHint.hidden=true;fields.append(loading);
             invalidateTaskCatalog();
-            const latest=await loadCatalog();
+            const latest=await loadCatalog(false,true);
             if(!open()||!latest.workspace||!latest.write)return;
             data=latest;installed=data.installations;scoped=null;installationErrors.clear();
             modelErrors.delete(h.value);
@@ -5379,7 +5515,10 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
             checkConflict(latest);
           }catch(e){if(open())throw e;}
           finally{
-            if(!byProject){form.disabled=false;updateAction();}
+            if(!byProject){
+              fields.disabled=false;loading.remove();
+              if(open())showAvailability();
+            }
             restore(installHint.querySelector("button")||(section.open&&!trigger.disabled?trigger:title));
           }
         },{keepFocus:true}));
@@ -5415,21 +5554,31 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     }
     // Project probes belong to this form. Never install a target project's
     // options as the computer's defaults or reuse the previous path's models.
-    const probes=new Map();
+    let lookup;
+    function cancelLookup(){
+      lookup?.controller?.abort();
+      lookup=null;
+    }
+    retireEditor=()=>{++read;cancelLookup();};
     function probeProject(path,force){
       const key=json([path,connection,grantKey(catalog)]);
-      if(!force&&probes.has(key))return probes.get(key);
-      const pending=projectCatalog(path).finally(()=>{
-        if(probes.get(key)===pending)probes.delete(key);
+      if(!force&&lookup?.key===key)return lookup.promise;
+      cancelLookup();
+      const controller=mobile?null:new AbortController();
+      const promise=projectCatalog(path,controller?.signal).finally(()=>{
+        if(lookup?.promise===promise)lookup=null;
       });
-      probes.set(key,pending);return pending;
+      lookup={key,path,controller,promise};
+      return promise;
     }
     async function syncModels({editing=false,force=false,settle=false}={}){
       const request=++read,saved=preferred();
       resumeRead=null;
       options=data.harnesses;probe=probeError="";
-      if(!differentProject())return setModels(saved);
-      const path=project.value();
+      const path=project?.value()??data.project;
+      if(lookup&&path!==lookup.path)cancelLookup();
+      const base=!differentProject()&&h.value==="codex"&&data.deferred_models?.includes("codex");
+      if(!base&&!differentProject())return setModels(saved);
       options={...options,codex:[]};
       if(force||scoped?.model_project!==path||grantKey(scoped)!==grantKey(catalog)){
         // Keep installation failures visible even before a model list is needed.
@@ -5461,7 +5610,14 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
           const result=await probeProject(path,force);
           if(!active())return;
           if(started!==connection)return retry();
-          scoped=result;
+          if(base){
+            // The project probe is not an authorization or defaults refresh.
+            // Only fill this discovery's missing list for its own project.
+            const filled={deferred_models:data.deferred_models.filter(h=>h!=="codex"),
+              harnesses:{...data.harnesses,codex:result.harnesses.codex}};
+            if(catalogAt!==null&&catalog.harnesses===data.harnesses)catalog={...catalog,...filled};
+            data={...data,...filled};
+          }else scoped=result;
           if(invalid===projectInput()&&$("dialogError").textContent===projectError){
             markInvalid(null);$("dialogError").textContent="";
           }
@@ -5496,7 +5652,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         }
         probe="";
       }
-      options.codex=scoped.harnesses.codex;
+      options.codex=(base?data:scoped).harnesses.codex;
       setModels(saved);
     }
     h.onchange=()=>syncModels();
@@ -5571,6 +5727,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       }
     };
     async function commit(text,path){
+      const focusDraft=!mobile&&!lastSurfaceTap?.touch;
       if(!online)throw Error("OFFLINE");
       const generation=cycle,spec=selection();
       fields.saving=true;
@@ -5634,7 +5791,8 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         keepFirstDraft(row.session,text);
         await refresh();return;
       }
-      dismiss();select(row,{initialText:text,initialModels:options.codex,createdAtRevision:revision});
+      dismiss();select(row,{initialText:text,initialModels:options[row.engine],createdAtRevision:revision});
+      focusNewDraft(focusDraft,$("new"),$("create"));
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
@@ -5645,8 +5803,9 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       const restore=holdFocus();
       // Submitting with the engine default retires any pending project
       // probe. A late catalog must not hide the actual creation error.
+      cancelLookup();
       if(probe){
-        ++read;probes.clear();resumeRead=null;probe="";
+        ++read;resumeRead=null;probe="";
         installHint.hidden=true;
       }
       let retry;
@@ -5680,16 +5839,22 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
     if(recovery?.failed)rejectedOption(recovery.rejection);
     syncModels();
     return latest=>{
-      if(!open()||form.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
+      if(!open()||form.disabled||fields.disabled||!latest.workspace||!latest.write||grantKey(data)!==grantKey(latest))return;
       checkConflict(latest);
       if(latest===data)return;
+      const completed=data.deferred_models?.includes("codex")&&!latest.deferred_models?.includes("codex");
+      if(!completed&&json([data.harnesses,installed])===json([latest.harnesses,latest.installations])){
+        data=latest;return;
+      }
       // Keep the base catalog fresh without touching another project's
       // current choices or cancelling its own in-flight discovery.
       const installsChanged=json(installed)!==json(latest.installations);
       const codexChanged=installed?.codex?.selected!==latest.installations?.codex?.selected;
       data=latest;installed=data.installations;
       if(codexChanged)scoped=null;
-      if(probe){
+      const ready=completed&&!differentProject();
+      if(ready)cancelLookup();
+      if(probe&&!ready){
         // A collapsed picker or an unfinished path has no project reply
         // coming. Apply a missing CLI immediately without starting a probe.
         if((probe==="deferred"||probe==="editing")&&installed?.codex&&!installed.codex.selected)
@@ -5699,7 +5864,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
       // An open picker owns its rows. Another engine's update must not
       // invalidate the next tap, even if the response contains fresh arrays.
       const modelsChanged=differentProject()?codexChanged:json(options[h.value])!==json(data.harnesses[h.value]);
-      if(!modelsChanged){
+      if(!ready&&!modelsChanged){
         if(installsChanged)showAvailability();
         return;
       }
@@ -6598,7 +6763,7 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
   }
   const filter=()=>({query:q.value,project:project.value,sort:sort.value,depth:pendingKeys?0:pageDepth()});
   const panel={root,filters,search:q,start,load,resume,highlight,redraw,activity,observed,matches:visible,pins,folder,filter,preview,
-    marker:session=>markers.get(session),project:()=>project.value};
+    marker:session=>markers.get(session),project:()=>project.value,projects:()=>local?[]:projects};
   return panel;
 }
 // Observe a selected Desktop log without attaching to its engine. A metadata
@@ -6664,7 +6829,8 @@ function canBranch(row){
 $("retryWriter").onclick=async()=>{
   const id=version,row=current,stale=historyReadGuard();
   if(!row||checkingWriter===id||busy.has(row.session))return;
-  checkingWriter=id;controls();
+  // A manual check supersedes the older scheduled poll.
+  observing=null;checkingWriter=id;controls();
   let observed;
   try{
     // Only the regular roster path can restore connectivity and grants.
@@ -6673,15 +6839,21 @@ $("retryWriter").onclick=async()=>{
       observed=snapshot;
       const page=await readTranscript(row,stale);
       if(stale()||!online||snapshot!==observed)return;
-      watchError="";recovered("watch");snapshot=page;
-      observeDesktop(row,page);historyOptions(row,page);draw(page);
+      publishHistory(row,page);
     }
     rechecked=id;
   }catch(err){
     if(stale()||!online||snapshot!==observed)return;
     failedWatch(err);
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(!stale()){checkingWriter=null;controls();}}
+  }finally{
+    if(!stale()){
+      const focus=document.activeElement===$("retryWriter");
+      checkingWriter=null;controls();
+      if(focus&&$("writerNotice").hidden&&!document.hidden)
+        ($("text").disabled?$("scroll"):$("text")).focus({preventScroll:true});
+    }
+  }
 };
 function branchBlocked(row){
   const last=attempts.get(row.session);
@@ -6706,10 +6878,11 @@ async function branchChat(confirmed){
     });
     const warning=el("p","上次操作可能已创建分支。请先查询状态，避免重复创建。");
     sessionModal("核对分支",warning,report,again);
-    showReceipt(report,prior,()=>{warning.remove();again.remove();});
+    showReceipt(report,prior,()=>{warning.remove();again.remove();},again);
     return;
   }
   const session=row.session,grant=catalog?.grant_revision,revision=writeRevision;
+  const focusDraft=!mobile&&!lastSurfaceTap?.touch;
   busy.add(session);branching.add(session);controls();
   try{
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
@@ -6723,6 +6896,7 @@ async function branchChat(confirmed){
     // A fork carries only an editable local draft.
     saveEditorDraft(child.session,$("text").value);
     select(child,{forked:true});
+    focusNewDraft(focusDraft,$("forkWriter"),$("commands"));
     resize();
   }catch(err){
     if(generation!==cycle||grant!==catalog?.grant_revision||revision!==writeRevision)return;
@@ -6811,9 +6985,23 @@ function historyRow(row){
   const ended=desktopEnds.get(row.session)?.updated;
   return ended>=row.updated?{...row,desktop_running:false,updated:ended}:row;
 }
+// Occupied ACP sessions cannot be loaded. A previously read page may
+// remain visible only inside the very same reader and authorization.
+let historyContent,writerInterest=0;
+function publishHistory(row,page){
+  if(row.engine==="antigravity"&&(!snapshot||snapshot.writer_busy&&!page.writer_busy))
+    writerInterest=performance.now()+activityInterval;
+  if(row.engine==="antigravity"&&page.writer_busy&&historyContent?.version===version&&
+      historyContent.scope===watchScopeRevision&&snapshot?.events?.length&&!snapshot.readFailed){
+    page={...snapshot,...page,events:snapshot.events,partial:snapshot.partial};
+  }
+  historyContent={version,scope:watchScopeRevision};
+  watchError="";recovered("watch");snapshot=page;
+  observeDesktop(row,page);historyOptions(row,page);draw(page);
+}
 function observeDesktop(row,page){
   const attempt=attempts.get(row.session);
-  if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY"].includes(attempt?.rejection)&&
+  if(["ARCHIVED","PROJECT_UNAVAILABLE","AMBIGUOUS_HISTORY","NO_HISTORY"].includes(attempt?.rejection)&&
       page.can_resume&&!page.resume_error)delete attempt.problem;
   for(const key of ["can_resume","can_fork"])if(typeof page[key]==="boolean")row[key]=page[key];
   const archived=page.resume_error==="ARCHIVED";
@@ -6868,26 +7056,27 @@ async function refreshDesktop(){
   const due=Date.now()>=nextActivity;
   // Controls repaint as soon as their read succeeds. An explicit refresh
   // still completes only after both the pins and the reader have caught up.
-  await Promise.all([due&&refreshActivity(row,outdated),refreshReader(row,due,outdated,stale)]);
+  await Promise.all([due&&refreshActivity(row,outdated),refreshReader(row,due,outdated)]);
 }
-async function refreshReader(row,due,outdated,stale){
+async function refreshReader(row,due,outdated){
   const id=version;
-  if(row?.state!=="history"||!snapshot||snapshot.readFailed||observing===id)return;
-  const observed=snapshot;
+  if(row?.state!=="history"||!snapshot||snapshot.readFailed||checkingWriter===id||observing)return;
+  const observed=snapshot,read={};
   try{
     const newerReply=row.reply_at>(snapshot.reply_at||0);
-    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!due)return;
-    observing=id;
+    // ACP status needs a CLI invocation. Use the fast heartbeat only while
+    // typing, waiting on a writer or just returning to an editable task.
+    const attentive=row.engine==="antigravity"&&performance.now()<writerInterest;
+    if(!watchError&&!newerReply&&row.engine!=="codex"&&!snapshot.desktop_running&&!snapshot.writer_busy&&!attentive&&!due)return;
+    observing=read;
     const change=await rpc("watch",{session:row.session,since:watchError?undefined:observed.observation,...logWindow(row)},viewSignal());
-    if(outdated()||snapshot!==observed||!change.snapshot)return;
-    watchError="";recovered("watch");snapshot=change.snapshot;
-    observeDesktop(row,snapshot);
-    historyOptions(row,snapshot);draw(snapshot);controls();
+    if(observing!==read||outdated()||snapshot!==observed||!change.snapshot)return;
+    publishHistory(row,change.snapshot);controls();
   }catch(err){
-    if(outdated())return;
+    if(observing!==read||outdated())return;
     if(snapshot===observed){failedWatch(err);controls();}
     if(mobile&&err.message==="DENIED")await recheckGrant();
-  }finally{if(observing===id&&!stale())observing=null;}
+  }finally{if(observing===read)observing=null;}
 }
 function library(){
   const panel=historyPanel();modal("会话",panel.root);return panel.start();
@@ -7023,12 +7212,9 @@ async function readHistory(){
   }
   if(stale())return;
   const first=!snapshot||snapshot.readFailed;
-  watchError="";recovered("watch");snapshot=page;
-  observeDesktop(current,page);
-  historyOptions(current,page);
-  sidebar?.redraw();
   const reading=!!pages.local;
-  draw(snapshot);resize();
+  publishHistory(current,page);
+  sidebar?.redraw();resize();
   if(first&&!reading)end();
 }
 function historyOptions(row,page){
@@ -7076,7 +7262,12 @@ async function setPin(row,pinned){
   const generation=cycle,session=row.session,key=pinKey(session);
   if(pinning.has(key))return;
   const binding=pinBinding(row),matches=item=>item?.session===session&&pinBinding(item)===binding;
-  const activity=appliedActivity,listed=rosterRead;
+  const activity=appliedActivity,listed=rosterRead,pane=$("sessionPane");
+  // List reconciliation can move scrollTop on its own (scroll anchoring).
+  // Cancel the reveal only on an actual navigation gesture.
+  const reveal=pinned&&sidebar?new AbortController():null;
+  if(reveal)for(const type of ["wheel","pointerdown","touchstart","focusin","keydown"])
+    pane.addEventListener(type,()=>reveal.abort(),{passive:true,signal:reveal.signal});
   pinning.add(key);
   try{
     const result=await rpc("pin",{session,pinned});
@@ -7103,14 +7294,18 @@ async function setPin(row,pinned){
     }
     await reloadTaskLists();
     if(generation===cycle&&matches(current)&&current.pinned===pinned){
-      if(pinned&&sidebar)$("sessionPane").scrollTop=0;
+      // While the host was replying the reader may have moved on. Never
+      // leave the keyboard focus on a task scrolled out of sight.
+      if(reveal&&!reveal.signal.aborted&&sidebar&&!pane.contains(document.activeElement)){
+        pane.scrollTop=0;rememberRail(pane);
+      }
       flash(pinned?"已置顶":"已取消置顶");
     }
   }catch(e){
     if(generation!==cycle||!matches(current))return;
     if(!missingReceipt(e))throw e;
     banner("暂时无法确认置顶状态，请重新打开或刷新任务列表核对。","pin:"+pinned);
-  }finally{pinning.delete(key);pickers.check();}
+  }finally{reveal?.abort();pinning.delete(key);pickers.check();}
 }
 // A rejected first send can leave the log selected with a new, idle binding.
 function disconnectTarget(row){
@@ -7137,14 +7332,16 @@ function confirmDisconnect(row,valid){
     const source=current.session,linked=attempts.get(source),generation=cycle;
     // Close may start in a log while its separate live row is still selectable.
     closing=session;busy.add(source);busy.add(session);controls();
+    let confirmed=false;
     try{
       const result=await rpc("close",{session});
       if(!result.closed)throw Error("STALE_BINDING");
+      confirmed=true;
       if(generation!==cycle)return;
       if(linked?.session===session)delete linked.draftSource;
       const history=result.history;
       const matched=history&&history.project===row.project&&threadKey(history)===threadKey(row);
-      unlistedCreations.delete(session);
+      pendingBindings.delete(session);
       preserveClosedDrafts(row,matched&&history);
       if(!matched)updateTaskChecks();
       // A different editor may have replaced the confirmation while we waited.
@@ -7162,6 +7359,10 @@ function confirmDisconnect(row,valid){
       sidebar?.redraw();
       sidebar?.load();
     }finally{
+      // Polls skip the closing row until we know whether its draft
+      // belongs to a confirmed history. An absent receipt cannot move it.
+      if(!confirmed&&generation===cycle)
+        pendingBindings.set(session,{session,engine:row.engine,title:row.title,after:activityRead});
       closing=null;busy.delete(source);busy.delete(session);controls();refresh();
     }
   }));
@@ -7298,7 +7499,7 @@ function commandMenu(chosen,arg="",draft=""){
     if(prior){
       const report=el("div");
       body.push(el("p","上次操作可能已执行。请先查询状态，避免重复执行。","problem"),report);
-      showReceipt(report,prior,resolved);
+      showReceipt(report,prior,resolved,confirm);
     }
     if(chosen==="rename"){
       sessionEditor(scope=>scope.write,name,...body,input,confirm);
@@ -7330,7 +7531,7 @@ function commandMenu(chosen,arg="",draft=""){
     const copy=(label,read)=>["copy",label,async()=>{
       // Another client can rename this task while the copy submenu is open.
       const here=()=>valid()&&!document.querySelector("dialog[open]");
-      try{await copyText(read(),document.body);}
+      try{await copyText(read(),document.body,here);}
       catch(err){if(here())throw err;return;}
       if(here())flash("已复制"+label,document.body);
     }];

@@ -154,6 +154,8 @@ for line in sys.stdin:
     else:
         assert req["method"] == "model/list"
         from pathlib import Path
+        if Path("model-probes").exists():
+            with Path("model-probes").open("a") as out: print(req["method"],file=out)
         if Path("bad-model-page").exists():
             print(json.dumps({"id":req["id"],"result":{"data":None}}),flush=True)
             continue

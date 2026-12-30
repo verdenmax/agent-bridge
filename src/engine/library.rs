@@ -1134,6 +1134,50 @@ impl Library {
         row.config(cfg, machine)?;
         Ok(row.clone())
     }
+    async fn saved_page(
+        &self,
+        cfg: &Config,
+        session: &str,
+        machine: bool,
+        writable: bool,
+        since: Option<&str>,
+        before: Option<u64>,
+    ) -> Result<Value> {
+        // The native writer can change without a new ACP updatedAt. Checking
+        // its status is read-only. Never load the session to test ownership.
+        let mut row = self
+            .saved_record(cfg, session, machine, since.is_none())
+            .await?;
+        let mut project = row.config(cfg, machine)?;
+        let busy = !row.idle(&project).await?;
+        let cursor = |row: &agy::saved::Saved| {
+            let fork = Summary::acp(row).forkable(cfg, machine, writable);
+            digest(format!("{}:{}:{busy}:{fork}", row.key, row.stamp))
+        };
+        if let Some(previous) = since {
+            if previous == cursor(&row) {
+                return Ok(json!({"cursor":previous}));
+            }
+            // Before replaying a changed or just-released session, confirm
+            // that its ID still uniquely belongs to the original project.
+            if !busy {
+                row = self.saved_record(cfg, session, machine, true).await?;
+                project = row.config(cfg, machine)?;
+            }
+        }
+        let mut page = if busy {
+            json!({"writer_busy":true,"events":[],"partial":true})
+        } else {
+            agy::saved::transcript(&project, &row, before).await?
+        };
+        let summary = Summary::acp(&row);
+        page["observation"] = json!(cursor(&row));
+        page["can_resume"] = json!(summary.resumable());
+        page["can_fork"] = json!(summary.forkable(cfg, machine, writable));
+        page["updated"] = json!(row.stamp);
+        page["_media_scope"] = json!(summary.pin().scoped);
+        Ok(page)
+    }
     async fn entries(&self, cfg: &Config, refresh: bool) -> Result<Arc<Entries>> {
         let mut slot = self.files.clone().lock_owned().await;
         let names = cfg.codex.join("session_index.jsonl");
@@ -1689,39 +1733,17 @@ impl Library {
             Op::Transcript { session, .. } | Op::Watch { session, .. }
                 if session.starts_with("log-agy-") =>
             {
-                let verify = matches!(op, Op::Transcript { before: None, .. });
-                let row = self.saved_record(cfg, session, machine, verify).await?;
-                let project = row.config(cfg, machine)?;
-                let cursor = digest(format!("{}:{}", row.key, row.stamp));
-                if let Op::Watch {
-                    since: Some(since), ..
-                } = op
-                    && *since == cursor
-                {
-                    return Ok(json!({"cursor":cursor}));
-                }
-                let before = if let Op::Transcript { before, .. } = op {
-                    *before
-                } else {
-                    None
+                let (since, before) = match op {
+                    Op::Watch { since, .. } => (since.as_deref(), None),
+                    Op::Transcript { before, .. } => (None, *before),
+                    _ => unreachable!(),
                 };
-                let mut page = tokio::time::timeout(Duration::from_secs(10), async {
-                    // Never open another application's active thread to inspect it.
-                    if !row.idle(&project).await? {
-                        return Ok::<_, anyhow::Error>(
-                            json!({"writer_busy":true,"events":[],"partial":true}),
-                        );
-                    }
-                    agy::saved::transcript(&project, &row, before).await
-                })
+                tokio::time::timeout(
+                    Duration::from_secs(10),
+                    self.saved_page(cfg, session, machine, pins.writable, since, before),
+                )
                 .await
-                .context("TIMEOUT")??;
-                if page["writer_busy"] != true {
-                    page["observation"] = json!(cursor);
-                }
-                page["updated"] = json!(row.stamp);
-                page["_media_scope"] = json!(Summary::acp(&row).pin().scoped);
-                Ok(page)
+                .context("TIMEOUT")?
             }
             Op::Transcript { session, .. } | Op::Watch { session, .. } => {
                 let data = self.view_entries(cfg, session).await?;

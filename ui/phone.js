@@ -251,40 +251,13 @@ const phone=(()=>{
     window.addEventListener("resize",schedule);
     update();
   }
-  function draftView(box){
-    const {width,padding,fontSize,lineHeight}=getComputedStyle(box);
-    return {style:{width,padding,fontSize,lineHeight},width:box.clientWidth,height:box.clientHeight,top:box.scrollTop};
-  }
-  // A keyboard, rotation or a turn change can rewrap a long draft.
-  // Measure the active end without focusing the editor or opening the IME.
-  function revealDraft(box,prior,view=draftView(box)){
-    if(!view.height||box.scrollHeight<=view.height)return;
-    if(prior&&prior.height<=view.height&&json(prior.style)===json(view.style))return;
-    const at=box.selectionDirection==="backward"?box.selectionStart:box.selectionEnd;
-    if(!prior&&at===box.value.length){box.scrollTop=box.scrollHeight;return;}
-    const prefix=el("textarea");
-    prefix.rows=1;prefix.inert=true;
-    Object.assign(prefix.style,{position:"fixed",top:"0",left:"0",visibility:"hidden",minHeight:"0"});
-    prefix.value=box.value.slice(0,at);
-    document.body.append(prefix);
-    try{
-      if(prior){
-        // Do not follow a selection the user scrolled away from.
-        Object.assign(prefix.style,prior.style);
-        const end=prefix.scrollHeight-prior.top;
-        if(end<=0||end-prefix.clientHeight>=prior.height)return;
-      }
-      Object.assign(prefix.style,view.style);
-      const bottom=prefix.scrollHeight,top=bottom-prefix.clientHeight;
-      view.top=box.scrollTop=Math.max(bottom-view.height,Math.min(view.top,top));
-    }finally{prefix.remove();}
-  }
   // Growing attachments and decision panels can shrink the footer even
   // without a viewport event. When dictating, the transcript can grow and
   // the textarea loses focus. Keep recording and task controls together.
   function followDraft(){
-    const footer=$("footer"),text=$("text"),bar=footer.querySelector(".toolbar");
+    const footer=$("footer"),bar=footer.querySelector(".toolbar");
     function fit(){
+      const text=$("text");
       if((!dictation&&document.activeElement!==text)||footer.scrollHeight<=footer.clientHeight)return;
       const box=footer.getBoundingClientRect();
       const entry=(dictation?$("cancelVoice"):text).getBoundingClientRect();
@@ -296,28 +269,17 @@ const phone=(()=>{
       else if(bottom>0)footer.scrollTop+=Math.min(Math.floor(top),Math.ceil(bottom)+3);
     }
     const hearing=$("hearing");
-    let prior;
     const observer=new ResizeObserver(entries=>{
-      if(entries.some(e=>e.target===text)&&text.clientHeight){
-        const view=draftView(text);
-        // The shared textarea observer already follows a caret at the end.
-        if(prior&&document.activeElement===text&&(text.selectionEnd<text.value.length||text.selectionDirection==="backward"))
-          revealDraft(text,prior,view);
-        prior=view;
-      }
       if(dictation&&entries.some(e=>e.target===hearing))hearing.scrollTop=hearing.scrollHeight;
       fit();
     });
-    observer.observe(hearing);observer.observe(text);
-    text.addEventListener("scroll",()=>{
-      // A wider layout can clamp scrollTop before its resize callback.
-      if(prior&&text.clientWidth===prior.width&&text.clientHeight===prior.height)prior.top=text.scrollTop;
-    });
-    // A late receipt can move the draft below a full footer without
-    // changing the size of either the footer or the composer.
-    observer.observe(footer);observer.observe($("receipt"));
+    observer.observe(hearing);observer.observe(footer);
+    // A late receipt can move the focused draft inside a capped footer.
+    observer.observe($("receipt"));
     observer.observe($("composer"));observer.observe($("dictation"));
-    text.addEventListener("focus",()=>requestAnimationFrame(fit));
+    footer.addEventListener("focusin",e=>{
+      if(e.target===$("text"))requestAnimationFrame(fit);
+    });
   }
   function init(){
     // Receipts grow upwards. Keep the toolbar under the user's thumb and

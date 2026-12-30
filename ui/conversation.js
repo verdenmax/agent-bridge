@@ -1145,7 +1145,7 @@ function beginCopy(){return ++copyAttempt;}
 for(const type of ["copy","cut"])document.addEventListener(type,beginCopy,true);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)beginCopy();});
 const staleCopy=Error("复制已取消");
-async function copyText(text,parent){
+async function copyText(text,parent,valid=()=>true){
   // Only discard a prior clipboard error in the same reading surface.
   const dialog=parent?.closest("dialog");
   if(!dialog&&$("banner").textContent===copyDenied)banner("");
@@ -1153,7 +1153,7 @@ async function copyText(text,parent){
   const attempt=beginCopy(),page=sheetPage;
   function check(){
     const dialog=document.activeElement?.closest("dialog");
-    if(attempt!==copyAttempt||page!==sheetPage||document.hidden||!parent?.isConnected||
+    if(attempt!==copyAttempt||page!==sheetPage||document.hidden||!valid()||!parent?.isConnected||
        parent.closest("[hidden],dialog:not([open])")||dialog&&!dialog.contains(parent))throw staleCopy;
   }
   try{await navigator.clipboard.writeText(text);}
@@ -1610,8 +1610,19 @@ function clippedShift(old,text,final=false){
 function replyReading(live,source,following,{plan=false,shift=0}={}){
   const view=$("scroll"),selection=getSelection();
   const matching=!!shift||source?.startsWith(plan?live.textContent:live.replySource);
-  const picked=matching&&(!mobile||plan)&&selection&&!selection.isCollapsed&&
-    live.contains(selection.anchorNode)&&live.contains(selection.focusNode);
+  // A drag can start in an older message and end in this reply. Removing
+  // the live row otherwise expands the selection to the entire new message.
+  const span=(!mobile||plan)&&selection?.rangeCount&&!selection.isCollapsed&&selection.getRangeAt(0);
+  const start=span?.startContainer,inside=span&&live.contains(span.endContainer);
+  // A watch can publish another record immediately before this reply.
+  // Do not silently select that new row either.
+  function preceding(node){
+    const row=node.closest(".delta,.msg");
+    return row?.previousElementSibling||(row?.parentElement===$("flow")?$("messages").lastElementChild:null);
+  }
+  const prior=inside&&!plan&&!live.contains(start)&&start.nodeType===Node.TEXT_NODE&&view.contains(start)&&
+    start.parentElement.closest(".msg .bubble")&&{text:start.data,offset:span.startOffset,row:preceding(live)};
+  const picked=inside&&(prior||matching&&live.contains(start));
   if(following&&!picked&&!live.firstElementChild)return;
   const bounds=view.getBoundingClientRect(),rect=live.getBoundingClientRect();
   const x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
@@ -1625,26 +1636,42 @@ function replyReading(live,source,following,{plan=false,shift=0}={}){
   if(!reading&&!picked&&!formulas)return;
   const point=reading&&matching&&!center?.firstElementChild&&(selected?range:readingPoint(live,x,y));
   function at(target,offset){
-    if(plan&&target===live)return offset?live.textContent.length:0;
+    if(target===live&&(plan||!live.firstElementChild))return (offset?live.textContent.length:0)+shift;
     for(const {node,start,end,base} of replyRuns(live,shift?live.replySource:source))
       if(node===target&&offset>=base&&offset-base<=end-start)return start+offset-base+shift;
   }
-  const anchorOffset=picked&&at(selection.anchorNode,selection.anchorOffset);
-  const focusOffset=picked&&at(selection.focusNode,selection.focusOffset);
+  const reverse=picked&&selection.focusNode===start&&selection.focusOffset===span.startOffset;
+  const from=picked&&!prior&&at(start,span.startOffset);
+  const to=picked&&matching?at(span.endContainer,span.endOffset):undefined;
   const index=point&&at(point.startContainer,point.startOffset);
   const anchor=center?.firstElementChild||point;
   const offset=anchor?anchor.getBoundingClientRect().top-bounds.top:0;
   return body=>{
-    if(!body?.isConnected)return;
+    if(!body?.isConnected){
+      if(prior)selection.removeAllRanges();
+      return;
+    }
     const formula=formulas?.(body);
-    function locate(index,last=false){
-      if(index==null)return;
-      for(const {node,start,end,base} of replyRuns(body,source))
-        if(start<=index&&(index<end||last&&index===end))return [node,base+index-start];
+    function locate(index,last=false,limit){
+      if(index==null||index<0)return;
+      for(const {node,start,end,base} of replyRuns(body,source)){
+        // Leading Markdown syntax may vanish. Move only inward and never
+        // beyond the selected source or into a clipped-away prefix.
+        if(index<start)return start<limit?[node,base]:undefined;
+        if(index<end||last&&index===end)return [node,base+index-start];
+      }
     }
     if(picked){
-      const a=locate(anchorOffset,anchorOffset>focusOffset),b=locate(focusOffset,focusOffset>anchorOffset);
-      if(a&&b)selection.setBaseAndExtent(...a,...b);
+      const a=prior?[start,prior.offset]:locate(from,false,to),b=locate(to,true);
+      // An unseen prefix restored ahead of a clipped tail would also be
+      // inside a cross-message selection. Never include that text silently.
+      if(prior&&(shift>0||!b||!view.contains(start)||start.data!==prior.text||
+          preceding(body)!==prior.row||
+          !(start.compareDocumentPosition(body)&Node.DOCUMENT_POSITION_FOLLOWING)))selection.removeAllRanges();
+      else if(a&&b){
+        if(reverse)selection.setBaseAndExtent(...b,...a);
+        else selection.setBaseAndExtent(...a,...b);
+      }
     }
     if(!reading)return;
     const target=point&&locate(index),range=document.createRange();

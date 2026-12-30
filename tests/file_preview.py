@@ -784,7 +784,18 @@ async def preview_contract(pc,app,device,capture):
         await expect(code).to_have_js_property("scrollLeft",120)
         await expect(grid).to_have_js_property("scrollLeft",90)
         await close.click()
-        # Workbook cards and the reader must agree on saved values.
+        # A local legacy Office attachment contains NULs. The generic binary
+        # short read must deliver the whole file to the Office decoder.
+        await page.evaluate("""()=>{
+          window.originalOfficeRead=binaryOffice.read;
+          binaryOffice.read=bytes=>"Office bytes "+bytes.byteLength;
+        }""")
+        try:
+            await show("旧版.doc",bytes(1024))
+            await expect(popup.locator(".wordText")).to_have_text("Office bytes 1024")
+            await close.click()
+        finally:
+            await page.evaluate("()=>{binaryOffice.read=window.originalOfficeRead;delete window.originalOfficeRead;}")
         await show("清单.docx",document.getvalue())
         await expect(popup.locator(".wordText")).to_have_text("项目清单 数量 8 <img>")
         assert await popup.locator(".wordText img").count()==0

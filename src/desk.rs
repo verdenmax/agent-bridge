@@ -220,7 +220,7 @@ fn manifest() -> Value {
     let mut actions = json!({
         "actions":"","about":"","check_update":"","engine_check":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
-        "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project]","quota":"harness","pin":"session pinned",
+        "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project | defer_models]","quota":"harness","pin":"session pinned",
         "configure":"harness [model effort if_revision]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent]","transcript":"session [before event_base tail_messages]",
         "tool_detail":"session call [offset before raw]","watch":"session [since settled event_base tail_messages]","history":"session",
@@ -369,6 +369,7 @@ impl Actions {
                 info["project"] = json!(self.project);
                 info["network"] = json!(network);
                 info["windows"] = json!(cfg!(windows));
+                info["defer_models"] = json!(true);
                 return Ok(info);
             }
             Some("devices") => return self.host.db.devices().await,
