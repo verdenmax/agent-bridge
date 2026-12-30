@@ -3385,10 +3385,13 @@ async def check_composer(page):
         try{
           current={...idle,title:"初始名称"};
           // The delayed reply may already contain an intermediate rename.
-          agentClient=createAgentClient(()=>({snapshot:{name:"旧名称",events:[{text:"新消息"}]}}));
+          agentClient=createAgentClient(()=>({cursor:"intermediate",
+            snapshot:{name:"旧名称",observation:"old",events:[{text:"新消息"}]}}));
           const pending=rpc("watch",{session:id});
           current={...current,title:"原生改名",readonly_reason:"ARCHIVED",actions:["history"]};
-          snapshot=(await pending).snapshot;
+          const changed=await pending;
+          if(changed.cursor)throw Error("intermediate name confirmed as current");
+          snapshot=changed.snapshot;
           $("text").value="未发送的草稿";controls();
           if(snapshot.name!==current.title||snapshot.events[0].text!=="新消息"||
             !$("draftError").textContent.includes("已归档"))throw Error("stale name or hidden archive notice");
@@ -3398,7 +3401,7 @@ async def check_composer(page):
           const delayed=rpc("watch",{session:id});
           current.title="历史新名称";
           const late=(await delayed).snapshot;
-          if(late.name!==current.title||late.events[0].text!=="新消息")throw Error("old log title won");
+          if(late.observation||late.name!==current.title||late.events[0].text!=="新消息")throw Error("old log title won");
           if((await rpc("watch",{session:id})).snapshot.name!=="旧名称")
             throw Error("a deliberate rename back was refused");
           current={...idle,title:undefined};

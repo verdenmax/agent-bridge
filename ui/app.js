@@ -271,8 +271,16 @@ async function rpc(op,{session,...args}={},signal){
     // with the previous name after the roster has observed a rename.
     const result=op==="watch"?data?.snapshot:data;
     if(result&&id===version&&row?.session===session&&current?.title&&current.title!==seenTitle&&
-      (sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current)))
+      (sameCodexLog(row,current)||op==="watch"&&sameLiveCodex(row,current))){
+      // With three distinct names, the delayed reply may itself be newest.
+      // Its cursor cannot confirm the name we keep for this paint. Read a
+      // fresh snapshot on the next regular poll, without replaying a write.
+      if(result.name&&result.name!==seenTitle&&result.name!==current.title){
+        delete result.observation;
+        if(op==="watch")delete data.cursor;
+      }
       result.name=current.title;
+    }
     return data;
   }
   return mobile?historyCache.request(op,{session,...args},({session:_,...page})=>read(page)):read(args);
