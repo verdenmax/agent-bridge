@@ -212,7 +212,18 @@ function pageButton(label,load,wide=false){
     return load();
   },{keepFocus:true});
 }
+// Names are relative to the currently loaded siblings. Reuse the public
+// session hint and the title split used in the main list, never a row index.
+function agentLabels(items){
+  const codes=new Map(),cuts=titleBreaks(items.map(agentName));
+  for(const peers of duplicates(items,r=>visibleTaskName(agentName(r))))sessionMarkers(peers,codes);
+  return row=>{
+    const name=agentName(row),code=codes.get(row.session);
+    return code?{text:name+" "+code,cut:name.length}:{text:name,cut:cuts.get(name)};
+  };
+}
 function agentRows(list,page,choose,more){
+  const labels=agentLabels(page.items);
   // A sibling's progress may arrive between pointerdown and pointerup.
   const prior=new Map(Array.from(list.querySelectorAll(".agentRow"),n=>[n.dataset.session,n]));
   const nodes=page.items.map(r=>{
@@ -222,20 +233,23 @@ function agentRows(list,page,choose,more){
     open.dataset.session=r.session;
     open.task=r;
     const disabled=!!alreadyReading(r,list===$("agentRows")?null:childReading);
-    const label=json([r.title,r.agent_status,r.updated,disabled,online,displayedDay,displayedZone]);
+    const {text,cut}=labels(r);
+    const label=json([text,cut,r.agent_status,r.updated,disabled,online,displayedDay,displayedZone]);
     if(open.taskLabel===label)return open;
     open.taskLabel=label;
     open.replaceChildren();
     open.disabled=disabled;
+    const name=el("span");
+    syncTaskTitle(name,text,cut);
+    open.title=["子 Agent · "+text,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
     if(disabled){
-      open.append(el("span",agentName(r)),el("small","上级记录"));
+      open.append(name,el("small","上级记录"));
       return open;
     }
     const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
     if(r.agent_status==="running")taskActivity(open,{state:"active"});
     else open.append(icon(r.agent_status==="completed"?"check":"fork"));
-    open.append(el("span",agentName(r)),state?el("small",state):exactTime(r.updated),icon("chevron"));
-    open.title=[r.title,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
+    open.append(name,state?el("small",state):exactTime(r.updated),icon("chevron"));
     return open;
   });
   if(page.next!=null)nodes.push(pageButton("查看更多",more));
@@ -271,12 +285,17 @@ function syncChildLinks(){
 }
 // A reader never changes the main session. Its parent stays mounted so that
 // the original tool disclosures, pagination and image observers survive Back.
+function childTitle(reader){
+  const siblings=reader.up?.page||childPage;
+  const {text,cut}=agentLabels(siblings?.items||[])(reader.row);
+  $("agentTitle").title="子 Agent · "+text;
+  syncTaskTitle($("agentTitle"),text,cut);
+}
 function childHeader(reader){
   for(const tip of $("agentDialog").querySelectorAll(".toast"))tip.remove();
   $("agentDialog").classList.remove("readingBranch");
   $("agentDialog").dataset.session=reader.row.session;
-  $("agentTitle").title=reader.row.title;
-  $("agentTitle").textContent=agentName(reader.row);
+  childTitle(reader);
   $("agentBack").hidden=!reader.up;
   $("agentError").textContent="";
   agentSummary($("agentBranch"),reader.page);
@@ -486,10 +505,8 @@ function childView(row,listTop,source){
         .find(item=>sameCodexLog(item,row)):root;
       if(!visible()||loading||!next?.actions?.includes("transcript"))return;
       if(up)rememberChild(up,next);
-      if(next.title!==row.title){
-        row=position.row={...row,title:next.title};
-        $("agentTitle").title=row.title;syncPlainText($("agentTitle"),agentName(row));
-      }
+      if(next.title!==row.title)row=position.row={...row,title:next.title};
+      childTitle(position);
       // A grant or connection change can retire the initial branch request
       // while the same readable transcript is still on screen.
       const missing=()=>row.thread_ref&&position.branchRequest?.observation!==observationRevision&&
@@ -842,16 +859,16 @@ function threadOrigin(row){
   if(typeof origin?.forked==="boolean"&&Number.isSafeInteger(origin.created_at)&&
     origin.created_at>0&&origin.created_at<=8640000000000000)return origin;
 }
-function taskMarkers(rows){
-  function duplicates(items,key){
-    const groups=new Map();
-    for(const r of items){
-      const k=key(r);
-      if(!groups.has(k))groups.set(k,[]);
-      groups.get(k).push(r);
-    }
-    return [...groups.values()].filter(group=>group.length>1);
+function duplicates(items,key){
+  const groups=new Map();
+  for(const r of items){
+    const k=key(r);
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(r);
   }
+  return [...groups.values()].filter(group=>group.length>1);
+}
+function taskMarkers(rows){
   const markers=new Map();
   const name=r=>json([visibleTaskName(taskTitle(r)),r.engine]);
   const year=new Date().getFullYear();

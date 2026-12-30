@@ -462,7 +462,7 @@ async def check_nested_return(page,mobile):
       childPoll=Infinity;
       const leaf={...reader.row,session:"log-leaf",thread_ref:"leaf",updated:1,
         title:"子 Agent · 核对索引",agent_status:"running"};
-      const other={...leaf,session:"log-other",thread_ref:"other",updated:2,title:"子 Agent · 整理数据"};
+      const other={...leaf,session:"log-other",thread_ref:"other",updated:2};
       const nested={...leaf,session:"log-nested",thread_ref:"nested",title:"子 Agent · 对比表格"};
       let stopped=false,reads=0,lists=0,branches=0,offline=false;
       window.leafCheck={
@@ -474,7 +474,7 @@ async def check_nested_return(page,mobile):
           if(reads!==2||lists!==1||branches!==2)throw Error("wrong branch or transcript reads");
         },
         async complete(){
-          other.agent_status="completed";other.updated=4;
+          other.agent_status="completed";other.updated=4;other.title="子 Agent · 整理数据";
           await childReading.refresh();
           if(reads!==2||lists!==2||branches!==2)throw Error("only the visible list should refresh");
         },
@@ -509,10 +509,12 @@ async def check_nested_return(page,mobile):
         await page.locator("#agentBranch").press("Enter")
         leaf=page.locator('#dialogBody .agentRow[data-session="log-leaf"]')
         await expect(leaf).to_contain_text("运行中")
+        await expect(leaf).to_contain_text("核对索引 #leaf")
+        await expect(page.locator('#dialogBody .agentRow[data-session="log-other"]')).to_contain_text("核对索引 #other")
         await expect(page.locator("#dialogError")).to_contain_text("暂时连不上电脑")
         await page.evaluate("leafCheck.reconnect()")
         await leaf.press("Enter")
-        await expect(page.locator("#agentTitle")).to_have_text("核对索引")
+        await expect(page.locator("#agentTitle")).to_have_text("核对索引 #leaf")
         await page.wait_for_function("()=>!!childReading?.page")
         await page.evaluate("leafCheck.interrupt()")
         await expect(page.locator("#agentError")).to_contain_text("暂时连不上电脑")
@@ -525,10 +527,12 @@ async def check_nested_return(page,mobile):
         else:await page.keyboard.press("Escape")
         await expect(leaf).to_be_focused()
         await expect(leaf).to_contain_text("已停止")
+        await expect(leaf).to_contain_text("核对索引 #leaf")
         await expect(page.locator("#dialogBody .agentRow").first).to_have_attribute("data-session","log-leaf")
         await expect(page.locator("#agentBranch")).to_have_attribute("title","2 个子 Agent，1 个正在执行")
         await page.evaluate("leafCheck.complete()")
         await expect(page.locator("#dialogBody .agentRow").first).to_contain_text("已完成")
+        await expect(leaf).not_to_contain_text("#leaf")
         await expect(leaf).to_be_focused()
         await expect(page.locator("#agentBranch")).to_have_attribute("title","2 个子 Agent")
         if mobile:assert await page.evaluate("bridgeBack()")
@@ -5541,7 +5545,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         for i in range(62):
             (folder/f"reporter-{i}.jsonl").write_text("\n".join(map(json.dumps,[
                 {"type":"session_meta","payload":{"id":f"31000000-0000-4000-8000-{i:012d}","cwd":str(b.project),
-                  "thread_source":"subagent","agent_path":f"/root/test_runner/reporter_{i}","parent_thread_id":worker_id}},
+                  "thread_source":"subagent","agent_path":f"/root/test_runner/reporter_inventory_check_{i or 114}","parent_thread_id":worker_id}},
                 {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"Nested result"}]}}
             ]))+"\n")
         async def nested_row(page):
@@ -5549,6 +5553,11 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             rows=page.locator("#dialogBody .agentRow")
             await page.locator("#dialogBody .more").click()
             await expect(rows).to_have_count(62)
+            assert await rows.evaluate_all("""rows=>["4","14","114"].every(n=>{
+              const row=rows.find(b=>b.task.title.endsWith("_"+n));
+              const tail=row?.querySelector(".splitTitle>span:last-child");
+              return tail?.textContent===n&&tail.clientWidth>=tail.scrollWidth-1;
+            })""")
             row=rows.nth(12)
             await expect(row).to_contain_text("reporter")
             top=await row.evaluate("""n=>{
