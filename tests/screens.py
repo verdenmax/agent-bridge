@@ -2809,7 +2809,7 @@ async def check_acp_history(b, link, browser):
           window.polls={};
           window.fetch=(url,options)=>{
             const op=options?.body&&JSON.parse(options.body).op;
-            if(op==="watch"||op==="stream")polls[op]=options.signal;
+            if(["watch","stream","models"].includes(op))polls[op]=options.signal;
             return send(url,options);
           };
         }""")
@@ -2821,7 +2821,7 @@ async def check_acp_history(b, link, browser):
         # checked option still needs an explicit confirmation in that case.
         (root/"acp-startup").write_text("mode-drift-model")
         changed=(await b.call("new"))["session"]
-        await page.evaluate("window.priorPolls=[polls.watch,polls.stream]")
+        await page.evaluate("window.priorPolls=[polls.watch,polls.stream,polls.models]")
         await page.locator(f'[data-session="{changed}"]:visible').first.click(timeout=10000)
         assert await page.evaluate("priorPolls.every(signal=>signal?.aborted)")
         await page.locator("#text").fill("check permissions")

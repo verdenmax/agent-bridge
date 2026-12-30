@@ -1543,8 +1543,8 @@ function cancelHistoryModels(){
 }
 $("modelPicker").onclick=async()=>{
   const scope=historyModels&&!historyModels.options?historyModels:null;
-  if(scope||retryModelRead()){
-    if(scope?.read||loadingModelsFor===version)return;
+  if(scope||retryModelRead()||modelRead?.id===version){
+    if(scope?.read)return;
     const id=version,page=sheetPage,revision=observationRevision,focus=document.activeElement;
     const active=()=>version===id&&sheetPage===page&&revision===observationRevision&&focus===document.activeElement&&
       sessionReady()&&!$("modelPicker").disabled;
@@ -1553,7 +1553,7 @@ $("modelPicker").onclick=async()=>{
       const pending=()=>historyModels===scope&&scope.read===read;
       controls();
       try{
-        const data=await projectCatalog(scope.project);
+        const data=await projectCatalog(scope.project,viewSignal());
         if(!pending()||!active())return;
         if(!data.harnesses.codex.length)throw Error("CODEX_MODELS_FAILED");
         scope.options=data.harnesses.codex;
@@ -2574,7 +2574,12 @@ function select(row,{initialText="",initialModels,createdAtRevision,resuming=fal
     if(row.engine==="codex"&&(initialText||initialModels?.length&&createdAtRevision===firstSendKey())){
       if(initialModels?.length)installModels(initialModels);
       else modelReadFailed=id; // No confirmed list for this project. Allow a manual retry.
-    }else if(row.engine!=="antigravity")models(row.session,id);
+    }else if(row.engine!=="antigravity"){
+      // A managed Codex lookup may boot an entire CLI. Let the foreground
+      // watch and the user's next selection go first. A picker click or a
+      // draft with an explicit model always requests the list immediately.
+      models(row.session,id,!mobile&&row.engine==="codex"&&!$("model").value);
+    }
     // The first ACP snapshot supplies the negotiated revision. Reading
     // before it would immediately invalidate that same session's options.
     // A background/foreground round trip invalidates the initial send even
@@ -2639,13 +2644,23 @@ function retryMissingModels(){
   if(has("models")&&current.state!=="history"&&!modelOptions.length&&!firstDraft)
     return models(current.session,version);
 }
-let loadingModelsFor,modelReadFailed;
-async function models(session,id){
-  if(!has("models")||loadingModelsFor===id)return;
-  loadingModelsFor=id;
+let modelRead,modelReadFailed;
+function models(session,id,defer=false){
+  if(id!==version||!has("models"))return;
+  if(modelRead?.id===id&&modelRead.promise)return modelRead.promise;
+  clearTimeout(modelRead?.timer);
+  const pending=modelRead={id};
+  if(defer){
+    pending.timer=setTimeout(()=>models(session,id),180);
+    return;
+  }
+  pending.promise=readModels(session,id);
+  return pending.promise;
+}
+async function readModels(session,id){
   const requested=snapshot?.model_revision;
   try{
-    const list=await rpc("models",{session});
+    const list=await rpc("models",{session},viewSignal());
     if(id!==version||!has("models")||requested!==snapshot?.model_revision)return;
     // A failed native Codex enumeration may return an empty model list.
     // Let the user retry without reselecting or losing the draft.
@@ -2660,8 +2675,8 @@ async function models(session,id){
     }
   }
   finally{
-    if(loadingModelsFor===id){
-      loadingModelsFor=undefined;
+    if(modelRead?.id===id){
+      modelRead=undefined;
       if(id===version&&requested!==snapshot?.model_revision)models(session,id);
     }
   }
@@ -4351,6 +4366,7 @@ function landing(error=""){
   tour.stop();
   pairingRequest=null;
   if(mobile)phone.cancel();
+  retireReaders();
   messageFiles.reset();++version;++cycle;++pairGeneration;busy.clear();quota.reset();
   refreshing=false;awaitingSettings=null;liveSettings=null;catalogModel="";historyModels=null;modelOptions=[];catalogAt=0;
   $("switcher").classList.remove("waiting");
@@ -4971,8 +4987,8 @@ async function readCatalog(pending){
   else if(latest.workspace&&latest.write&&!latest.harnesses)throw Error("STALE_GRANT");
   return latest;
 }
-async function projectCatalog(project){
-  const result=await rpc("catalog",{project});
+async function projectCatalog(project,signal){
+  const result=await rpc("catalog",{project},signal);
   if(!catalog||grantKey(result)!==grantKey(catalog))throw Error("STALE_GRANT");
   if(result.model_project!==project||!Array.isArray(result.harnesses?.codex))throw Error("BAD_FIELD");
   return result;
