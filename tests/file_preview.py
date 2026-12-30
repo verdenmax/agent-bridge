@@ -210,6 +210,13 @@ async def preview_contract(pc,app,device,capture):
         out.writestr("../skip.txt","outside")
         out.writestr("corrupt.txt","BAD-CHECKSUM")
     packed=archive.getvalue().replace(b"BAD-CHECKSUM",b"BAD-CHECKSU!")
+    document=io.BytesIO()
+    with zipfile.ZipFile(document,"w",zipfile.ZIP_DEFLATED) as out:
+        out.writestr("word/document.xml",'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                     '<w:body><w:p><w:r><w:t>项目清单</w:t></w:r></w:p><w:p>'
+                     '<w:del><w:r><w:t>旧版</w:t></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:t>隐藏</w:t></w:r>'
+                     '<w:r><w:t>数量</w:t><w:tab/><w:t>8 &lt;img&gt;</w:t></w:r></w:p></w:body></w:document>')
+        out.writestr("word/header1.xml","外部内容")
     workbook=io.BytesIO()
     with zipfile.ZipFile(workbook,"w") as out:
         out.writestr("xl/workbook.xml",'<workbook xmlns:r="urn:relations"><sheets>'
@@ -624,6 +631,12 @@ async def preview_contract(pc,app,device,capture):
         await expect(grid).to_have_js_property("scrollLeft",90)
         await close.click()
         # Workbook cards and the reader must agree on saved values.
+        await show("清单.docx",document.getvalue())
+        await expect(popup.locator(".wordText")).to_have_text("项目清单 数量 8 <img>")
+        assert await popup.locator(".wordText img").count()==0
+        await copy("复制正文")
+        assert await copied()=="项目清单\n数量\t8 <img>"
+        await close.click()
         await show("库存.xlsx",workbook.getvalue())
         table=popup.locator(".workbookTable")
         await expect(table.locator("tr")).to_have_text(["库存","21"])

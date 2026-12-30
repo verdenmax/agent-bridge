@@ -1148,16 +1148,16 @@ const messageFiles=(()=>{
         f={...f,local:memoryFile(bytes,f.name,f.mime)};
       }
       source=folder?.source||byteSource(f);
-      const workbook=/\.xlsx$/i.test(f.name);
+      const office=filePreview.officeName.test(f.name);
       const isZip=!parent&&(/\.zip$/i.test(f.name)||/^application\/(zip|x-zip-compressed)$/.test(f.local?.type||f.mime));
       const fullExport=f.path&&intent!=="preview"&&!catalog?.file_policy?.preview_only;
       const progress=(n,total)=>{status.textContent="正在读取 "+size(n)+" / "+size(total);};
       let blob,kind;
       if(parent){
         blob=f.local;kind=parent.kind;
-      }else if(!folder&&workbook&&!fullExport&&source.smallFile){
+      }else if(!folder&&office&&!fullExport&&source.smallFile){
         // Size, permission and cached version are checked in a single RPC.
-        // Oversized workbooks stay on the archive's on-demand path.
+        // Large Office documents must not require a full transfer to open.
         blob=await source.smallFile(filePreview.cardLimit,live,progress);
         kind={mime:"application/zip"};
       }else if(folder||isZip&&!fullExport){
@@ -1169,7 +1169,7 @@ const messageFiles=(()=>{
         blob=await source.read(0,undefined,live,progress,!parent&&!f.id&&intent==="preview");
         kind=blob?await inspect(blob):{mime:"application/zip"};
       }
-      if(!folder&&!blob&&workbook&&f.local&&source.size<=filePreview.cardLimit)
+      if(!folder&&!blob&&office&&f.local&&source.size<=filePreview.cardLimit)
         blob=f.local;
       if(!live())return;
       if(f.path&&!folder)displays.refresh(f,{blob,size:source.size,version:source.version});

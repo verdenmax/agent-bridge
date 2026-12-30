@@ -4,7 +4,7 @@
 // and full reader stay in files.js. No model requests and no workspace writes.
 function createFileCards({source,inspect,schedule,unschedule,size,type}){
   const images=/\.(?:png|jpe?g|webp|gif)$/i;
-  const documents=/\.(?:pdf|xlsx)$/i;
+  const documentFile=name=>/\.pdf$/i.test(name)||filePreview.officeName.test(name);
   const code=filePreview.codeNames;
   const text=/\.(?:txt|log|md|markdown|mdown|mkd|htm[l]?|[ct]sv)$/i;
   const pending=new Set();
@@ -167,7 +167,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
       }
       if(compact||f.local||snapshot&&!snapshot.blob)return;
       const photo=images.test(f.name)||f.mime?.startsWith("image/");
-      const binary=photo||documents.test(f.name);
+      const binary=photo||documentFile(f.name);
       if(!binary&&!text.test(f.name)&&!code.test(f.name)&&!f.line&&f.mime!=="text/plain")return;
       const limit=binary?filePreview.cardLimit:32768;
       if(binary&&f.size>limit)return;
@@ -248,7 +248,7 @@ function createFileCards({source,inspect,schedule,unschedule,size,type}){
     }
     if(fileDisplay.compact()&&!limitChanged)return;
     const {blob,size}=snapshot;
-    if(blob&&size>32768)snapshot.blob=blob.slice(0,documents.test(f.name)||images.test(f.name)?
+    if(blob&&size>32768)snapshot.blob=blob.slice(0,documentFile(f.name)||images.test(f.name)?
       (size<=filePreview.cardLimit?size:32768):32768);
     const changes=[];
     for(const box of document.querySelectorAll(".replyFile")){
