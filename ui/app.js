@@ -1043,9 +1043,6 @@ function mountSidebar(selector){
     const panel=sidebar,position=railFilter.position,reveal=railFilter.reveal;
     delete railFilter.reveal;
     const pane=$("sessionPane");
-    // A short, remounted sidebar can inherit a scroll offset even before
-    // the first page. Only a subsequent scroll should cancel restoration.
-    pane.scrollTop=0;
     if(selector){
       pane.focus({preventScroll:true});
       openingFocus={anchor:pane,selector};
@@ -1059,6 +1056,9 @@ function mountSidebar(selector){
       if(chosen)chosen.scrollIntoView({block:"nearest"});
       else if(position)restoreRail(pane,position);
     });
+    // Start the index before resetting a remounted rail. Setting scrollTop
+    // can force the first visible layout while the request is still waiting.
+    pane.scrollTop=0;
   }
 }
 function focusFilter(field,range){
@@ -1713,7 +1713,7 @@ function saveEditorDraft(session,text,store=drafts){
   const warning=withdrawnReview||(mode.value&&text.trim()&&!outgoingReview()?mode.selectedOptions[0].text:"");
   saveDraft(session,text,warning,store);
   const box=$("text");
-  if(text&&text===box.value&&session===current?.session)
+  if(text&&text===box.value)
     store.get(session).cursor={range:[box.selectionStart,box.selectionEnd,box.selectionDirection],view:draftView(box)};
   const proof=text&&historyDraftProof(session);
   if(proof)store.get(session).history=proof;
@@ -3244,6 +3244,14 @@ function focusOpenedTask(){
   if(document.activeElement===$("scroll")&&!document.hidden&&!snapshot.pending?.length&&!$("text").disabled)
     $("text").focus({preventScroll:true});
 }
+function focusTaskReader(){
+  $("scroll").focus({preventScroll:true});
+  if(!mobile){keyboardTask=version;focusOpenedTask();}
+}
+function focusNewDraft(focus,...origins){
+  if(focus&&!document.hidden&&!document.querySelector("dialog[open]")&&
+      (document.activeElement===document.body||origins.includes(document.activeElement)))focusTaskReader();
+}
 function taskNavigation(){
   if(!$("modal").open)return {list:$("sessionPane"),search:sidebar?.search};
   if(drawer)return {list:drawer.panel?.root||drawer.list,search:drawer.panel?.search};
@@ -3262,10 +3270,7 @@ function navigateTasks(e){
     if(!row||!e.target.dataset.session)return;
     e.preventDefault();
     e.target.click();
-    if(current&&e.target.dataset.thread===threadKey(current)){
-      $("scroll").focus({preventScroll:true});
-      if(!mobile){keyboardTask=version;focusOpenedTask();}
-    }
+    if(current&&e.target.dataset.thread===threadKey(current))focusTaskReader();
     return;
   }
   if(!row&&e.key==="ArrowUp")return;
@@ -5755,11 +5760,7 @@ async function taskDialog(settings=false,initialText="",origin=null,recovery=nul
         await refresh();return;
       }
       dismiss();select(row,{initialText:text,initialModels:options[row.engine],createdAtRevision:revision});
-      if(focusDraft&&!document.hidden&&!document.querySelector("dialog[open]")&&
-        [$("new"),$("create"),document.body].includes(document.activeElement)){
-        $("scroll").focus({preventScroll:true});
-        keyboardTask=version;focusOpenedTask();
-      }
+      focusNewDraft(focusDraft,$("new"),$("create"));
       await refresh();
     }
     const go=button(pending.textContent,"primary wide",async()=>{
@@ -6810,6 +6811,7 @@ async function branchChat(confirmed){
     return;
   }
   const session=row.session;
+  const focusDraft=!mobile&&!lastSurfaceTap?.touch;
   busy.add(session);branching=id;controls();
   try{
     const child=await command("create",{fork:session,harness:row.engine,project:row.project,model:"",effort:""},
@@ -6823,6 +6825,7 @@ async function branchChat(confirmed){
     const files=selected.slice();
     saveEditorDraft(child.session,$("text").value);
     select(child);
+    focusNewDraft(focusDraft,$("forkWriter"),$("commands"));
     if(files.length&&child.actions.includes("upload")){selected=files;renderFiles();}
     resize();
   }catch(err){if(id===version)banner(failure(err));}
