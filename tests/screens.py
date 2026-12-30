@@ -959,6 +959,40 @@ async def check_lost_close(b,link,browser):
         session=(await b.call("create","--harness","codex","--id","empty-binding"))["session"]
         await page.reload()
         await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
+        # A late model refusal belongs to the original binding. Returning
+        # must not silently submit with the default or touch a second draft.
+        other=(await b.call("create","--harness","codex","--id","other-binding"))["session"]
+        await page.evaluate("refresh({writerCheck:true})")
+        await page.locator("#modelPicker").click()
+        await page.locator('[data-model="gpt-5.5"]').click()
+        await page.locator("#effortRange").press("End")
+        await page.keyboard.press("Escape")
+        entered,reply=asyncio.Event(),asyncio.Event()
+        async def refuse(route):
+            if route.request.post_data_json["op"]!="send":return await route.fallback()
+            entered.set()
+            await reply.wait()
+            await route.fulfill(json=dict(ok=True,data=dict(state="rejected",detail="BAD_MODEL")))
+        await page.route("**/rpc",refuse)
+        try:
+            await page.locator("#text").fill("按指定模型发送")
+            await page.locator("#send").click()
+            await asyncio.wait_for(entered.wait(),6)
+            await page.locator(f'#roster [data-session="{other}"]').click()
+            await page.locator("#text").fill("另一个任务")
+        finally:
+            reply.set()
+        await page.wait_for_function("id=>!busy.has(id)",arg=session)
+        await expect(page.locator("#text")).to_have_value("另一个任务")
+        await page.locator(f'#roster [data-session="{session}"]').click()
+        await expect(page.locator("#text")).to_have_value("按指定模型发送")
+        await expect(page.locator("#model")).to_have_value("gpt-5.5")
+        await expect(page.locator("#effort")).to_have_value("xhigh")
+        await expect(page.locator("#send")).to_be_disabled()
+        await page.unroute("**/rpc",refuse)
+        await b.call("close",other)
+        await page.reload()
+        await page.wait_for_function("id=>current?.session===id&&sessionReady()",arg=session)
         (b.project/"bad-handshake").touch()
         async def lose_send(route):
             if route.request.post_data_json["op"]!="send":return await route.fallback()
