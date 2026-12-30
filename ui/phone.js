@@ -313,7 +313,10 @@ const phone=(()=>{
       // A wider layout can clamp scrollTop before its resize callback.
       if(prior&&text.clientWidth===prior.width&&text.clientHeight===prior.height)prior.top=text.scrollTop;
     });
-    observer.observe(footer);observer.observe($("composer"));observer.observe($("dictation"));
+    // A late receipt can move the draft below a full footer without
+    // changing the size of either the footer or the composer.
+    observer.observe(footer);observer.observe($("receipt"));
+    observer.observe($("composer"));observer.observe($("dictation"));
     text.addEventListener("focus",()=>requestAnimationFrame(fit));
   }
   function init(){

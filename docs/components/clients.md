@@ -75,7 +75,7 @@ Web 和手机复用设置分组、图标行和文件预览选项。电脑端从�
 背景铺到屏幕边缘，操作区留在安全区内。普通页面浅色用白色，深色用 `#101010`。修改 `ui/style.css` 的 `--canvas` 时同时核对 Android 的窗口、内容容器和 WebView 以及 iOS 的控制器底色。原生相机单独用黑底和浅色图标。
 
 - Android 11 起系统栏透明，容器按系统栏、刘海与输入法各边的最大值测量 WebView。导航键下方有固定底色，关闭系统附加的对比度遮罩，系统图标明暗随背景切换。已处理的边距以零传给 WebView，避免重复留白。更早版本用同色系统栏与系统窗口避让。参见 [Android 系统栏指南](https://developer.android.com/design/ui/mobile/guides/foundations/system-bars) 和 [WebView 边距处理](https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/insets.md)。
-- iOS 用安全区约束 WKWebView。两端网页只补偿键盘导致可视区域继续缩小的部分。常规高度下聊天顶栏从安全区顶部开始，高 56 个 CSS 像素，48 像素的触控区上下各留 4。输入框和底部安全区之间通常留 8。空回执不占高度，提示与待核对操作在输入框上方展开，避免提交时移动操作按钮。短屏填写问题时，单行错误提示与正在修改的输入框同时可见。短屏保留触控区，收紧外围间距。其他应用占用对话时，短屏把重试和分支放到说明右侧，长说明可以单独滚动，输入区仍留在下方。数值是本应用的布局选择，参考 [Telegram 顶栏](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/ActionBar.java#L1974-L1983) 和 [Jetchat 输入区](https://github.com/android/compose-samples/blob/main/Jetchat/app/src/main/java/com/example/compose/jetchat/conversation/UserInput.kt#L244-L253)。
+- iOS 用安全区约束 WKWebView。两端网页只补偿键盘导致可视区域继续缩小的部分。常规高度下聊天顶栏从安全区顶部开始，高 56 个 CSS 像素，48 像素的触控区上下各留 4。输入框和底部安全区之间通常留 8。空回执不占高度，提示与待核对操作在输入框上方展开，避免提交时移动操作按钮。短屏编辑新草稿时，迟到的回执展开后，输入框、追加和停止按钮仍在可视区内，原追加位置不会变成停止。短屏填写问题时，单行错误提示与正在修改的输入框同时可见。短屏保留触控区，收紧外围间距。其他应用占用对话时，短屏把重试和分支放到说明右侧，长说明可以单独滚动，输入区仍留在下方。数值是本应用的布局选择，参考 [Telegram 顶栏](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/ui/ActionBar/ActionBar.java#L1974-L1983) 和 [Jetchat 输入区](https://github.com/android/compose-samples/blob/main/Jetchat/app/src/main/java/com/example/compose/jetchat/conversation/UserInput.kt#L244-L253)。
 
 只有能滚动的工具正文进入 Tab 顺序。窗口放大或输出缩短时保留已有焦点，下一次 Tab 移到相邻操作。
 

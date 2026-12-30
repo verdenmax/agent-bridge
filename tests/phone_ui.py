@@ -1345,8 +1345,20 @@ class Device:
                 stop.contains(document.elementFromPoint(a.left+a.width/2,a.top+2))&&
                 send.contains(document.elementFromPoint(b.left+b.width/2,b.bottom-2));
             }""")
+            # A late receipt can grow above the next draft without resizing
+            # the capped footer. Stop must not land on the old Send target.
+            assert await page.evaluate("""async()=>{
+              const send=$("send"),before=send.getBoundingClientRect();
+              const result={op:"steer"};
+              record(result,{state:"unknown",detail:"TIMEOUT"});
+              showReceipt($("receipt"),result);
+              await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+              const after=send.getBoundingClientRect();
+              return document.activeElement===$("text")&&after.bottom<=innerHeight+1&&
+                send.contains(document.elementFromPoint(before.left+before.width/2,before.top+before.height/2));
+            }""")
         finally:
-            await page.evaluate("()=>{decisions([]);resetFiles();controls();}")
+            await page.evaluate("()=>{receiptKey=null;decisions([]);resetFiles();controls();}")
             await page.set_viewport_size(viewport)
         await self.touch_during_speech()
         # The actions can change while typing. Each must remain independently tappable.
