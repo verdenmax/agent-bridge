@@ -1303,8 +1303,9 @@ body:not(.mobile) .quotaList section{padding-top:9px}
 
 /* A conflict belongs to the thread. Keep the draft and its controls in place. */
 .latestAnchor{position:relative;z-index:1;flex:none;height:0}
-@media(max-height:400px){
-  #latest{left:auto;right:8px;transform:none;top:-40px;width:36px;height:36px;font-size:0;gap:0;padding:6px}
+/* Keep Latest centered and the outline at the edge, even in landscape. */
+@media(max-height:400px),(max-width:360px){
+  #latest{top:-40px;width:36px;height:36px;font-size:0;gap:0;padding:6px}
 }
 #footer{container-type:inline-size}
 /* In a short viewport the transcript, questions and composer must each

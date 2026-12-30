@@ -4458,7 +4458,14 @@ async def offline_history(b,link):
             assert not writes
             page=requests[-1][1]["data"]
             assert page["reused_events"] and not page["events"]
-            await app.locator("#latest").click()
+            portrait=app.viewport_size
+            try:
+                await app.set_viewport_size({"width":844,"height":390})
+                await expect(app.locator("#outlineButton")).to_be_visible()
+                await app.locator("#latest").tap()
+                await expect(app.locator("#latest")).to_be_hidden()
+            finally:
+                await app.set_viewport_size(portrait)
             # Both the cold preview and full reader must revalidate access,
             # without fetching any bytes of the same version a second time.
             await expect(excerpt).to_contain_text("first revision")
