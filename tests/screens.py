@@ -464,12 +464,17 @@ async def check_child_foreground(page,row):
     # A suspended WebView may reply after the new foreground read.
     await row.evaluate("""row=>{
       const original=rpc,session=row.dataset.session;
-      const check=window.childRead={reads:0,restore(){rpc=original;check.release?.();}};
+      const check=window.childRead={reads:0,restore(){rpc=original;check.release?.();check.earlier?.();}};
       rpc=async(op,args,signal)=>{
         if(op!=="transcript"||args.session!==session)return original(op,args,signal);
-        const first=++check.reads===1;
-        if(first)await new Promise(resolve=>check.release=resolve);
-        return {events:[{kind:"text",role:"assistant",text:first?"旧记录":"已重新读取"}]};
+        if(args.before!=null){
+          await new Promise(resolve=>check.earlier=resolve);
+          return {events:[{kind:"text",role:"assistant",text:"旧页迟到"}]};
+        }
+        const read=++check.reads;
+        if(read===1)await new Promise(resolve=>check.release=resolve);
+        const text=read===1?"旧记录":read===2?"已重新读取\\n\\n".repeat(64):"最新记录已到达";
+        return {before:read===2?1:null,events:[{kind:"text",role:"assistant",position:read,text}]};
       };
     }""")
     try:
@@ -480,7 +485,29 @@ async def check_child_foreground(page,row):
         await expect(page.locator("#agentMessages")).to_contain_text("已重新读取")
         await page.evaluate("async()=>{childRead.release();await new Promise(requestAnimationFrame)}")
         await expect(page.locator("#agentMessages")).to_contain_text("已重新读取")
-        assert await page.evaluate("childRead.reads===2")
+        reader=page.locator("#agentMessages")
+        await reader.evaluate("v=>v.scrollTop=200")
+        latest=reader.get_by_role("button",name="回到最新")
+        await expect(latest).to_be_in_viewport(ratio=1)
+        await latest.press("Enter")
+        assert await reader.evaluate("v=>childRead.reads===2&&atTail(v)")
+        # A disjoint tail must remain reachable without moving the old page.
+        await reader.evaluate("v=>v.scrollTop=200")
+        await expect(latest).to_be_visible()
+        await page.evaluate("""async()=>{
+          const prior=childPage;
+          childPage={...prior,items:prior.items.map(r=>({...r,updated:r.updated+1}))};
+          try{await childReading.refresh();}finally{childPage=prior;}
+        }""")
+        jump=reader.get_by_role("button",name="查看最新记录")
+        await expect(jump).to_be_in_viewport(ratio=1)
+        assert await reader.evaluate("v=>v.scrollTop===200")
+        await reader.evaluate("v=>v.scrollTop=0")
+        await page.wait_for_function("()=>!!childRead.earlier")
+        await jump.press("Enter")
+        await expect(reader).to_contain_text("最新记录已到达")
+        await page.evaluate("async()=>{childRead.earlier();await new Promise(requestAnimationFrame)}")
+        await expect(reader).not_to_contain_text("旧页迟到")
         await page.locator("#agentClose").press("Enter")
         await expect(row).to_be_focused()
     finally:
@@ -507,10 +534,15 @@ async def check_nested_return(page,mobile):
           await childReading.refresh();await childReading.refresh();
           if(reads!==2||lists!==1||branches!==2)throw Error("wrong branch or transcript reads");
         },
+        async settle(){
+          nested.agent_status="completed";childPoll=0;
+          await subagents();
+          if(reads!==2||lists!==1||branches!==3)throw Error("only the running branch should refresh");
+        },
         async complete(){
           other.agent_status="completed";other.updated=4;other.title="子 Agent · 整理数据";
           await childReading.refresh();
-          if(reads!==2||lists!==2||branches!==2)throw Error("only the visible list should refresh");
+          if(reads!==2||lists!==2||branches!==3)throw Error("only the visible list should refresh");
         },
         restore(){rpc=original;childPoll=poll;reader.page=previous;agentSummary($("agentBranch"),previous);syncChildLinks();}
       };
@@ -532,7 +564,7 @@ async def check_nested_return(page,mobile):
         }
         if(op==="library"&&args?.parent===leaf.thread_ref){
           branches++;
-          return stopped?{items:[nested],total:1,agent_running:1}:{items:[],total:0};
+          return stopped?{items:[{...nested}],total:1,agent_running:Number(nested.agent_status==="running")}:{items:[],total:0};
         }
         return original(op,args);
       };
@@ -565,6 +597,8 @@ async def check_nested_return(page,mobile):
         await page.evaluate("leafCheck.finish()")
         await expect(page.locator("#agentMessages .interrupted").last).to_be_visible()
         await expect(page.locator("#agentBranch")).to_have_attribute("title","1 个子 Agent，1 个正在执行")
+        await page.evaluate("leafCheck.settle()")
+        await expect(page.locator("#agentBranch")).to_have_attribute("title","1 个子 Agent")
         if mobile:assert await page.evaluate("bridgeBack()")
         else:await page.keyboard.press("Escape")
         await expect(leaf).to_be_focused()
@@ -6366,7 +6400,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(reader.locator(".fileCard img")).to_have_count(len(photos))
         await expect(reader.locator(".msg .copyAnswer")).to_have_count(1)
         await expect(reader.locator(".steps")).to_have_count(1)
-        assert await reader.evaluate("d=>d.clientWidth>=document.querySelector('#scroll').clientWidth-48")
+        # A reader opened before a resize must track the new conversation width.
+        await pc.set_viewport_size(dict(size,width=size["width"]+240))
+        await pc.wait_for_function("()=>$('agentDialog').clientWidth>=$('scroll').clientWidth-48")
+        await pc.set_viewport_size(size)
         await reader.locator(".steps>summary").click()
         # Opening the summary must not build every hidden command body.
         await expect(reader.locator(".record .toolRecord")).to_have_count(0)

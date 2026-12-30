@@ -1076,13 +1076,14 @@ function revealTaskControl(pane){
 const taskLayout=new ResizeObserver(changes=>{
   for(const {target} of changes){
     const control=document.activeElement;
-    if(dialogKeys&&target===$("dialogBody")&&!drawer&&target.contains(control)&&control.matches("button,input,select,textarea,a,summary")){
+    if(dialogKeys&&target!==$("sessionPane")&&!drawer&&target.contains(control)&&control.matches("button,input,select,textarea,a,summary")){
       control.scrollIntoView({block:"nearest",inline:"nearest"});
     }else revealTaskControl(target);
   }
 });
 taskLayout.observe($("sessionPane"));
 taskLayout.observe($("dialogBody"));
+taskLayout.observe($("agentRows"));
 // Never transfer a press to a neighbour when the original row disappeared.
 function restoreTaskControl(pane,anchor,selector,positioned=false){
   if(!taskKeys||document.activeElement!==anchor||!positioned&&pane.scrollTop)return;
@@ -4563,7 +4564,8 @@ function layout(){
   function apply(value,save=true){
     width=value;
     const actual=Math.round(Math.min(max(),Math.max(min,width||Math.max(245,Math.min(315,innerWidth*.22)))));
-    shell.style.setProperty("--rail",actual+"px");
+    // The child reader is a sibling of #shell and shares the same track.
+    document.body.style.setProperty("--rail",actual+"px");
     bar.setAttribute("aria-valuemin",min);bar.setAttribute("aria-valuemax",max());bar.setAttribute("aria-valuenow",actual);
     if(!save)return;
     try{localStorage.setItem(key,String(width));temporary=false;}

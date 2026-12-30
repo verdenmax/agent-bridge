@@ -199,9 +199,12 @@ function agentSummary(trigger,page){
     return;
   }
   const running=page.agent_running||0;
-  trigger.querySelector("b").textContent=page.total;
-  trigger.title=page.total+" 个子 Agent"+(running?"，"+running+" 个正在执行":"");
-  trigger.setAttribute("aria-label",trigger.title);
+  syncPlainText(trigger.querySelector("b"),String(page.total));
+  const title=page.total+" 个子 Agent"+(running?"，"+running+" 个正在执行":"");
+  if(trigger.title!==title){
+    trigger.title=title;
+    trigger.setAttribute("aria-label",title);
+  }
   taskActivity(trigger,{state:running?"active":"idle"});
 }
 const agentName=row=>visibleTaskName(row.title.replace(/^子 Agent · /,""));
@@ -236,23 +239,27 @@ function agentRows(list,page,choose,more){
     const old=prior.get(r.session);
     const open=old&&old.task.thread_ref===r.thread_ref&&old.task.engine===r.engine?
       old:button("","agentRow",()=>choose(open.task));
-    open.dataset.session=r.session;
+    if(open!==old)open.dataset.session=r.session;
     open.task=r;
     const disabled=!!alreadyReading(r,list===$("agentRows")?null:childReading);
     const {text,cut,code}=labels(r);
-    const label=json([text,cut,r.agent_status,r.updated,disabled,online,displayedDay,displayedZone]);
-    if(open.taskLabel===label)return open;
+    const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
+    const label=json([text,cut,!!code,r.agent_status,disabled,online]);
+    const time=json([r.updated,displayedDay,displayedZone]);
+    if(open.taskLabel===label&&open.taskTime===time)return open;
+    open.taskTime=time;
+    open.title=["子 Agent · "+text,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
+    // A running row shows time only in its tooltip. Preserve its spinner.
+    if(open.taskLabel===label&&(state||disabled))return open;
     open.taskLabel=label;
     open.replaceChildren();
     open.disabled=disabled;
     const name=el("span",null,code?"agentCode":"");
     syncTaskTitle(name,text,cut);
-    open.title=["子 Agent · "+text,clockLabel(r.updated,true)].filter(Boolean).join(" · ");
     if(disabled){
       open.append(name,el("small","上级记录"));
       return open;
     }
-    const state=({running:"运行中",completed:"已完成",stopped:"已停止"})[r.agent_status];
     if(r.agent_status==="running")taskActivity(open,{state:"active"});
     else open.append(icon(r.agent_status==="completed"?"check":"fork"));
     open.append(name,state?el("small",state):exactTime(r.updated),icon("chevron"));
@@ -324,18 +331,21 @@ function rememberChild(parent,next){
 async function readBranch(reader,list,extend=false){
   const previous=reader.page,grant=grantKey(catalog),observation=observationRevision;
   const request=reader.branchRequest={observation};
+  // The list can open while its header count is already being refreshed.
+  const panel=()=>list||($("modal").open?$("dialogBody").firstElementChild:null);
   if(!previous)$("agentDialog").classList.add("readingBranch");
   const active=()=>reader===childReading&&reader.branchRequest===request&&reader.page===previous&&
     catalog?.workspace&&grant===grantKey(catalog)&&observation===observationRevision&&(!list||inDialog(list));
   try{
     const page=await agentRange(reader.row.thread_ref,active,extend?0:previous?.items.length,previous,extend,
-      ()=>list?.querySelector(".agentRow:focus")?.dataset.session);
+      ()=>panel()?.querySelector(".agentRow:focus")?.dataset.session);
     if(!page||!active())return;
     reader.page=page;
+    reader.branchPoll=childPoll;
     reader.retryBranch=false;
     agentSummary($("agentBranch"),page);
     syncChildLinks();
-    return page;
+    panel()?.renderBranch?.(page);
   }catch(e){
     if(!active())return;
     if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
@@ -372,10 +382,10 @@ function childList(selected,top){
     const top=$("dialogBody").scrollTop;
     dismiss();childView(row,top);
   };
-  const more=()=>update(true);
+  const more=()=>readBranch(reader,list,true);
   list.refreshBranch=async()=>{
     if(reader.branchRequest)return;
-    try{await update(false);}
+    try{await readBranch(reader,list);}
     catch(e){if(inDialog(list))$("dialogError").textContent=failure(e);}
   };
   agentRows(list,reader.page,choose,more);
@@ -388,9 +398,7 @@ function childList(selected,top){
     source?.focus({preventScroll:true});
     source?.scrollIntoView({block:"nearest"});
   }
-  async function update(extend){
-    const page=await readBranch(reader,list,extend);
-    if(!page||!inDialog(list))return;
+  list.renderBranch=page=>{
     if(!page.total){dismiss();return;}
     $("dialogTitle").textContent="子 Agent · "+page.total;
     $("dialogError").textContent="";
@@ -399,7 +407,7 @@ function childList(selected,top){
     agentRows(list,page,choose,more);
     if(restore)restore();
     if(focused&&!focused.isConnected)(list.querySelector(".more")||$("close")).focus();
-  }
+  };
 }
 // The opener may have moved into a folded group or offscreen during a
 // resize. Keep the reader's stored anchor in sync with the visible tool.
@@ -477,11 +485,30 @@ function childView(row,listTop,source){
   const active=()=>id===version&&dialog.open&&childReading===position&&catalog?.workspace;
   // A loaded page may consist entirely of tools now grouped in the live body.
   let cursor,tail,refreshError,paged=false,refreshing=false,failed=false;
-  const latest=button("查看最新记录","quiet earlier",()=>refresh(true),{keepFocus:true});
-  latest.hidden=true;
+  // The current tail is a local jump. A gap instead needs an explicit
+  // choice to replace the pages being read. Neither should move the reader.
+  const jumpSlot=el("div",null,"latestAnchor");
+  const latest=position.latest=button("回到最新","border childLatest",()=>{
+    if(position.gap){
+      if(!online)throw Error("OFFLINE");
+      return refresh(true);
+    }
+    scroll.tabIndex=-1;scroll.focus({preventScroll:true});
+    scroll.scrollTop=scroll.scrollHeight;
+    rememberReading(scroll,position,true);
+  },{keepFocus:true});
+  latest.prepend(icon("down"));jumpSlot.append(latest);
+  function gap(value){
+    position.gap=value;
+    jumpSlot.classList.toggle("latestGap",value);
+    const label=value?"查看最新记录":"回到最新";
+    latest.lastChild.data=label;
+    latest.setAttribute("aria-label",label);
+    latest.hidden=!value;
+  }
+  gap(false);
   childHeader(position);
-  dialog.style.setProperty("--reader-width",Math.max(280,$("scroll").clientWidth-32)+"px");
-  frame.append(more,older,body,latest);scroll.append(frame);
+  frame.append(more,older,body,jumpSlot);scroll.append(frame);
   if(!dialog.open)presentDialog(dialog);
   else $("agentBack").focus({preventScroll:true});
   if(keyboard){
@@ -497,37 +524,39 @@ function childView(row,listTop,source){
   // Use the parent's ordinary list poll. A nested reader only needs its own
   // entry from its immediate parent, never the transcripts of hidden layers.
   async function refresh(jump=false){
-    if(!tail||position.loading||refreshing||!active()||!jump&&!latest.hidden)return;
+    if(!tail||!jump&&position.loading||refreshing||!active())return;
     const index=childPage,grant=grantKey(catalog),observation=observationRevision;
     const valid=()=>active()&&index===childPage&&observation===observationRevision&&grant===grantKey(catalog);
     const foreground=()=>valid()&&online&&!document.hidden&&!document.querySelector("dialog[open]:not(#agents,#agentDialog,#modal)");
-    const visible=()=>foreground()&&!$("modal").open;
+    const visible=()=>foreground()&&!$("modal").open&&(jump||!position.loading);
     if(!foreground())return;
     const origin=rootReader().row;
     const root=index?.items.find(item=>sameCodexLog(item,origin));
     if(!root?.actions?.includes("transcript"))return;
     if($("modal").open)return $("dialogBody").firstElementChild?.refreshBranch?.();
+    // A child can finish without changing its parent's transcript. Keep
+    // checking its status on the same poll without blocking a manual jump.
+    const due=()=>row.thread_ref&&position.branchRequest?.observation!==observationRevision&&
+      (position.retryBranch==="refresh"||!position.retryBranch&&
+        (!position.page||position.page.agent_running&&position.branchPoll!==childPoll));
+    if(!jump&&position.gap)return due()?readBranch(position):undefined;
     refreshing=true;
     try{
       const next=up?(await rpc("library",{parent:up.row.thread_ref,query:row.session})).items
         .find(item=>sameCodexLog(item,row)):root;
-      if(!visible()||position.loading||!next?.actions?.includes("transcript"))return;
+      if(!visible()||!next?.actions?.includes("transcript"))return;
       if(up)rememberChild(up,next);
       if(next.title!==row.title)row=position.row={...row,title:next.title};
       childTitle(position);
-      // A grant or connection change can retire the initial branch request
-      // while the same readable transcript is still on screen.
-      const missing=()=>row.thread_ref&&position.branchRequest?.observation!==observationRevision&&
-        (!position.page&&!position.retryBranch||position.retryBranch==="refresh");
       if(!jump&&next.updated===row.updated&&next.agent_status===row.agent_status){
         // A recovered parent lookup can confirm the current row without
         // another transcript. Leave any later copy or action error alone.
         refreshError?.remove();
-        if(missing())await readBranch(position);
+        if(due())await readBranch(position);
         return;
       }
       const page=await readingPage(row);
-      if(!visible()||position.loading)return;
+      if(!visible())return;
       refreshError?.remove();
       const events=page.events;
       const selection=getSelection();
@@ -537,10 +566,13 @@ function childView(row,listTop,source){
       const overlap=offset>=0&&continuesPage(tail,offset,events);
       // Never stitch a gap or replace a page being read without a choice.
       if(!overlap&&!jump&&(!follow||paged)){
-        latest.hidden=false;return;
+        gap(true);return;
       }
       const anchor=!follow&&transcriptAnchor(body,scroll),interaction=readingInteraction(body);
       if(!overlap||jump){
+        // Only a successful jump retires in-flight history for the old page.
+        position.loading=null;failed=false;
+        more.removeAttribute("aria-disabled");more.textContent="加载更早的消息";
         older.replaceChildren();position.rows=null;paged=false;
       }else if(offset&&(!follow||paged)){
         paged=true;
@@ -555,12 +587,11 @@ function childView(row,listTop,source){
       joinActivity(older.lastElementChild,body.firstElementChild);
       if(!events.length&&!older.childElementCount&&more.hidden)body.append(el("p","暂未收到子任务输出","center"));
       interaction?.();
-      if(jump){scroll.tabIndex=-1;scroll.focus({preventScroll:true});}
-      latest.hidden=true;
+      if(jump){scroll.tabIndex=-1;scroll.focus({preventScroll:true});gap(false);}
       if(follow)scroll.scrollTop=scroll.scrollHeight;
       else anchor?.();
       rememberReading(scroll,position,follow);
-      if(spawned||missing())await readBranch(position);
+      if(spawned||due())await readBranch(position);
     }catch(e){
       if(!valid())return;
       if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();}
@@ -573,10 +604,11 @@ function childView(row,listTop,source){
   async function load(){
     if(position.loading?.observation===observationRevision||!active())return;
     const request=position.loading={observation:observationRevision};
+    const currentPage=()=>position.loading===request&&request.observation===observationRevision;
     more.setAttribute("aria-disabled","true");failed=false;
     try{
       const page=position.pending??await readingPage(row,cursor);
-      if(request.observation!==observationRevision)return;
+      if(!currentPage())return;
       position.pending=null;
       if(!active()){
         // Measure the prepended page only when its reader owns the viewport.
@@ -600,11 +632,11 @@ function childView(row,listTop,source){
       rememberReading(scroll,position,first||atTail(scroll));
       if(first&&row.thread_ref)readBranch(position);
     }catch(e){
-      if(request.observation!==observationRevision||id!==version||!frame.isConnected)return;
+      if(!currentPage()||id!==version||!frame.isConnected)return;
       if(e.message==="DENIED"){clearChildren();if(mobile)await recheckGrant();return;}
       failed=true;more.textContent=failure(e)+" · 重试";
     }finally{
-      if(request.observation===observationRevision){
+      if(currentPage()){
         position.loading=null;more.removeAttribute("aria-disabled");
       }
     }
@@ -1308,6 +1340,7 @@ document.addEventListener("selectionchange",()=>{
 function rememberReading(view,state,following){
   const {clientWidth:width,clientHeight:height,scrollTop:top}=view;
   Object.assign(state,{width,height,top,following});
+  state.latest?.toggleAttribute("hidden",following&&!state.gap);
   rememberSelection(view,state);
   // An explicit jump can land inside the tail-following threshold.
   const jump=conversationNav.jumpAnchor(view);
