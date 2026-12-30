@@ -1088,6 +1088,17 @@ async def check_live_pages(pc,append):
     await expect(pc.locator("#jumpWindow")).to_be_hidden()
     await expect(pc.locator("#text")).to_have_value(draft)
     await expect(pc.locator("#messages .bubble").last).to_be_in_viewport()
+    # Resize before the browser delivers the scroll event. The splitter
+    # must retain the newly visible paragraph, not the previous tail.
+    await reading.evaluate("""line=>{
+      line.scrollIntoView({block:"center"});
+      $("splitter").dispatchEvent(new KeyboardEvent("keydown",{key:"End",cancelable:true}));
+    }""")
+    await pc.wait_for_function("()=>!reflowing($('scroll'),pages)")
+    await expect(reading).to_be_in_viewport()
+    await pc.locator("#splitter").press("Enter")
+    await pc.wait_for_function("()=>!reflowing($('scroll'),pages)")
+    await pc.evaluate("end()")
     async def read_during_append(text):
         await reading.evaluate("line=>line.scrollIntoView({block:'center'})")
         y=(await reading.bounding_box())["y"]

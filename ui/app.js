@@ -4477,8 +4477,15 @@ function layout(){
     syncReset();
     return !temporary;
   }
+  // WebKit can deliver the last scroll after the first resize. Capture
+  // that position in the old layout once, before the gesture rewraps it.
+  function captureReader(){
+    const view=$("scroll");
+    if(!view.hidden&&pages.top!==view.scrollTop&&!reflowing(view,pages))trackTranscript();
+  }
   bar.onpointerdown=e=>{
     if(e.button!==0)return;
+    captureReader();
     drag={x:e.clientX,moved:false};
     bar.setPointerCapture(e.pointerId);shell.classList.add("dragging");
   };
@@ -4497,7 +4504,11 @@ function layout(){
     if(consumedKey(e))return;
     const x=Number(bar.getAttribute("aria-valuenow"));
     const positions={ArrowLeft:x-16,ArrowRight:x+16,Home:min,End:max(),Enter:0};
-    if(Object.hasOwn(positions,e.key)){e.preventDefault();apply(positions[e.key]===0?0:Math.max(min,Math.min(max(),positions[e.key])));}
+    if(Object.hasOwn(positions,e.key)){
+      e.preventDefault();
+      captureReader();
+      apply(positions[e.key]===0?0:Math.max(min,Math.min(max(),positions[e.key])));
+    }
   };
   // WebKit can remount the sidebar a frame before its window resize. Set
   // the final width in that frame, before the reader restores its position.
