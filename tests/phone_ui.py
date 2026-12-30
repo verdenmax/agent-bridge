@@ -1580,19 +1580,20 @@ class Device:
         # edge and the lower edge of Send must both stay in the scrolling footer.
         viewport=page.viewport_size
         try:
-            await page.set_viewport_size({"width":568,"height":210})
             await box.focus()
             await page.evaluate("""()=>{
               selected=[new File(["x"],"note.txt",{type:"text/plain"})];renderFiles();
               decisions([{kind:"approval",request:"near-stop",title:"检查文件"}]);
             }""")
-            await page.wait_for_function("""()=>{
-              const stop=$("stop"),send=$("send"),box=$("footer").getBoundingClientRect();
-              const a=stop.getBoundingClientRect(),b=send.getBoundingClientRect();
-              return a.top>=box.top-1&&b.bottom<=Math.min(innerHeight,box.bottom)+1&&
-                stop.contains(document.elementFromPoint(a.left+a.width/2,a.top+2))&&
-                send.contains(document.elementFromPoint(b.left+b.width/2,b.bottom-2));
-            }""")
+            for height in (150,210):
+                await page.set_viewport_size({"width":568,"height":height})
+                await page.wait_for_function("""()=>{
+                  const stop=$("stop"),send=$("send"),box=$("footer").getBoundingClientRect();
+                  const a=stop.getBoundingClientRect(),b=send.getBoundingClientRect();
+                  return a.top>=box.top-1&&b.bottom<=Math.min(innerHeight,box.bottom)+1&&
+                    stop.contains(document.elementFromPoint(a.left+a.width/2,a.top+2))&&
+                    send.contains(document.elementFromPoint(b.left+b.width/2,b.bottom-2));
+                }""")
             # A late receipt can grow above the next draft without resizing
             # the capped footer. Stop must not land on the old Send target.
             assert await page.evaluate("""async()=>{

@@ -287,9 +287,17 @@ const phone=(()=>{
   // the textarea loses focus. Keep recording and task controls together.
   function followDraft(){
     const footer=$("footer"),bar=footer.querySelector(".toolbar");
+    const main=footer.parentElement;
     function fit(){
       const text=$("text");
-      if((!dictation&&document.activeElement!==text)||footer.scrollHeight<=footer.clientHeight)return;
+      if(!dictation&&document.activeElement!==text)return;
+      // A keyboard and pending approval can make the conversation itself
+      // scroll. Fit the toolbar in that outer viewport as well as the footer.
+      if(main.scrollHeight>main.clientHeight){
+        const overflow=footer.getBoundingClientRect().bottom-main.getBoundingClientRect().bottom;
+        if(overflow>0)main.scrollTop+=Math.ceil(overflow);
+      }
+      if(footer.scrollHeight<=footer.clientHeight)return;
       const box=footer.getBoundingClientRect();
       const entry=(dictation?$("cancelVoice"):text).getBoundingClientRect();
       // In a running turn Stop or Redirect can sit one row above Send.
@@ -304,7 +312,8 @@ const phone=(()=>{
       if(dictation&&entries.some(e=>e.target===hearing))hearing.scrollTop=hearing.scrollHeight;
       fit();
     });
-    observer.observe(hearing);observer.observe(footer);
+    observer.observe(hearing);observer.observe(footer);observer.observe(main);
+    observer.observe($("decisions"));
     // A late receipt can move the focused draft inside a capped footer.
     observer.observe($("receipt"));
     observer.observe($("composer"));observer.observe($("dictation"));

@@ -1392,6 +1392,8 @@ body:not(.mobile) .quotaList section{padding-top:9px}
   .mobile #hearing{max-height:1.5em;margin-block:0 3px}
   .mobile #attachments{max-height:62px}
   .mobile main:has(#decisions:not([hidden])){overflow-y:auto}
+  /* Allow another 48px for approvals before moving the header out of view. */
+  .mobile :where(main:has(#decisions:not([hidden]))) #scroll{min-height:clamp(1em,100cqh - 192px,26px)}
   .mobile #decisions{margin-block:0;min-height:48px}
   .mobile #composer #text{min-height:32px;max-height:32px}
   .mobile #footer{max-height:78cqh}
