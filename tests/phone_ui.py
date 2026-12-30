@@ -1943,6 +1943,19 @@ class Device:
             await page.set_viewport_size({"width":568,"height":height})
             for control in (field,copy,page.locator("#close")):
                 await expect(control).to_be_in_viewport(ratio=1)
+        # A clipboard refusal adds a footer under the still-open selection.
+        await page.evaluate("""()=>{
+          navigator.clipboard.writeText=async()=>{throw Error("denied");};
+          document.execCommand=()=>false;
+        }""")
+        try:
+            await copy.press("Enter")
+            await expect(page.locator("#dialogError")).to_contain_text("剪贴板")
+            await expect(copy).to_be_focused()
+            for control in (field,copy,page.locator("#close")):
+                await expect(control).to_be_in_viewport(ratio=.97)
+        finally:
+            await page.evaluate("delete navigator.clipboard.writeText;delete document.execCommand")
         await page.set_viewport_size({"width":320,"height":250})
         await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='150%'")
         try:
@@ -2082,7 +2095,22 @@ class Device:
         await expect(preview).to_have_attribute("tabindex","0")
         await page.locator("#close").press("Tab")
         await expect(preview).to_be_focused()
-        await page.get_by_text("分享 PDF",exact=True).click()
+        pdf=page.get_by_text("分享 PDF",exact=True)
+        # The only action for a large reply must still fit above the failure.
+        self.unsupported.add("shareMessage")
+        try:
+            await page.set_viewport_size({"width":568,"height":185})
+            await page.evaluate("document.documentElement.style.webkitTextSizeAdjust='200%'")
+            await pdf.press("Enter")
+            await expect(page.locator("#dialogError")).to_contain_text("更新应用")
+            await expect(pdf).to_be_focused()
+            await expect(pdf).to_be_in_viewport(ratio=.97)
+            await expect(page.locator("#close")).to_be_in_viewport(ratio=1)
+        finally:
+            self.unsupported.remove("shareMessage")
+            await page.evaluate("document.documentElement.style.webkitTextSizeAdjust=''")
+            await page.set_viewport_size(viewport)
+        await page.keyboard.press("Enter")
         await expect(page.locator("#modal")).to_be_hidden()
         assert self.steps[-1]==dict(action="shareMessage",format="pdf",text=long_text)
         # The system has not taken the PDF yet. Closing its preview must

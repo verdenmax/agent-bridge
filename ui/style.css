@@ -1549,9 +1549,9 @@ body:not(.mobile) #modal:has(.messageEdit,.sharePreview){width:min(620px,96vw)}
 }
 .mobile #modal .messageEditActions{margin-top:0;flex:none}
 .mobile #modal .messageEditActions button{padding-inline:clamp(1px,10vw - 27px,12px)}
-.mobile:where(.shortViewport) #modal:has(.messageEdit){padding-block:10px 6px}
-.mobile:where(.shortViewport) #modal:has(.messageEdit) .dialogTop{padding-top:0;margin-bottom:2px}
-.mobile.shortViewport #modal:has(.messageEdit) .dialogTop:before{top:-6px}
+.mobile:where(.shortViewport) #modal:has(.messageEdit,.sharePreview){padding-block:10px 6px}
+.mobile:where(.shortViewport) #modal:has(.messageEdit,.sharePreview) .dialogTop{padding-top:0;margin-bottom:2px}
+.mobile.shortViewport #modal:has(.messageEdit,.sharePreview) .dialogTop:before{top:-6px}
 .mobile.shortViewport #modal #dialogBody:has(.messageEdit)>p{position:absolute;height:1px;clip-path:inset(50%)}
 .mobile:where(.shortViewport) #modal textarea.messageEdit{padding:4px 8px}
 .mobile.shortViewport #modal .messageEditActions{gap:3px}
@@ -1564,6 +1564,18 @@ body.mobile:has(>#modal[open] .messageEdit){container:copyScreen / size}
   .mobile #modal #dialogBody:has(.messageEdit){gap:clamp(0px,100cqh - 152px,6px)}
   .mobile #modal textarea.messageEdit{min-height:32px;padding-block:2px;line-height:1.15;outline-offset:-2px}
   .mobile .messageEditActions button{line-height:1.2}
+}
+/* The error footer must leave room for the focused retry. */
+.mobile.shortViewport #modal:has(.messageEdit,.sharePreview) #dialogTitle{line-height:1.2}
+.mobile.shortViewport #modal:has(.messageEdit):has(#dialogError:not(:empty)){padding-block:6px 2px}
+.mobile.shortViewport #modal:has(#dialogError:not(:empty)) #dialogBody:has(.messageEdit){gap:2px}
+.mobile.shortViewport #modal :is(.messageEditActions,.shareChoices) button{padding-block:6px;line-height:1.2}
+.mobile.shortViewport #modal:has(.messageEdit,.sharePreview) #dialogError:not(:empty){
+  margin-top:2px;line-height:1.25;max-height:calc(var(--visible-height,100dvh) / 4)
+}
+@media(max-height:240px){
+  body:not(.mobile) #modal:has(.messageEdit,.sharePreview){padding-block:8px;max-height:96dvh}
+  body:not(.mobile) #modal:has(.messageEdit,.sharePreview) .dialogTop{margin-bottom:2px}
 }
 .messageEditActions{gap:6px;justify-content:flex-start}
 .messageEditActions button{min-height:44px}
