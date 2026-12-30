@@ -106,6 +106,7 @@ async def reply_references(page):
         return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
       };
       const cite=':codex-file-citation{path="/work/验收 清单.docx" purpose="output"}';
+      const outside=messageRow({role:"assistant",text:cite},{project:"/other",engine:"codex"});
       const links='[修复前](sandbox:/work/图%201.png) · [修复后](sandbox:/work/after.png)';
       const source=':codex-file-citation[来源]{line_range_start=8 purpose="source" path="src/a%20b.rs"}';
       const inert=[cite.slice(0,-1),cite.replace('purpose','path'),"`"+cite+"`","~~~\n"+links+"\n~~~",
@@ -118,12 +119,12 @@ async def reply_references(page):
         cards("file://localhost/work/docs/a%2520b.pdf `sandbox:/work/src/lib.rs#L9`"),
         cards(":codex-file-citation{path=\"C:\\\\work\\\\文件.pptx\"} [报告](sandbox:/C:/work/a.pdf)","C:\\work"),
         cards("报告.docx"),cards("`分析.ipynb` 和 `Dockerfile`"),cards(cite,"/work","user"),
-        inert.filter(s=>cards(s).length)
+        cards("说明.md\n`打包.7z`"),outside.querySelector(".bubble").textContent,inert.filter(s=>cards(s).length)
       ];
     }""")
     assert actual==[["图 1.png","after.png","验收 清单.docx"],["src/a%20b.rs · 第 8 行"],
         ["docs/a%20b.pdf","src/lib.rs · 第 9 行"],["文件.pptx","a.pdf"],["报告.docx"],
-        ["分析.ipynb","Dockerfile"],[],[]],actual
+        ["分析.ipynb","Dockerfile"],[],["说明.md","打包.7z"],"验收 清单.docx（不在当前任务目录）",[]],actual
 
 
 async def reply_file_limits(page,project):

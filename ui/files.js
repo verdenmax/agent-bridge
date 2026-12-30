@@ -88,7 +88,11 @@ const messageFiles=(()=>{
     if(windows&&(kind==="link"||uri)&&/^\/[a-z]:\//i.test(path))path=path.slice(1);
     if(!path||path.startsWith("//")||uri&&windows&&!/^[a-z]:\//i.test(path))return;
     if(/^(\/|[a-z]:\/)/i.test(path)){
-      if(!inside(path))return;
+      if(!inside(path)){
+        // Keep a structured citation readable without manufacturing a file handle.
+        if(kind==="citation"&&!path.split("/").includes(".."))return {outside:true,name:path.split("/").at(-1)};
+        return;
+      }
       path=path.slice(base.length+1);
     }else{
       if(cwd!=null&&!validHint(cwd))return;
@@ -183,7 +187,7 @@ const messageFiles=(()=>{
   const local=localScheme.source.slice(1)+String.raw`/(?:[a-z]:/)?[${word}./-]+`;
   const standalone=String.raw`(?:${local}|${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
   const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|\b[a-z][\w+.-]*://\S+`,"giu");
-  const documentName=/\.(?:docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|xz|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
+  const documentName=/\.(?:md|mdown|markdown|mkd|txt|[ct]sv|jsonl?|docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|xz|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
   // Inline code may contain an entire command or a glob. Offer ambiguous
   // paths with spaces through explicit ./ paths or Markdown destinations.
   function codePath(raw){
@@ -193,7 +197,7 @@ const messageFiles=(()=>{
     if(localScheme.test(raw))return true;
     const path=raw.replace(lineSuffix,"");
     if(/^(?:Dockerfile|Makefile|CMakeLists\.txt|Jenkinsfile|Containerfile)$/.test(path))return true;
-    if(!/^(?:[a-z]:)?[^\n<>:*?{}|]+\.[a-z][\w-]{0,11}$/i.test(path))return false;
+    if(!/^(?:[a-z]:)?[^\n<>:*?{}|]+\.(?:7z|[a-z][\w-]{0,11})$/i.test(path))return false;
     if(/[\\/]/.test(path)){
       const args=path.match(/^(\S+)\s+(\S+)/);
       if(!args)return true;
@@ -204,7 +208,7 @@ const messageFiles=(()=>{
         !/^(?:python[\d.]*|node|bash|sh|pwsh|.+\.(?:[cm]?[jt]s|py|sh|ps1|exe|bat|cmd))$/i.test(program);
     }
     return !/\s/.test(path)&&(filePreview.codeNames.test(path)||
-      documentName.test(path)||/\.(?:md|mdown|markdown|mkd|html?|txt|log|[ct]sv)$/i.test(path));
+      documentName.test(path)||/\.(?:html?|log)$/i.test(path));
   }
   // Parse attributes in order without evaluating escapes such as \t in Windows
   // paths. Incomplete or conflicting citations must never expose a partial path.
@@ -309,8 +313,12 @@ const messageFiles=(()=>{
         plain(text.slice(pos,match.index));
         const item=citation(text,parts.lastIndex);
         if(!item){node.append(text.slice(match.index));return;}
-        const f=text[match.index-1]!=="\\"&&item.path&&ref(item.path);
-        if(f){
+        const f=text[match.index-1]!=="\\"&&item.path&&ref(item.path,"citation");
+        if(f?.outside){
+          const label=el("span",f.name+"（不在当前任务目录）");
+          label.title=item.path;
+          node.append(label);
+        }else if(f){
           f.line??=item.line;
           node.append(link(record(f),f.name));
         }else node.append(text.slice(match.index,item.end));
@@ -642,8 +650,7 @@ const messageFiles=(()=>{
         if(path){
           f=projectRef(path,thread,e.cwd);
           if(f&&Number.isInteger(part.line)&&part.line>0&&part.line<=99999999)f.line=part.line;
-        }
-        else if((part?.local||part?.id)&&typeof part.name==="string"&&part.name)
+        }else if((part?.local||part?.id)&&typeof part.name==="string"&&part.name)
           f={...part,session:thread?.session,before:e.pageEnd};
       }
       if(f?.path){
