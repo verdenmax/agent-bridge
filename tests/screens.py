@@ -5134,6 +5134,8 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#dialogError")).to_be_empty()
         await expect(retry_models).not_to_be_visible()
         rejection="PROJECT_UNAVAILABLE"
+        # Recheck replaces the old retry control before the catalog returns.
+        await expect(pc.locator("#startTask")).to_be_enabled()
         await pc.locator("#startTask").press("Enter")
         await pc.locator("#dialogBody").get_by_text("查询状态",exact=True).press("Enter")
         await expect(pc.locator("#taskProject")).to_be_focused()
