@@ -6033,7 +6033,10 @@ async def paired_views():
     errors = []
     phone = Phone()
     async with async_playwright() as pw:
-        browser = await pw.chromium.launch(ignore_default_args=["--hide-scrollbars"], executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
+        browser = await pw.chromium.launch(
+            ignore_default_args=["--hide-scrollbars"],
+            args=["--disable-dev-shm-usage"],
+            executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
             page.on("pageerror",lambda e:errors.append(str(e)))
