@@ -229,6 +229,8 @@ AG01 核对真实 ACP 握手能力。桌面夹具另验额度可读时兼容的�
 
 SSH01、SSH02 使用 [独立夹具](../tests/ssh.py) 代替 ssh 和 scp 命令，实际启动网关、远端用户进程、Iroh 与手机通信库。SSH03 通过电脑浏览器勾选设备并在手机视口切换，核对实际任务目录。Windows 打包准入另用原生命名管道验证 worker 握手和请求。外部验收用已核实指纹的专用测试账号，依次确认首次传输、远端任务创建、断开后重连、发送和撤权。不得以命令夹具代替 Windows OpenSSH 实机结果。
 
+Linux 的[打包脚本](../packaging/linux/build.sh)用固定版本的 Zig 和 cargo-zigbuild 构建桌面程序与 SSH 工作程序。打包前读取最终 ELF 的符号版本，依赖高于 glibc 2.31 时阻止发布。桌面与启动测试使用同一文件。实机验证时，保持一轮测试请求等待回复，断开后重连并比对会话和回合标识，放行回复后以相同命令 ID 核对去重，再检查关闭后的历史记录。
+
 ### 复现和修改
 
 - 单跑入口为 `python3 tests/desktop.py`、`python3 tests/desktop.py --real`、`python3 tests/codex.py`、`python3 tests/claude.py`。两个对话驱动可加 `--tool`。Claude 还可分别加 `refuse` 和 `old`。

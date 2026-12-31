@@ -35,7 +35,7 @@
 | Mac | `AgentBridge-macOS-universal.zip` | macOS 13 以上，包含 Apple Silicon 和 Intel。解压打开 Agent Bridge.app，有邀请码选「直连或邀请码」。菜单栏可重新打开控制台或停止服务。 |
 | Windows 原生 x64 | `AgentBridge-Windows-x64.zip` | 建议 Windows 11。本地解压后双击 AgentBridge.exe，自动打开控制台。无需 WSL、Python 或 Rust。 |
 | Windows 中的 WSL2 | `AgentBridge-Windows-WSL2.zip` | 需要 WSL2。默认发行版使用 Ubuntu 24.04 或兼容的 glibc 2.39+ 环境。解压整个目录到本地磁盘，双击 AgentBridge.exe，选择网络模式。 |
-| Linux | `AgentBridge-Linux-x86_64.tar.gz` 或 `AgentBridge-Linux-aarch64.tar.gz` | 在 glibc 2.39+ 的对应架构解压。进入解压目录，用下面的命令启动。 |
+| Linux | `AgentBridge-Linux-x86_64.tar.gz` 或 `AgentBridge-Linux-aarch64.tar.gz` | 使用 glibc 2.31 或更高版本。选择与电脑架构一致的包，解压后进入目录，用下面的命令启动。 |
 
 ```bash
 ./start.sh /absolute/path/to/project direct

@@ -29,12 +29,11 @@ jobs:
         run: |
           test "$(uname -m)" = "$ARCH"
           rustup toolchain install 1.96.0 --profile minimal
-          cargo +1.96.0 build --release --locked
-          BRIDGE_BIN="$PWD/target/release/agent-bridge" python3 tests/desktop.py
-          BRIDGE_BIN="$PWD/target/release/agent-bridge" timeout 60 python3 tests/launch.py
-          mkdir -p dist/agent-bridge
-          cp target/release/agent-bridge packaging/linux/start.sh docs/releases/desktop.md dist/agent-bridge/
-          tar -C dist -czf "dist/AgentBridge-Linux-$ARCH.tar.gz" agent-bridge
+          python3 -m venv "$RUNNER_TEMP/build-tools"
+          source "$RUNNER_TEMP/build-tools/bin/activate"
+          python -m pip install --only-binary=:all: --require-hashes -r packaging/linux/requirements.txt
+          export PATH="$(python -c 'import ziglang; print(ziglang.__path__[0])'):$PATH"
+          RUSTUP_TOOLCHAIN=1.96.0 bash packaging/linux/build.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: linux-${{ matrix.arch }}

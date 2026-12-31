@@ -1,0 +1,7 @@
+# Linux x86_64 and aarch64 wheels for the release build only.
+ziglang==0.14.1 \
+    --hash=sha256:6eb9d4d759b292c83810dbee2e9e8e3fbfbf01d864e6e9811bae711fd74e1c2f \
+    --hash=sha256:7994b27f3cbfcedea43f9b7552e38b45857bdf0e9a45065474092dd74e7048cf
+cargo-zigbuild==0.20.1 \
+    --hash=sha256:cb9508149ee63d60e5110ff24b527ab25ed418a6329252aa4f86868197c55bf6 \
+    --hash=sha256:00f3cec957d5d02a13164f7cb7c6079a3ef4bf7666899dcf723336f1d31513fc
