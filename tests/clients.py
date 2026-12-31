@@ -434,7 +434,10 @@ async def interrupted_download(b, phone, gateway):
         await gateway.restore_direct(phone, scope_only=True)
         assert (await phone.call("catalog", scope_only=True))["connection_path"] in ("p2p", "lan", "ipv6")
         head = await phone.call("file_chunk", path=path)
-        gateway.reachable = False
+        # Keep the coordinator and relay reachable while cutting only the
+        # punched data hop. Turning the whole gateway off also prevents the
+        # fallback path from being established, which is a different failure
+        # mode from a direct transport loss.
         direct.upstream = None
         tail = await phone.call("file_chunk", path=path, offset=head["next"], version=head["version"])
         assert base64.b64decode(head["data"]) + base64.b64decode(tail["data"]) == content
