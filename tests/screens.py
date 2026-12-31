@@ -12155,10 +12155,12 @@ async def independent_screens():
         output,_=await child.communicate()
         status=child.returncode
         if status:
-            # The parent TaskGroup may be cancelled while its own page is in
-            # flight. Preserve the isolated process' first traceback instead
-            # of exposing only the secondary TargetClosedError.
-            print(output.decode(errors="replace")[-12000:],file=sys.stderr)
+            # ci/admission.py keeps only the final lines of a failed suite.
+            # Emit a compact child tail so the actual assertion survives the
+            # public annotation instead of leaving only this wrapper error.
+            child_tail=output.decode(errors="replace").splitlines()[-10:]
+            print("INDEPENDENT_SCREENS_CHILD_TAIL",file=sys.stderr)
+            print("\n".join(child_tail),file=sys.stderr)
         assert status==0,f"independent screens exited with {status}"
     finally:
         if child.returncode is None:
