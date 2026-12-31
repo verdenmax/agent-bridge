@@ -6635,7 +6635,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await reader.locator(".copyAnswer").first.click()
         await pc.locator("#agentClose").click()
         await expect(reader).to_be_hidden()
-        await pc.get_by_text("test_runner",exact=True).click()
+        # The text center can fall inside the previous close tap's guard
+        # with narrow fallback fonts. Reopen from the leading end of the row.
+        await worker.click(position={"x":24,"y":24})
+        await expect(reader).to_be_visible()
         await pc.evaluate("""()=>{
           delete navigator.clipboard;delete document.execCommand;
           window.rejectCopy();delete window.rejectCopy;
