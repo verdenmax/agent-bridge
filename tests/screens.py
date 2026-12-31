@@ -6035,7 +6035,11 @@ async def paired_views():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(
             ignore_default_args=["--hide-scrollbars"],
-            args=["--disable-dev-shm-usage"],
+            # The admission runner has no GPU device and a small shared
+            # memory mount. Keep Chromium on the software path so the long
+            # browser journey does not lose its renderer midway through the
+            # file-preview checks.
+            args=["--disable-dev-shm-usage", "--disable-gpu"],
             executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
