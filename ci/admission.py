@@ -14,6 +14,7 @@ RUN = {
     "host": ["desktop.py"],
     "ssh": ["ssh.py"],
     "clients": ["clients.py"],
+    "harmony": ["harmony.py"],
     "relay": ["relay.py"],
     "phone-cli": ["phone_cli.py"],
     "screens": ["screens.py"],

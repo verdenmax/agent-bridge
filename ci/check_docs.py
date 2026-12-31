@@ -14,7 +14,7 @@ def table(name):
             yield [v.strip() for v in raw.strip("|").split("|")]
 
 
-MODULES = ("src", "relay/src", "relay/client/src")
+MODULES = ("src", "relay/src", "relay/client/src", "mobile/core/src")
 
 def impact():
     for start, related, behavior, anchors in table("impact.md"):

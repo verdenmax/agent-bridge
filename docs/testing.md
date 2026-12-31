@@ -71,7 +71,7 @@ LIB01 用同 ID 的 Claude 与归档 Codex 检查跨引擎隔离、损坏尾行�
 
 ### 完整运行
 
-完整套件需要 Node.js 20 以上和 LAB_SDK_ENTRY 指向官方 @anthropic-ai/claude-agent-sdk 0.3.355 的 sdk.mjs。SDK 仅用于测试。CI 核对压缩包哈希以及 SDK 清单中的 Linux CLI 哈希。在 Python 环境安装 `aiohttp==3.13.3 playwright==1.57.0 zxing-cpp==2.3.0 pillow==11.3.0`，确保 PATH 中有 Chromium 或 Google Chrome。运行 `cargo build --locked --manifest-path mobile/core/Cargo.toml`。自定义 target 路径时把 MOBILE_LIB 指向生成的 libbridge_mobile.so。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。CI 校验并固定 agy 1.6.4，同一组本机套件也可验证 1.6.2 和 1.6.3。1.5.30 只支持单独验证受管 ACP。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
+完整套件需要 Node.js 20 以上和 LAB_SDK_ENTRY 指向官方 @anthropic-ai/claude-agent-sdk 0.3.355 的 sdk.mjs。SDK 仅用于测试。CI 核对压缩包哈希以及 SDK 清单中的 Linux CLI 哈希。在 Python 环境安装 `aiohttp==3.13.3 playwright==1.57.0 zxing-cpp==2.3.0 pillow==11.3.0`，确保 PATH 中有 Chromium 或 Google Chrome。运行 `cargo build --locked --manifest-path mobile/core/Cargo.toml --features harmony`。HM01 还需要 cc 和 Node.js 的 node_api.h。单跑 `python3 -B tests/harmony.py` 验证鸿蒙桥接契约，另跑 `cargo test --locked --manifest-path mobile/core/Cargo.toml --features harmony` 核验缓存隔离。[HAP 构建及真机验收](../mobile/harmony/README.md)单独执行。自定义 target 路径时把 MOBILE_LIB 指向生成的 libbridge_mobile.so。让 PATH 上的 codex 指向 0.177.4 完整发行包内的 bin/codex。共享服务需要 codex-package.json 和配套组件，单独的可执行文件即使能输出版本也可能无法启动。CI 校验并固定 agy 1.6.4，同一组本机套件也可验证 1.6.2 和 1.6.3。1.5.30 只支持单独验证受管 ACP。LAB_CLAUDE 和 LAB_OLD_CLAUDE 分别指向 2.1.355 与 2.1.198 的官方 Linux 可执行文件。GitHub Runner 由 [bootstrap.sh](../ci/bootstrap.sh) 下载校验。该脚本只为一次性 Runner 准备，在本地用临时目录设置 RUNNER_TEMP、GITHUB_PATH 和 GITHUB_ENV 后也可以执行，注意把生成的环境变量应用到后续步骤。
 
 ```bash
 python3 ci/admission.py --report /tmp/agent-bridge-result.json
@@ -127,12 +127,13 @@ TASK02 还用一轮 Codex 任务检查追加的重复拒绝和改名的冲突回
 | claude、claude-tool、claude-refuse、claude-legacy、claude-redirect、claude-native | 21 | 原版终端、真实收件箱、模拟 Messages、回显 MCP、拒收和旧版 |
 | claude-sdk | 2 | 真实 SDK 恢复历史、两个进程独立切模型与中断、原草稿保留 |
 | claude-background、claude-migrate | 6 | 后台会话与两个真实 attach 终端、原生迁移、Iroh 写入及隔离 |
+| harmony | 1 | HM01 通过真实 N-API 和 Rust 做手机配对、双向收发、重开和撤权。Linux 替代系统扫码、资产存储与 ArkWeb |
 | clients | 13 | 真实手机通信库和主机、二维码、回环 UDP 转发与直连协调、越权、撤权与活动订阅 |
 | screens | 28 | Chromium 双视窗、确认、首次使用教程、发言和工具、切模型、重新连接、中断与撤权 |
 | phone-cli | 1 | 真实 Claude 前台、独立手机端密钥、扫码、协作收件、断开与原有草稿 |
 | relay | 5 | [独立中继](components/relay.md)的兑换、时间与流量边界、实时隔离及双机手机扫码 |
 | ssh | 3 | 两台隔离执行设备的安装与重连，以及真实手机通信库的本机、仅 SSH、混合授权和撤销 |
-| 合计 | 241 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
+| 合计 | 242 | 另外检查 Rust 格式与 Clippy、JavaScript 语法和文档完整性 |
 
 手机设置准入暂缓电脑授权，检查本机仍可关闭提醒，电脑选择和系统权限的行位置保持不变。切换电脑时分别延迟断开和保存回执，交错旧授权撤销。核对旧工作区隐藏、切换目标可辨认，保存结束前不能重新扫码。保持设置页打开，模拟任务列表断线后权限响应迟到，再恢复连接，检查新任务默认设置、提醒开关及教程提示一同恢复。
 
