@@ -14,6 +14,21 @@ def transport(root):
     # the operator's SSH client or consult a real config in CI.
     commands = {
         "ssh": r'''alias, cmd = sys.argv[-2:]
+if alias.startswith("probe-"):
+    # Windows can have an MSYS uname on PATH, or no uname at all.
+    if cmd == "uname -sm":
+        if alias == "probe-arm":
+            sys.exit(1)
+        print("MSYS_NT-10.0 x86_64")
+        sys.exit(0)
+    assert cmd.startswith("powershell.exe ")
+    if alias == "probe-arm":
+        print("Arm64")
+        sys.exit(0)
+    print({"probe-timeout": "Connection timed out during banner exchange",
+           "probe-auth": "Permission denied (publickey).",
+           "probe-drop": "Connection closed by remote host"}[alias], file=sys.stderr)
+    sys.exit(255)
 assert alias in ("lab", "other")
 home = base / alias
 os.chdir(home)
@@ -148,6 +163,10 @@ async def exercise(b, link):
         local, _ = await pair(None)
         assert await owner("ssh_hosts") == ["lab", "other"]
         await owner("ssh_add", "SSH_HOST", host="-invalid")
+        for cause, error in (("timeout", "SSH_TIMEOUT"), ("auth", "SSH_AUTH"),
+                             ("drop", "SSH_CONNECT"), ("arm", "SSH_PLATFORM")):
+            await owner("ssh_add", error, host="probe-" + cause)
+        assert len(await owner("destinations")) == 1
         lab = (await owner("ssh_add", host="lab", label="Linux"))["id"]
         assert (await owner("catalog", destination=lab, scope_only=True))["project"] == str(root / "lab")
         assert (await owner("catalog", scope_only=True))["project"] == str(root)

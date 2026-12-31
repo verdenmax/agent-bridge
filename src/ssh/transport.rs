@@ -51,9 +51,12 @@ fn error(bytes: &[u8]) -> &'static str {
         "SSH_TRUST"
     } else if msg.contains("permission denied") || msg.contains("authentication failed") {
         "SSH_AUTH"
+    } else if msg.contains("timed out") || msg.contains("timeout") {
+        "SSH_TIMEOUT"
     } else if msg.contains("could not resolve")
         || msg.contains("connection refused")
-        || msg.contains("timed out")
+        || msg.contains("no route to host")
+        || msg.contains("network is unreachable")
     {
         "SSH_UNREACHABLE"
     } else {
@@ -65,7 +68,9 @@ async fn diagnostics(stderr: tokio::process::ChildStderr) -> &'static str {
     let _ = stderr.take(8192).read_to_end(&mut data).await;
     error(&data)
 }
-pub(super) async fn execute(cmd: &mut Command) -> Result<String> {
+// A remote command can fail normally (e.g. no uname in cmd.exe). Only
+// that case is None. Preserve SSH transport errors across platform probes.
+pub(super) async fn execute(cmd: &mut Command) -> Result<Option<String>> {
     let mut child = cmd.spawn().context("SSH_CLIENT")?;
     let err = tokio::spawn(diagnostics(child.stderr.take().unwrap()));
     let mut output = vec![];
@@ -77,10 +82,11 @@ pub(super) async fn execute(cmd: &mut Command) -> Result<String> {
         .read_to_end(&mut output)
         .await?;
     ensure!(output.len() <= 8192, "SSH_PROTOCOL");
-    if !child.wait().await?.success() {
-        bail!("{}", err.await?)
+    match child.wait().await?.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&output).trim().to_string())),
+        Some(255) | None => bail!("{}", err.await?),
+        _ => Ok(None),
     }
-    Ok(String::from_utf8_lossy(&output).trim().to_string())
 }
 struct Pending {
     body: Value,

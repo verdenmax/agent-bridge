@@ -47,19 +47,20 @@ fn powershell(script: &str) -> String {
     )
 }
 async fn detect(row: &Profile) -> Result<&'static str> {
-    let res = execute(command(row, false).arg("uname -sm")).await;
-    match res.as_deref() {
-        Ok("Linux x86_64") => return Ok("linux-x86_64"),
-        Ok("Linux aarch64" | "Linux arm64") => return Ok("linux-aarch64"),
-        Err(e) if e.to_string() != "SSH_CONNECT" => return Err(res.unwrap_err()),
-        Ok(s) if s.starts_with("Linux ") || s.starts_with("Darwin ") => bail!("SSH_PLATFORM"),
+    match execute(command(row, false).arg("uname -sm"))
+        .await?
+        .as_deref()
+    {
+        Some("Linux x86_64") => return Ok("linux-x86_64"),
+        Some("Linux aarch64" | "Linux arm64") => return Ok("linux-aarch64"),
+        Some(s) if s.starts_with("Linux ") || s.starts_with("Darwin ") => bail!("SSH_PLATFORM"),
         _ => {}
     }
     let ps = powershell(
         "[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()",
     );
     let arch = execute(command(row, false).arg(ps))
-        .await
+        .await?
         .context("SSH_PLATFORM")?;
     ensure!(arch.eq_ignore_ascii_case("x64"), "SSH_PLATFORM");
     Ok("windows-x86_64")
@@ -171,7 +172,7 @@ async fn install(row: &mut Profile) -> Result<()> {
         )
     };
     let existing = execute(command(row, false).arg(check))
-        .await
+        .await?
         .context("SSH_INSTALL")?;
     if !existing.eq_ignore_ascii_case(&hash) {
         let uploaded = async {
@@ -180,10 +181,10 @@ async fn install(row: &mut Profile) -> Result<()> {
                     .arg(path)
                     .arg(format!("{}:{dir}/{stage}", row.host)),
             )
-            .await
+            .await?
             .context("SSH_COPY")?;
             execute(command(row, false).arg(publish))
-                .await
+                .await?
                 .context("SSH_INSTALL")
         }
         .await;
