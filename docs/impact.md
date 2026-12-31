@@ -8,6 +8,10 @@
 
 | 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
 |---|---|---|---|
+| `src/ssh.rs` | `src/store.rs` `src/desk.rs` `src/net.rs` `ui/devices.js` `tests/ssh.py` | 设备选择、授权修订、断开与移除 | SSH01 SSH02 |
+| `src/ssh/install.rs` | `src/ssh.rs` `packaging/assemble.sh` `tests/ssh.py` | 跨系统安装、版本和校验 | SSH01 |
+| `src/ssh/transport.rs` | `src/ssh.rs` `src/wire.rs` `tests/ssh.py` | OpenSSH 握手、连接复用与超时 | SSH01 |
+| `src/ssh/worker.rs` | `src/main.rs` `src/host.rs` `src/store.rs` `tests/windows_native.py` `tests/ssh.py` | 远端用户进程、委托与撤权 | SSH01 SSH02 |
 | `src/relay.rs` | `src/main.rs` `src/desk.rs` `src/net.rs` `relay/client/src/lib.rs` `ui/relay.js` `tests/relay.py` | 本机管理、加入、恢复、旧监听器保持 | RELAY01 RELAY02 |
 | `relay/client/src/lib.rs` | `src/relay.rs` `mobile/core/src/lib.rs` `mobile/core/src/routes.rs` `relay/src/transport.rs` | 双端共用服务地址、信任根与端点身份 | RELAY01 RELAY02 |
 | `relay/client/src/pin.rs` | `relay/client/src/lib.rs` `relay/src/main.rs` `mobile/core/src/lib.rs` `tests/relay.py` | v4 手机校验根指纹、IP、证书链和握手签名 | RELAY01 RELAY02 |

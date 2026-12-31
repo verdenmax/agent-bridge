@@ -107,6 +107,12 @@ Codex 的 transcript 和日志 watch 快照带 writer_busy，只表示检测到�
 
 transcript 最新窗口及受管任务 history 的 engine_settings 可包含 model、effort、reviewer、approval_policy、sandbox、permission_mode。字段缺失或为 null 表示没有证据。stream 带有内容的帧在顶层提供 Codex 设置，优先于日志。模型目录可选 default_effort 表示该型号默认值。不得将展示值自动写回 send 或视为修改设备授权。
 
+## SSH 执行设备
+
+机主在网页或本机 action 调用 `ssh_hosts` 查看 SSH 别名，`ssh_add` 传 host 和可选 label、port。`destinations` 列出设备及状态。`ssh_connect`、`ssh_disconnect` 和 `ssh_remove` 传 id。任务操作传可选 `destination` 字段，值为 local 或设备 id。未指定时只请求本机，不会根据其他字段猜测。查询命令结果必须携带原目标。
+
+配对确认传 `destinations` 设备 id 数组。缺省只授权本机，空数组和未知设备会被拒绝。选中 SSH 须明确 workspace 与 machine。`device_access` 用 peer、if_revision、destinations 修改现有整机配对，范围变更轮换版本。手机调用 `catalog` 并指定 `destinations_only=true` 获取可用列表。SSH_PAUSED 表示机主主动断开，SSH_IDENTITY 表示身份不匹配，DESTINATION_REQUIRED 表示不可访问本机。详见 [执行设备](components/ssh.md)。
+
 ## 配对与界面
 
 机主本地 `about` 另返回 version（构建时的发布标签）、platform、arch 和 package（本机发布包名，未提供时为 null）。`{"op":"check_update"}` 不接受其他字段。它读取[公开发布列表](https://docs.github.com/en/rest/releases/releases#list-releases)，在构建信息上增加 latest、available、release。只有更新版本含唯一、已上传且地址匹配的本机包与 SHA256SUMS.txt，才返回 download、size（字节）和 checksums。已发现新版但无法提供下载时，仍提供 release。issue 的 UPDATE_PLATFORM、UPDATE_PACKAGE、UPDATE_MANIFEST 分别表示平台暂不支持、安装包缺失或无效、校验清单缺失或无效。UPDATE_NETWORK、UPDATE_LIMIT、UPDATE_DENIED、UPDATE_SERVICE 分别表示连接失败、限流、拒绝访问和服务异常。UPDATE_INVALID 表示发布列表无效或超过 2 MiB，UPDATE_EMPTY 表示没有可识别版本，UPDATE_VERSION 表示本机版本无法比较。两项均不进入手机协议。

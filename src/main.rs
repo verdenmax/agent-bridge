@@ -5,6 +5,7 @@ mod host;
 mod net;
 mod platform;
 mod relay;
+mod ssh;
 mod store;
 mod wire;
 
@@ -51,6 +52,10 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Command {
+    #[command(hide = true)]
+    Worker,
+    #[command(hide = true)]
+    WorkerHost,
     /// Discover the same owner operations as the web console.
     Actions,
     /// Submit one owner operation as JSON on standard input.
@@ -145,6 +150,7 @@ async fn serve(
     network: Network,
     ui: bool,
     relay_admin_state: Option<&Path>,
+    worker: bool,
 ) -> Result<()> {
     ensure!(
         relay_admin_state.is_none() || network == Network::Direct,
@@ -209,6 +215,7 @@ async fn serve(
     loop {
         let stream = tokio::select! {
             _=stop.notified()=>break,
+            _=tokio::time::sleep(Duration::from_secs(600)),if worker=>{if host.worker_idle().await && slots.available_permits()==64{break}continue},
             _=tokio::signal::ctrl_c()=>break,
             item=listener.accept()=>item?
         };
@@ -226,8 +233,17 @@ async fn serve(
             let _slot = slot;
             let mut conn = BufReader::new(stream);
             let mut shutdown = false;
-            let r = timeout(Duration::from_secs(30), async {
-                let v = line(&mut conn, MAX_REQUEST).await?;
+            let r = timeout(Duration::from_secs(150), async {
+                let v =
+                    timeout(Duration::from_secs(30), line(&mut conn, MAX_REQUEST + 4096)).await??;
+                if let Some(frame) = v.get("worker_v1") {
+                    ensure!(v.as_object().is_some_and(|v| v.len() == 1), "BAD_FIELD");
+                    return ssh::dispatch(&host, frame.clone()).await;
+                }
+                ensure!(
+                    serde_json::to_vec(&v)?.len() <= MAX_REQUEST as usize,
+                    "BAD_FIELD"
+                );
                 if let Some(action) = v.get("action") {
                     ensure!(v.as_object().is_some_and(|v| v.len() == 1), "BAD_FIELD");
                     return actions.call(action.clone()).await;
@@ -303,6 +319,25 @@ async fn main() -> Result<()> {
                 cli.network,
                 ui,
                 relay_admin_state.as_deref(),
+                false,
+            )
+            .await;
+        }
+        Command::Worker | Command::WorkerHost => {
+            ensure!(
+                cli.to.is_none() && cli.network == Network::Off && !cli.qr,
+                "LOCAL_ONLY"
+            );
+            if matches!(cli.command, Command::Worker) {
+                return ssh::run(&state).await;
+            }
+            return serve(
+                &state,
+                project_config(platform::home().into(), "agy".into())?,
+                Network::Off,
+                false,
+                None,
+                true,
             )
             .await;
         }

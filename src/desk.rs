@@ -219,7 +219,7 @@ fn render_ticket(ticket: Value) -> Result<Value> {
 fn manifest() -> Value {
     let mut actions = json!({
         "actions":"","about":"","check_update":"","engine_check":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
-        "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent]",
+        "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent destinations]",
         "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project | defer_models]","quota":"harness [refresh]","pin":"session pinned",
         "configure":"harness [model effort if_revision]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent defer_acp]","transcript":"session [before event_base tail_messages]",
@@ -229,6 +229,11 @@ fn manifest() -> Value {
         "interrupt":"id session turn","redirect":"id session turn text",
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     });
+    let devices = json!({"destinations":"","ssh_hosts":"","ssh_add":"host [port label]","ssh_connect":"id","ssh_disconnect":"id","ssh_remove":"id","device_access":"peer if_revision destinations"});
+    actions
+        .as_object_mut()
+        .unwrap()
+        .extend(devices.as_object().unwrap().clone());
     let files = json!({
         "upload":"session name data [offset token finish]","file_roots":"",
         "files":"[session root project folder after sort query listing_base]",
@@ -297,7 +302,27 @@ impl Actions {
             relay,
         })
     }
-    pub async fn call(&self, v: Value) -> Result<Value> {
+    pub async fn call(&self, mut v: Value) -> Result<Value> {
+        if let Some(id) = v.as_object_mut().and_then(|m| m.remove("destination")) {
+            let id = id.as_str().context("BAD_FIELD")?;
+            if id != "local" {
+                return self.host.ssh.forward(&self.host.db, LOCAL, id, v).await;
+            }
+        }
+        if matches!(
+            v["op"].as_str(),
+            Some(
+                "destinations"
+                    | "device_access"
+                    | "ssh_hosts"
+                    | "ssh_add"
+                    | "ssh_connect"
+                    | "ssh_disconnect"
+                    | "ssh_remove"
+            )
+        ) {
+            return self.host.ssh.manage(&self.host.db, v).await;
+        }
         let _pair_guard = if matches!(
             v["op"].as_str(),
             Some(
@@ -367,6 +392,7 @@ impl Actions {
                     None => "off",
                 };
                 let mut info = updates::build_info();
+                info["destinations"] = self.host.ssh.destinations(&self.host.db, LOCAL).await?;
                 info["project"] = json!(self.project);
                 info["network"] = json!(network);
                 info["windows"] = json!(cfg!(windows));
@@ -421,6 +447,7 @@ impl Actions {
                 let mut result = render_ticket(ticket)?;
                 result["token"] = json!(token);
                 result["ttl"] = json!(120);
+                result["destinations"] = self.host.ssh.destinations(&self.host.db, LOCAL).await?;
                 // Changing presentation must never mint a second token or
                 // entry, race an outstanding claim, or reset the deadline.
                 if let Some(profile) = compatibility_root {
@@ -441,9 +468,23 @@ impl Actions {
                 return Ok(result);
             }
             Some("pair_confirm") => {
+                let destinations = match v.get("destinations") {
+                    Some(ids) => {
+                        let ids: Vec<String> =
+                            serde_json::from_value(ids.clone()).context("BAD_GRANT")?;
+                        ensure!(
+                            !ids.is_empty()
+                                && (ids == ["local"]
+                                    || v["machine"] == true && v["workspace"] == true),
+                            "BAD_GRANT"
+                        );
+                        ids
+                    }
+                    None => vec!["local".into()],
+                };
                 let op = self.pairing.owner(&v).await?;
                 let mut result = match decode(op) {
-                    Ok(op) => self.host.handle(LOCAL, op).await,
+                    Ok(op) => self.host.handle_scoped(LOCAL, op, destinations, None).await,
                     Err(error) => Err(error),
                 };
                 let entry = self.pairing.entry().await;
@@ -664,7 +705,7 @@ pub async fn start(actions: Arc<Actions>) -> Result<(String, tokio::task::JoinHa
                     }
                 });
                 let _ = timeout(
-                    Duration::from_secs(35),
+                    Duration::from_secs(150),
                     http1::Builder::new()
                         .keep_alive(false)
                         .serve_connection(TokioIo::new(stream), service),

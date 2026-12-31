@@ -80,6 +80,21 @@ trust_level = "trusted"
                 assert denied.status==403
             async with web_client.post(base+"/rpc",json={"op":"list"},headers={"Origin":base,"X-Bridge":token}) as ok:
                 assert (await ok.json(content_type=None))["ok"]
+        # Exercise the same binary over the SSH worker's framed stdio with
+        # a running owner. Do not install an SSH service on the runner.
+        worker=await asyncio.create_subprocess_exec(BIN,"--state",str(state),"worker",env=env,
+            stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE)
+        try:
+            hello=json.loads(await asyncio.wait_for(worker.stdout.readline(),10))
+            assert hello["ok"] and hello["data"]["protocol"]==1
+            body=dict(node=hello["data"]["node"],caller=None,request=dict(op="list"))
+            worker.stdin.write(json.dumps(dict(seq=1,body=body)).encode()+b"\n")
+            await worker.stdin.drain()
+            reply=json.loads(await asyncio.wait_for(worker.stdout.readline(),10))
+            assert reply["seq"]==1 and reply["response"]["ok"]
+        finally:
+            worker.stdin.close()
+            await asyncio.wait_for(worker.wait(),10)
         # Hold the original server. Another process must not replace its pipe.
         other=await asyncio.create_subprocess_exec(BIN,"--state",str(state),"serve","--project",str(project),env=env,
                                                    stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)

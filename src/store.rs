@@ -24,6 +24,7 @@ pub struct GrantOptions {
     pub decide: bool,
     pub files: bool,
     pub persistent: bool,
+    pub destinations: Vec<String>,
 }
 #[derive(Debug, Clone)]
 pub struct Access {
@@ -39,6 +40,7 @@ pub struct Access {
     pub files: bool,
     pub file_policy: FilePolicy,
     pub sandbox: bool,
+    pub destinations: Vec<String>,
 }
 impl Access {
     pub fn machine(&self) -> bool {
@@ -61,6 +63,7 @@ impl Access {
             files: true,
             file_policy: FilePolicy::local(),
             sandbox: true,
+            destinations: vec!["local".into()],
         }
     }
     pub fn permits(&self, op: &Op) -> bool {
@@ -179,6 +182,18 @@ impl Store {
                 [],
             )?;
         }
+        if !db.column_exists(None, "grants", "destinations")? {
+            db.execute(
+                r#"ALTER TABLE grants ADD COLUMN destinations TEXT NOT NULL DEFAULT '["local"]'"#,
+                [],
+            )?;
+        }
+        db.execute_batch("CREATE TABLE IF NOT EXISTS ssh_nodes(id TEXT PRIMARY KEY,node TEXT NOT NULL UNIQUE,profile TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS bridge_identity(slot INTEGER PRIMARY KEY, value TEXT NOT NULL)")?;
+        db.execute(
+            "INSERT OR IGNORE INTO bridge_identity(slot,value) VALUES(1,?)",
+            [Uuid::new_v4().simple().to_string()],
+        )?;
         for table in ["grants", "commands"] {
             if !db.column_exists(None, table, "scope_root")? {
                 db.execute(
@@ -386,7 +401,7 @@ impl Store {
         })
         .await
     }
-    async fn db<T: Send + 'static>(
+    pub(crate) async fn db<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -425,6 +440,7 @@ impl Store {
             decide,
             files,
             persistent,
+            mut destinations,
         }: GrantOptions,
     ) -> Result<Value> {
         ensure!(
@@ -438,6 +454,10 @@ impl Store {
                     && (scope_root == "*" || Path::new(&scope_root).is_absolute())),
             "BAD_GRANT"
         );
+        if destinations.is_empty() {
+            destinations.push("local".into())
+        }
+        ensure!(destinations == ["local"] || scope_root == "*", "BAD_GRANT");
         ensure!((!files || workspace) && (!decide || write), "BAD_GRANT");
         let scope = if workspace && scope_root.is_empty() {
             self.1.clone()
@@ -448,10 +468,12 @@ impl Store {
         ensure!((1..=86400).contains(&seconds) && peer != LOCAL, "BAD_GRANT");
         self.db(move |db| {
             let end = if persistent { UNTIL_REVOKED } else { now() + seconds as i64 };
+            crate::ssh::validate_selection(db,&destinations)?;
+            let targets=serde_json::to_string(&destinations)?;
             // Keep existing NOT NULL databases compatible. Only storage encodes None as ''.
             db.execute(
-                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide,can_files,scope_root) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                params![peer, session.as_deref().unwrap_or_default(), write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files,scope_root],
+                "INSERT OR REPLACE INTO grants(peer,session,writable,until_ts,rev,can_interrupt,workspace,decide,can_files,scope_root,destinations) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                params![peer, session.as_deref().unwrap_or_default(), write, end, Uuid::new_v4().to_string(), interrupt,scope,decide,files,scope_root,targets],
             )?;
             Ok(json!({"expires":(!persistent).then_some(end),"persistent":persistent,"session":session,"write":write,"interrupt":interrupt}))
         })
@@ -461,9 +483,9 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox,rev,file_policy FROM grants WHERE until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
+            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox,rev,file_policy,destinations FROM grants WHERE peer NOT LIKE 'ssh:%' AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
             let rows = q.query_map(params![now(),project], |r| { let root=r.get::<_,String>(8)?;let expiry=r.get::<_,i64>(4)?; Ok(json!({
-                "peer": r.get::<_,String>(0)?, "session": r.get::<_,Option<String>>(1)?,
+                "peer": r.get::<_,String>(0)?, "destinations":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(12)?).map_err(|_|rusqlite::Error::InvalidQuery)?, "session": r.get::<_,Option<String>>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
                 "expires": (expiry!=UNTIL_REVOKED).then_some(expiry), "persistent":expiry==UNTIL_REVOKED, "machine":root=="*", "project":Path::new(&root).is_absolute().then_some(&root),"workspace": !root.is_empty()||r.get::<_,String>(5)?==project, "decide":r.get::<_,bool>(6)?, "files":r.get::<_,bool>(7)?, "sandbox":r.get::<_,bool>(9)?, "revision":r.get::<_,String>(10)?, "file_policy":serde_json::from_str::<FilePolicy>(&r.get::<_,String>(11)?).unwrap_or_default()
             }))})?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -482,6 +504,14 @@ impl Store {
         .await
     }
     pub async fn access(&self, peer: &str) -> Result<Access> {
+        let access = self.gateway_access(peer).await?;
+        ensure!(
+            access.destinations.iter().any(|d| d == "local"),
+            "DESTINATION_REQUIRED"
+        );
+        Ok(access)
+    }
+    pub async fn gateway_access(&self, peer: &str) -> Result<Access> {
         if peer == LOCAL {
             return Ok(Access::local());
         }
@@ -489,11 +519,12 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox,file_policy,until_ts FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
+                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox,file_policy,until_ts,destinations FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
                 params![peer, now(),project],
                 |r| {
                     let until:i64=r.get(10)?;
                     Ok(Access {
+                        destinations:serde_json::from_str(&r.get::<_,String>(11)?).map_err(|_|rusqlite::Error::InvalidQuery)?,
                         expires:(until!=UNTIL_REVOKED).then_some(until),
                         peer: peer.clone(),
                         session: r.get(0)?,

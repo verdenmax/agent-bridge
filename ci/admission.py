@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "ci" / "cases.txt"
 RUN = {
     "host": ["desktop.py"],
+    "ssh": ["ssh.py"],
     "clients": ["clients.py"],
     "relay": ["relay.py"],
     "phone-cli": ["phone_cli.py"],

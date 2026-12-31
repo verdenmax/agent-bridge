@@ -33,6 +33,7 @@ struct Route {
 }
 pub struct Host {
     pub db: Store,
+    pub ssh: crate::ssh::Gateway,
     cfg: Config,
     queues: Mutex<HashMap<String, mpsc::Sender<Job>>>,
     // Wake hints only. The reader still builds its own authorized view.
@@ -48,9 +49,13 @@ pub struct Host {
     issued: files::Issued,
 }
 impl Host {
+    pub async fn worker_idle(&self) -> bool {
+        self.managed.lock().await.is_empty()
+    }
     pub fn new(cfg: Config, db: Store) -> Arc<Self> {
         Arc::new(Self {
             cfg,
+            ssh: Default::default(),
             db,
             queues: Mutex::default(),
             changes: broadcast::channel(64).0,
@@ -747,8 +752,18 @@ impl Host {
         Ok(view)
     }
     pub async fn handle(self: &Arc<Self>, peer: &str, op: Op) -> Result<Value> {
+        self.handle_scoped(peer, op, Vec::new(), None).await
+    }
+    pub async fn handle_scoped(
+        self: &Arc<Self>,
+        peer: &str,
+        op: Op,
+        destinations: Vec<String>,
+        expected: Option<&str>,
+    ) -> Result<Value> {
         op.validate()?;
         let a = self.db.access(peer).await?;
+        ensure!(expected.is_none_or(|rev| rev == a.revision), "DENIED");
         ensure!(a.permits(&op), "DENIED");
         let catalog = matches!(&op, Op::Catalog { .. });
         let remote_command = a.peer != LOCAL && op.command_id().is_some();
@@ -1179,6 +1194,7 @@ impl Host {
                             decide: *decide,
                             files: *files,
                             persistent: *persistent,
+                            destinations,
                         },
                     )
                     .await?

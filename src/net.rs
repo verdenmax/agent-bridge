@@ -112,6 +112,20 @@ pub fn direct_target(ep: &Endpoint, server: SocketAddr, fallback: bool) -> Value
     }
     target
 }
+async fn route_request(host: &Arc<Host>, peer: &str, mut value: Value) -> Result<Value> {
+    if value == serde_json::json!({"op":"catalog","destinations_only":true}) {
+        return Ok(serde_json::json!({"destinations":host.ssh.destinations(&host.db,peer).await?}));
+    }
+    if let Some(id) = value.as_object_mut().and_then(|m| m.remove("destination")) {
+        let id = id.as_str().ok_or_else(|| anyhow::anyhow!("BAD_FIELD"))?;
+        if id != "local" {
+            return host.ssh.forward(&host.db, peer, id, value).await;
+        }
+    }
+    let op = decode(value).map_err(|_| anyhow::anyhow!("BAD_FIELD"))?;
+    host.handle(peer, op).await
+}
+
 pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route: Option<Route>) {
     let slots = Arc::new(Semaphore::new(32));
     let requests = Arc::new(Semaphore::new(64));
@@ -154,11 +168,25 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route
                             value["op"].as_str(),
                             Some("pair_claim" | "pair_poll" | "pair_withdraw")
                         ) {
-                            pairing.claim(&peer, &value).await
-                        } else if let Ok(op) = decode(value) {
-                            let catalog = matches!(op, Op::Catalog { .. });
-                            let mut result = host.handle(&peer, op).await;
+                            let mut result = pairing.claim(&peer, &value).await;
+                            if value["op"] == "pair_poll"
+                                && let Ok(view) = &mut result
+                                && view["approved"] == true
+                                && let Ok(list) = host.ssh.destinations(&host.db, &peer).await
+                                && (list[0]["id"] != "local" || list.get(1).is_some())
+                            {
+                                view["destinations"] = list;
+                            }
+                            result
+                        } else {
+                            let catalog = value["op"] == "catalog";
+                            let mut result = route_request(&host, &peer, value).await;
                             if catalog && let Ok(view) = &mut result {
+                                if view.get("destinations").is_none()
+                                    && let Ok(list) = host.ssh.destinations(&host.db, &peer).await
+                                {
+                                    view["destinations"] = list;
+                                }
                                 match route {
                                     Some(Route::Direct { server, fallback }) => {
                                         view["direct_target"] = direct_target(&ep, server, fallback)
@@ -170,9 +198,6 @@ pub async fn listen(endpoint: Endpoint, host: Arc<Host>, pairing: Pairing, route
                                 }
                             }
                             result
-                        } else {
-                            // A complete request with incompatible fields is not a broken link.
-                            Err(anyhow::anyhow!("BAD_FIELD"))
                         };
                         send.write_all(&reply(result, false)?).await?;
                         send.finish()?;
