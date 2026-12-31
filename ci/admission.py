@@ -171,9 +171,11 @@ def main():
         else:
             checks=[]
         # Browser scenarios include an isolated offline restart with its own host.
-        # Keep each action's own timeout and bound the combined run separately.
+        # Keep each action's own timeout and give the combined pair enough room
+        # on shared CI runners. A SIGTERM at the old shorter bound could close
+        # the page while the final assertion was still in flight.
         output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]],
-                       timeout=420 if suite=="screens" else 180, suite=suite)
+                       timeout=600 if suite=="screens" else 180, suite=suite)
         cases=checks+[k for line in output.splitlines() if line.startswith("PASS ") for k in line.split()[1:]]
         match(plan[suite],cases)
         passed[suite]=sorted(cases)
