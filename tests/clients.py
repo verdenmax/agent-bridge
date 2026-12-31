@@ -399,8 +399,10 @@ class Gateway(Forward):
     async def wait_path(self, phone, expected, **fields):
         # Route changes are reported after the failed transfer has been
         # replayed. Poll the catalog instead of asserting on the first frame
-        # while the mobile transport is still switching paths.
-        async with asyncio.timeout(32):
+        # while the mobile transport is still switching paths. A native RPC
+        # itself has a 35-second deadline, so the outer bound must include one
+        # completed retry before declaring the route stuck.
+        async with asyncio.timeout(90):
             while (await phone.call("catalog", **fields))["connection_path"] != expected:
                 await asyncio.sleep(.2)
 
