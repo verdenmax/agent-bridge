@@ -78,17 +78,31 @@ const execution=(()=>{
     if(!Array.isArray(list)||!list.length)throw Error("DENIED");
     update(list);return list;
   }
-  // An old pairing can be narrowed from this computer to SSH-only while
-  // the app is closed. Only initial reads can trigger device selection.
-  function required(){
-    if(opening||online||!target||$("shell").hidden)return;
+  // Losing a destination need not revoke the pairing. Confirm the list on
+  // the gateway and retire the old view before choosing another computer.
+  function recover(){
+    if(opening)return opening;
     const source=agentClient;
     opening=discover().then(list=>{
-      if(source!==agentClient||online)return;
-      if(list.length===1&&list[0].id!==id)return select(list[0]);
-      return manage();
-    }).catch(e=>{if(source===agentClient)banner(failure(e));})
+      if(source!==agentClient)return true;
+      if(list.some(row=>row.id===id))return false;
+      const gateway=target,previous=id,hadView=!!catalog;
+      computers.suspended(false);
+      if(!remote())historyCache.erase(peer).catch(()=>{});
+      landing();
+      if(list.length===1){
+        bindDevice(gateway,list[0].id,list);
+        try{remember(list[0].id);}catch{}
+        enter();
+        if(hadView)flash("授权范围已更改，当前设备为「"+label()+"」");
+      }else{
+        bindDevice(gateway,previous,list);
+        manage(()=>leaveForPairing());
+      }
+      return true;
+    }).catch(()=>source!==agentClient)
       .finally(()=>{if(source===agentClient)opening=null;});
+    return opening;
   }
   function select(row,confirmed=false){
     if(row.id===id){dismiss();return;}
@@ -194,7 +208,7 @@ const execution=(()=>{
       if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet wide",()=>manage(parent)));
     }
   }
-  return {restore,paint,paired,update,route,required,manage,remote,key,settings,label,forget,
+  return {restore,paint,paired,update,route,recover,manage,remote,key,settings,label,forget,
     id:()=>id,rows:()=>rows};
 })();
 

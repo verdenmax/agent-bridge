@@ -235,11 +235,18 @@ fn render_ticket(ticket: Value) -> Result<Value> {
     Ok(json!({"ticket":ticket,"size":qr.width(),"bits":bits}))
 }
 
-fn manifest() -> Value {
-    let mut actions = json!({
-        "actions":"","about":"","check_update":"","engine_check":"","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
+fn manifest() -> &'static Value {
+    static ACTIONS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(build_manifest);
+    &ACTIONS
+}
+fn build_manifest() -> Value {
+    let local = json!({
+        "actions":"","about":"","check_update":"","reveal_file":"path [session root project]","devices":"","pair_start":"session | workspace=true","pair_check":"token","pair_cancel":"token",
         "pair_confirm":"token peer write interrupt seconds [session workspace project machine decide files persistent destinations]",
-        "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]","list":"","catalog":"[scope_only | project | defer_models]","quota":"harness [refresh]","pin":"session pinned",
+        "scope":"peer workspace [decide files file_mode file_roots hidden_files preview_only sandbox if_revision]","revoke":"peer [if_revision]"
+    });
+    let mut actions = json!({
+        "engine_check":"","list":"","catalog":"[scope_only | project | defer_models]","quota":"harness [refresh]","pin":"session pinned",
         "configure":"harness [model effort if_revision]","create":"id [project harness model effort fork] | id resume",
         "new":"[resume]","close":"session","cancel":"session","library":"[project query sort offset parent defer_acp]","transcript":"session [before event_base tail_messages]",
         "outline":"session [before query]", "around":"session target [before]",
@@ -249,20 +256,26 @@ fn manifest() -> Value {
         "alerts":"[since]","stream":"session [since]","control":"id session command [argument]","resolve":"id session request decision [answers]"
     });
     let devices = json!({"destinations":"","ssh_hosts":"","ssh_add":"host [port label]","ssh_connect":"id","ssh_disconnect":"id","ssh_remove":"id","device_access":"peer if_revision destinations"});
-    actions
-        .as_object_mut()
-        .unwrap()
-        .extend(devices.as_object().unwrap().clone());
     let files = json!({
         "upload":"session name data [offset token finish]","file_roots":"",
         "files":"[session root project folder after sort query listing_base]",
-        "read_file":"path [session root project]","reveal_file":"path [session root project]",
+        "read_file":"path [session root project]",
         "file_chunk":"path [session root project offset version length archive_entry office_pdf]","attachment":"session id [offset length]"
     });
     actions
         .as_object_mut()
         .unwrap()
         .extend(files.as_object().unwrap().clone());
+    for fields in actions.as_object_mut().unwrap().values_mut() {
+        let args = fields.as_str().unwrap_or_default();
+        *fields = json!(format!("{args} [destination]").trim_start());
+    }
+    for group in [local, devices] {
+        actions
+            .as_object_mut()
+            .unwrap()
+            .extend(group.as_object().unwrap().clone());
+    }
     #[cfg(windows)]
     {
         actions["check_wsl"] = json!("");
@@ -397,7 +410,7 @@ impl Actions {
             }
             #[cfg(windows)]
             Some("check_wsl") => return crate::platform::check_wsl().await,
-            Some("actions") => return Ok(manifest()),
+            Some("actions") => return Ok(manifest().clone()),
             Some("about") => {
                 let network = match self.route {
                     _ if matches!(&self.service,Some(service) if service.joined().await) => {

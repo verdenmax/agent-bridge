@@ -360,6 +360,10 @@ impl Gateway {
             if write { "RECEIPT_WITHHELD" } else { "DENIED" }
         );
         let mut data = result?;
+        // A worker lease never controls the phone's gateway offline cache.
+        if let Some(view) = data.as_object_mut() {
+            view.remove("event_cache");
+        }
         if let Some(policy) = data.get_mut("file_policy").and_then(Value::as_object_mut) {
             policy.remove("reveal");
         }

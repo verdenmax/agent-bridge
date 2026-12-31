@@ -263,11 +263,7 @@ function bindDevice(destination,preferred,list){
       const data=await native({action:"rpc",target,body:execution.route(body)});
       if(client===agentClient&&body.op==="catalog")execution.update(data.destinations);
       return data;
-    }catch(e){
-      if(client===agentClient&&e.message==="DESTINATION_REQUIRED"&&["list","catalog"].includes(body.op))execution.required();
-      throw e;
-    }
-    finally{if(agentClient!==client)throw Error("STALE_BINDING");}
+    }finally{if(agentClient!==client)throw Error("STALE_BINDING");}
   }):null;
   agentClient=client;
 }
@@ -946,8 +942,9 @@ const taskReplies=(()=>{
     if(prior||!found)save();
   }
   function forget(id){
-    unsaved.delete(storageKey(id));
-    try{localStorage.removeItem(storageKey(id));}catch{}
+    const base=storageKey(id),belongs=k=>k===base||k.startsWith(base+"@");
+    for(const k of unsaved.keys())if(belongs(k))unsaved.delete(k);
+    try{for(const k of Object.keys(localStorage))if(belongs(k))localStorage.removeItem(k);}catch{}
   }
   const unread=key=>entries.get(key)?.read===false;
   function repaint(){
@@ -3514,7 +3511,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
   }catch(e){
     if(stale())return;
     if(pages.resuming&&!connectionInterrupted(e))resetPages();
-    const denied=mobile&&e.message==="DENIED";
+    const denied=mobile&&["DENIED","DESTINATION_REQUIRED"].includes(e.message);
     // A second scope change waits for the next poll with writes paused.
     // It does not establish a network failure.
     const pending=denied||e.message==="STALE_GRANT";
@@ -6657,6 +6654,8 @@ async function recheckGrant(){
       // A second grant edit can invalidate even this read at the host's
       // final revision check. Confirm only membership, never replay a write.
       if(!attempt&&e.message==="DENIED")continue;
+      if((e.message==="DESTINATION_REQUIRED"||e.message==="DENIED"&&execution.remote())&&await execution.recover())return;
+      if(id!==cycle||client!==agentClient)return;
       if(e.message==="DENIED"&&!execution.remote())historyCache.erase(target.to.id).catch(()=>{});
       try{computers.suspended(connectionInterrupted(e));}
       finally{

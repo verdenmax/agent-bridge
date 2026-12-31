@@ -100,6 +100,13 @@ async def journey(link, root, lab):
         await app.locator(".executionChoice").filter(has_text="Linux").click()
         await app.wait_for_function("(p)=>online && catalog?.project===p",arg=str(root/"lab"))
         await phone.call("list",destination=lab)
+        # The gateway is still paired if only its selected SSH device is revoked.
+        await pc.locator(".grantRow").filter(has_text=this_phone).get_by_text("更改设备范围",exact=True).click()
+        await pc.locator("#destination1").uncheck()
+        await pc.get_by_text("保存设备范围",exact=True).click()
+        await expect(pc.locator("#dialogTitle")).to_have_text("已配对设备")
+        await app.wait_for_function("(p)=>online && catalog?.project===p",arg=str(root))
+        await phone.call("list","DENIED",destination=lab)
         await app.evaluate("landing()")
         await app.wait_for_function("()=>pending.size === 0")
         print("PASS SSH03",flush=True)
@@ -136,6 +143,8 @@ async def exercise(b, link):
         await owner("device_access", "STALE_GRANT", **args)
 
     try:
+        manifest = await owner("actions")
+        assert "[destination]" in manifest["send"] and "[destination]" not in manifest["revoke"]
         local, _ = await pair(None)
         assert await owner("ssh_hosts") == ["lab", "other"]
         await owner("ssh_add", "SSH_HOST", host="-invalid")
@@ -164,6 +173,7 @@ async def exercise(b, link):
             assert db.execute("SELECT session,workspace,scope_root FROM grants WHERE peer=?", (peer,)).fetchone()==("", "ssh-only", "")
         finally:
             db.close()
+        assert "event_cache" not in scope
         assert not scope["write"] and scope["machine"] and scope["project"] == str(root / "lab")
         await phone.call("create", "DENIED", id="empty", destination=lab)
         # A long poll cannot block a concurrent send, and a repeated ID
