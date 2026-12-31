@@ -197,10 +197,17 @@ const messageFiles=(()=>{
     return b;
   }
   // External Markdown links stay web links and never enter the project file resolver.
+  function externalTarget(raw){
+    let url=raw.replace(/[.,，。；：、!?！？]+$/u,"");
+    for(const [close,open] of [[")","("],["]","["],["}","{"]])
+      while(url.endsWith(close)&&[...url].filter(c=>c===close).length>[...url].filter(c=>c===open).length)
+        url=url.slice(0,-1);
+    return url;
+  }
   function externalLink(raw,label){
     let url;
     try{
-      const parsed=new URL(raw);
+      const parsed=new URL(externalTarget(raw));
       if(!["http:","https:"].includes(parsed.protocol)||!parsed.host||parsed.username||parsed.password)return;
       url=parsed.href;
     }catch{return;}
@@ -220,7 +227,7 @@ const messageFiles=(()=>{
   const relative=String.raw`[${word}-]+[\\/](?:[${word}@./\\-]|${segment})+`;
   const local=localScheme.source.slice(1)+String.raw`/(?:[a-z]:/)?[${word}@./-]+`;
   const standalone=String.raw`(?:${local}|${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
-  const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|(\b[a-z][\w+.-]*://[^\s<>()]+)`,"giu");
+  const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|(\b[a-z][\w+.-]*://\S+)`,"giu");
   const documentName=/\.(?:md|mdown|markdown|mkd|txt|[ct]sv|jsonl?|docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|zstd|tzst|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
   // Inline code may contain an entire command or a glob. Offer ambiguous
   // paths with spaces through explicit ./ paths or Markdown destinations.
@@ -307,8 +314,10 @@ const messageFiles=(()=>{
       if(!s.includes(".")||!/[\\/]/.test(s)){if(s)node.append(s);return;}
       let pos=0;
       for(const match of s.matchAll(paths)){
-        if(match[2]){
-          const raw=match[2].replace(/[.,，。；：、!?！？]+$/,"");
+        // The locator keeps its line number in a capture, so the URL branch
+        // is group 3. Do not mistake `:7` in a local path for an URL.
+        if(match[3]){
+          const raw=externalTarget(match[3]);
           const a=externalLink(raw,raw);
           if(!a)continue;
           node.append(s.slice(pos,match.index),a);
