@@ -7017,7 +7017,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # browser is focused on the history row. Refresh once so the
             # Bridge binding is visible before opening its command menu.
             await pc.evaluate("void refresh({afterMutation:true})")
-            await pc.wait_for_function("()=>!refreshing")
             await expect(pc.locator("#roster .entry")).to_contain_text("Bridge")
             if select_binding:
                 await pc.locator("#roster .entry").click()
