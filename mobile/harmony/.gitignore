@@ -1,0 +1,13 @@
+/.hvigor/
+/local.properties
+/signing/
+*.p12
+*.cer
+*.p7b
+*.hap
+oh_modules/
+oh-package-lock.json5
+entry/build/
+build/
+entry/libs/
+entry/src/main/resources/rawfile/

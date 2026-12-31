@@ -57,7 +57,19 @@ function icon(name) {
 for (const n of document.querySelectorAll("[data-icon]")) n.prepend(icon(n.dataset.icon));
 for (const n of document.querySelectorAll(".brand")) n.append($("brand").content.cloneNode(true),"Agent Bridge");
 const ios = window.webkit?.messageHandlers?.bridge;
-const mobile = Boolean(window.BridgeNative || ios);
+// ArkWeb has a distinct transport. Only advertise implemented OS actions.
+// The host still verifies every RPC and file grant.
+const harmony=window.HarmonyBridge;
+const mobile=Boolean(window.BridgeNative||ios||harmony);
+const handset=Object.freeze({
+  alerts:!!window.BridgeNative&&!ios,
+  apk:!!window.BridgeNative&&!ios,
+  speech:!harmony,
+  permissionPage:!harmony,
+  fileShare:!harmony,
+  imageCopy:!harmony,
+  richShare:!harmony
+});
 document.body.classList.toggle("mobile",mobile);
 // Keep the first phone status cheap to paint even with software rendering.
 // The pairing screen already has its own artwork.
@@ -232,7 +244,8 @@ function native(req,signal){
       reject(Error(absent?"APP_UNSUPPORTED":result.error));
     });
     try{
-      if(ios)ios.postMessage(message);
+      if(harmony)harmony.post(message);
+      else if(ios)ios.postMessage(message);
       else window.BridgeNative.post(message);
     }catch{window.bridgeResult(id,{ok:false,error});}
   });
@@ -5162,7 +5175,7 @@ if(mobile){
 window.bridgeNotice=async()=>{
   // Pairing binds a transport before the grant exists. enter() drains the
   // inbox once the computer approves and the phone saves that grant.
-  if(execution.remote()||!window.BridgeNative||!target||$("shell").hidden)return;
+  if(execution.remote()||!handset.alerts||!target||$("shell").hidden)return;
   const intent=noticeIntent={};
   noticeSession=null;
   try{

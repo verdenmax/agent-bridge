@@ -29,13 +29,16 @@ const messageActions=(()=>{
       if(!live(more))return;
       // Keep this menu and its editor/share preview on one explicit snapshot.
       const text=readText(),waiting=mobile&&phone.recording();
-      const refresh=pickers.actions(more,[[
+      const entries=[
         ["copy",truncated?"复制可见部分":"复制",async()=>{await copyText(text,footer);if(live(more)&&!$("modal").open)flash("已复制",footer);}],
         ["select","选择文本",()=>edit(text,savedUntil)],
+      ];
+      if(handset.speech)entries.push(
         ()=>reading?.source===more?["stop","停止朗读",stop]:
-          mobile&&phone.recording()?["speaker","朗读（转写中）",null]:["speaker","朗读",()=>speak(more,text)],
-        ["share","分享",()=>share(text,truncated,savedUntil),"›"]
-      ]],()=>live(more),"消息操作",null,at);
+          mobile&&phone.recording()?["speaker","朗读（转写中）",null]:["speaker","朗读",()=>speak(more,text)]);
+      if(handset.richShare||fitsBytes(json({action:"shareMessage",format:"text",text}),plainLimit))
+        entries.push(["share","分享",()=>share(text,truncated,savedUntil),"›"]);
+      const refresh=pickers.actions(more,[entries],()=>live(more),"消息操作",null,at);
       if(reading?.source===more)reading.refresh=refresh;
       if(waiting)phone.afterDictation(refresh);
     }
@@ -179,8 +182,11 @@ const messageActions=(()=>{
     if(webShare&&navigator.canShare){
       try{webShare=navigator.canShare({text});}catch{webShare=false;}
     }
-    const formats=pdfOnly?[]:[["text",mobile||webShare?"分享文本":"复制文本"],["image",mobile?"分享图片":"保存图片"]];
-    formats.push(["pdf",mobile?"分享 PDF":"打印或另存为 PDF"]);
+    const formats=pdfOnly?[]:[["text",mobile||webShare?"分享文本":"复制文本"]];
+    if(handset.richShare){
+      if(!pdfOnly)formats.push(["image",mobile?"分享图片":"保存图片"]);
+      formats.push(["pdf",mobile?"分享 PDF":"打印或另存为 PDF"]);
+    }
     for(const [format,label] of formats){
       const action=button(label,"border wide",async()=>{
         if(!inDialog(choices)||choices.hasAttribute("aria-disabled"))return;

@@ -1242,7 +1242,7 @@ const messageFiles=(()=>{
       if(canReveal(f))items.push(["folder",revealLabel,()=>reveal(f,available,row.closest("dialog")||document.body)]);
       if(!limited&&!catalog.file_policy?.preview_only){
         items.push(["download",filePreview.saveLabel(),()=>open(f,"save")]);
-        if(mobile)items.push(["share","分享文件",()=>open(f,"share")]);
+        if(mobile&&handset.fileShare)items.push(["share","分享文件",()=>open(f,"share")]);
       }
       const valid=()=>{
         if(!available()||limited!==limitedFile()||reference&&!permitted())return false;
@@ -1633,7 +1633,7 @@ const messageFiles=(()=>{
         }[type(f)]:stream?null:mime;
         const webCopy=data=>new File([data],downloadName(f.name),{type:originalType||"application/octet-stream"});
         let webFile=!mobile&&navigator.canShare&&blob&&webCopy(blob);
-        if(canExport&&(mobile||navigator.canShare?.({files:[webFile||webCopy(new Blob())]}))){
+        if(canExport&&handset.fileShare&&(mobile||navigator.canShare?.({files:[webFile||webCopy(new Blob())]}))){
           // Native Web Share requires a fresh gesture after fetching an archive.
           const prepare=!mobile&&!webFile;
           share=exportButton("share",prepare?"准备分享":"分享文件",async progress=>{

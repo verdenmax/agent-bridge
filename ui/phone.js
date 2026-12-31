@@ -29,6 +29,7 @@ const phone=(()=>{
   }
   let dictation=null;
   function sync(available,locked){
+    available=available&&handset.speech;
     // A local transcript has the same lifetime as the editable text.
     const editable=!$("text").disabled;
     $("mic").hidden=!available;
@@ -557,7 +558,7 @@ const phone=(()=>{
     async function read(){
       const tag=nextTag(await native({action:"releases"}),version);
       // A manifest failure must not throw away an already validated tag.
-      try{return {tag,asset:ios?null:await native({action:"checkAsset",tag:tag||version})};}
+      try{return {tag,asset:!handset.apk?null:await native({action:"checkAsset",tag:tag||version})};}
       catch(error){return {tag,error};}
     }
     const promise=read().finally(()=>{
@@ -624,7 +625,10 @@ const phone=(()=>{
           if(tag){link.url=releases+"/tag/"+tag;prefix=tag+" · ";}
           if(error)throw error;
           if(!tag){status.textContent="没有发现更新的版本。";return;}
-          if(ios){status.textContent="发现 "+tag+"。iPhone 需通过原签名分发渠道安装，请查看发布说明。";return;}
+          if(!handset.apk){
+            status.textContent="发现 "+tag+"。"+(ios?"iPhone":"鸿蒙应用")+"需通过原签名分发渠道安装，请查看发布说明。";
+            return;
+          }
           if(!asset){status.textContent=tag+" 暂未提供适合此安装渠道的 APK。";return;}
           if(asset==="verified")return ready(tag);
           available(tag,asset.partial);
@@ -875,7 +879,7 @@ const phone=(()=>{
         settingGroup("设备与连接",computers.shortcut(),...(execution.remote()||execution.rows().length>1?[execution.settings(settings)]:[]),settingRow("连接详情","globe",()=>settings(null,true),route)),
         settingGroup("任务与提醒",options,quotaDisplay.row(settings),...(execution.remote()?[]:[offline])),
         fileDisplay.options(),
-        settingGroup("应用",settingRow("系统权限","shield",permissions),
+        settingGroup("应用",...(handset.permissionPage?[settingRow("系统权限","shield",permissions)]:[]),
           settingRow("检查更新","refresh",()=>updates(settings),versionLabel)));
       drawerParent("#disconnect");
       historyCache.refresh();
@@ -969,7 +973,7 @@ const phone=(()=>{
     }
     if(connection&&old.v===2)offerRoute(old);
     // Stopping the local service must not wait for an unreachable computer.
-    const allowAlerts=!execution.remote()&&!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active,reportConnection):null;
+    const allowAlerts=!execution.remote()&&!connection&&handset.alerts?noticeSettings(options,old,active,reportConnection):null;
     if(!connection&&drawerVisit?.settings){
       const restore=drawerVisit.settings,body=$("dialogBody");
       delete drawerVisit.settings;

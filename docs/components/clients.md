@@ -2,7 +2,9 @@
 
 [运行架构](../architecture.md) · [授权](../security.md) · [调用契约](../protocol.md) · [准入](../testing.md)
 
-[Android 和 iOS 构建](../../mobile/README.md) · [Android 外壳](../../mobile/android/src/MainActivity.java) · [iOS 外壳](../../mobile/ios/AgentBridge.swift) · [手机与真实 CLI 准入](../../tests/phone_cli.py) · [Android 安装后同会话测试](../../tests/android_ui.py)
+[鸿蒙构建与验收](../../mobile/harmony/README.md) · [Android 和 iOS 构建](../../mobile/README.md) · [Android 外壳](../../mobile/android/src/MainActivity.java) · [iOS 外壳](../../mobile/ios/AgentBridge.swift) · [手机与真实 CLI 准入](../../tests/phone_cli.py) · [Android 安装后同会话测试](../../tests/android_ui.py)
+
+鸿蒙手机使用 Stage UIAbility 和本地 ArkWeb。系统扫码、文件选择、文本分享和应用私有密钥由 ArkTS 持有，页面只能通过 HarmonyBridge.post 请求已列出的动作。C 层异步工作队列连接同一份 Rust 手机库，RPC 保留原主机鉴权、路由和请求编号。端能力由 ui/app.js 的 handset 集中声明，新增功能时同步核对菜单和设置，不通过隐藏按钮授予权限。HM01 在 Linux 以 Node-API 装载同一份 C 入口，覆盖浏览器到主机的真实回环。设备上的系统 API 需另行验收。
 
 会话消息里的 followup 使用和阻塞式问题相同的选项控件。输入法组字期间保持原提问输入框的位置，新审批照常显示，确认候选字后再按当前状态调整提问位置。必填数组从空数组开始，可选数组保留未填写状态。最近一条可回复的提问位于输入框上方，稍后回复保留原消息卡片。「发送回答」只发已填的答案，空闲用 send，执行中按原轮次 steer，历史先恢复。沿用普通发言的回执和状态查询，不附加主草稿、文件或待选模型和权限。结果未知时锁定回答，原终端等待审批也不会解锁。重新进入同一任务后收到回执，仍按原提问标识收起已受理的卡片。拒绝后可修改，也可从原任务的「查看未发送的消息」找回回答。重答同一条提问时以新回答为准，保留其他尚未查看的消息。后续用户消息也会结束旧卡片的交互。切换设备后不转发。pending 只展示持有原请求的决定，优先于非阻塞问题。只有等待状态时提示在原终端处理，可从该处主动订阅。
 

@@ -179,6 +179,7 @@ dependencies = [
  "bridge-relay-client",
  "iroh",
  "jni 0.22.5",
+ "ring",
  "rustls-platform-verifier",
  "serde_json",
  "tokio",

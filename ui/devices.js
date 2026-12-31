@@ -566,7 +566,7 @@ const computers=(()=>{
     // An alert opens only its own active host, never a matching session on a different PC.
     if(book.active!==book.preferred){
       let notified;
-      if(window.BridgeNative){
+      if(handset.alerts){
         try{notified=await native({action:"noticeTarget",peek:true,active:book.active});}
         catch(e){if(e.message!=="APP_UNSUPPORTED")throw e;}
       }

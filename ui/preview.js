@@ -798,7 +798,7 @@ const filePreview=(()=>{
       if(!get&&document.activeElement===copyButton)$("fileClose").focus({preventScroll:true});
       // Leave a disabled icon in place when an empty view can switch to a
       // copyable one. A second tap on the toggle must not copy source code.
-      copyButton.hidden=!label;
+      copyButton.hidden=!label||image&&!handset.imageCopy;
       copyButton.disabled=!get||image&&transfer;
       copyButton.title=label||"";
       copyButton.setAttribute("aria-label",label||"复制");

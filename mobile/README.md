@@ -2,7 +2,7 @@
 
 [主机启动方式](../README.md) · [客户端架构](../docs/components/clients.md) · [权限边界](../docs/security.md) · [构建工作流](../.github/workflows/mobile.yml)
 
-手机与主机通过 Rust Iroh 直接通信。Android WebView 和 iOS WKWebView 加载随包发布的 [界面](../ui/index.html)。电脑的 HTTP 地址只用于本机管理，请勿将其发给手机。界面不加载远端网页或脚本，扫码只读取配对 JSON。关闭手机界面不关闭电脑上的 CLI。
+手机与主机通过 Rust Iroh 直接通信。Android WebView、[鸿蒙 ArkWeb](harmony/README.md) 和 iOS WKWebView 加载随包发布的 [界面](../ui/index.html)。电脑的 HTTP 地址只用于本机管理，请勿将其发给手机。界面不加载远端网页或脚本，扫码只读取配对 JSON。关闭手机界面不关闭电脑上的 CLI。
 
 ## 配对和连接
 

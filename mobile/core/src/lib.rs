@@ -1,5 +1,5 @@
 //! Guide: docs/components/clients.md
-//! Same transport for Android, iOS and the Linux integration runner.
+//! Same transport for Android, iOS, HarmonyOS and the Linux integration runner.
 //! The OS shell supplies its own private key bytes, never web content.
 use anyhow::{Context, Result, ensure};
 use iroh::{Endpoint, EndpointAddr, SecretKey, TransportAddr, endpoint::presets};
@@ -13,6 +13,8 @@ use std::{
 use tokio::{runtime::Runtime, sync::Mutex, time::timeout};
 
 const ALPN: &[u8] = b"agent-bridge/1";
+#[cfg(feature = "harmony")]
+mod harmony;
 mod routes;
 static RT: OnceLock<Runtime> = OnceLock::new();
 static ENDPOINT: Mutex<Option<(bool, Endpoint)>> = Mutex::const_new(None);
