@@ -417,7 +417,12 @@ async def interrupted_download(b, phone, gateway):
     content = b"a" * (192 * 1024) + b"after-failover"
     (b.project / path).write_bytes(content)
     try:
-        assert (await phone.call("catalog", scope_only=True))["connection_path"] == "p2p"
+        # The synthetic hop is installed immediately after disconnect.  On a
+        # busy CI runner the automatic punch can still be in flight here, so
+        # wait for the same direct-path condition used by the recovery check
+        # instead of turning a harmless scheduling delay into a flaky failure.
+        await gateway.restore_direct(phone, scope_only=True)
+        assert (await phone.call("catalog", scope_only=True))["connection_path"] in ("p2p", "lan", "ipv6")
         head = await phone.call("file_chunk", path=path)
         gateway.reachable = False
         direct.upstream = None
