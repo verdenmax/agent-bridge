@@ -12148,10 +12148,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
     print("PASS UI02 UI03 UI04 UI05 UI06 UI07 UI08 UI09 UI10 UI11 UI12 UI13 UI14 UI15 UI16 UI17 UI18 UI19 UI20 UI21 UI22 UI23 UI24 UI25")
 
 
-async def independent_screens():
+async def isolated_screens(mode):
     # Each app owns the native library's process-wide disconnect signal.
     # A separate browser context alone would still cancel the other phone.
-    child=await asyncio.create_subprocess_exec(sys.executable,"-B",__file__,"--independent",
+    child=await asyncio.create_subprocess_exec(sys.executable,"-B",__file__,"--"+mode,
         stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
     try:
         output,_=await child.communicate()
@@ -12161,9 +12161,9 @@ async def independent_screens():
             # Emit a compact child tail so the actual assertion survives the
             # public annotation instead of leaving only this wrapper error.
             child_tail=output.decode(errors="replace").splitlines()[-10:]
-            print("INDEPENDENT_SCREENS_CHILD_TAIL",file=sys.stderr)
+            print("ISOLATED_SCREENS_CHILD_TAIL "+mode,file=sys.stderr)
             print("\n".join(child_tail),file=sys.stderr)
-        assert status==0,f"independent screens exited with {status}"
+        assert status==0,f"{mode} screens exited with {status}"
     finally:
         if child.returncode is None:
             try:child.terminate()
@@ -12181,12 +12181,15 @@ async def check_screens():
             await main(preview_screens)
             await main(offline_history)
             return
+        if sys.argv[1:]==["--screens"]:
+            await main(screens)
+            return
         # The two journeys already use separate processes, phones and browser
         # contexts. Run them in sequence so two Chromium instances do not
         # compete for the CI runner's shared memory and close each other's
         # pages under load.
-        await independent_screens()
-        await main(screens)
+        await isolated_screens("independent")
+        await isolated_screens("screens")
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
     # UI26 covers both the paired transfer and the file format samples.
