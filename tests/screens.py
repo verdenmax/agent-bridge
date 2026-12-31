@@ -6217,6 +6217,19 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
         await expect(pc.locator("#pair")).to_be_enabled()
         await pc.unroute("**/rpc",late_roster)
         assert await pc.evaluate("!location.hash")
+        # Exercise the diff preview while the renderer is still fresh. The
+        # remainder of this journey deliberately builds a large roster and
+        # many attachment cards, so this pure rendering contract stays
+        # independent of accumulated renderer memory.
+        assert await pc.evaluate("""()=>{
+          const e={kind:"tool",id:"edit",name:"fileChange",status:"done",
+            input:JSON.stringify({changes:[{kind:{type:"add"},path:"docs/protocol.md",
+              diff:"+## 新增\\n+内容\\n"}]})};
+          const view=describeTool(e),box=document.createElement("div");
+          box.append(...toolPreview(e,view));
+          return [view.title,box.querySelectorAll(".patchPart").length,
+            box.querySelector(".patchPart").textContent.includes("+## 新增")];
+        }""")==["文件修改",1,True]
         await pc.evaluate("""() => {
             const root=document.createElement('div');
             renderResponse(root, '## Check\\n- **Done**\\n|A|B|\\n|---|---|\\n|one|two|\\n<img src=x>');
@@ -9769,15 +9782,6 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             }""")==[
               ["PlugHelm","https://github.com/test/plughelm/commit/1234","_blank"],
               ["https://github.com/test/other","https://github.com/test/other","_blank"]]
-            assert await page.evaluate("""()=>{
-              const e={kind:"tool",id:"edit",name:"fileChange",status:"done",
-                input:JSON.stringify({changes:[{kind:{type:"add"},path:"docs/protocol.md",
-                  diff:"+## 新增\n+内容\n"}]})};
-              const view=describeTool(e),box=document.createElement("div");
-              box.append(...toolPreview(e,view));
-              return [view.title,box.querySelectorAll(".patchPart").length,
-                box.querySelector(".patchPart").textContent.includes("+## 新增")];
-            }""")==["文件修改",1,True]
             # Literal half-open intervals and a link still streaming must not swallow adjacent cells.
             assert await page.evaluate("""()=>tableCells("| [09:00, 10:00) | [说明](src/ | 甲 |")""")==[
                 "[09:00, 10:00)","[说明](src/","甲"]
