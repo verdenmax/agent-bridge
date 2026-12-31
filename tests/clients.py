@@ -439,6 +439,11 @@ async def interrupted_download(b, phone, gateway):
         # fallback path from being established, which is a different failure
         # mode from a direct transport loss.
         direct.upstream = None
+        # Drop the stale QUIC endpoint as well. This makes the next read use
+        # the same automatic reconnect path as a phone waking after a real
+        # network loss, instead of allowing buffered bytes on the old socket
+        # to hide the route transition.
+        await asyncio.to_thread(phone.native, dict(action="disconnect"))
         tail = await phone.call("file_chunk", path=path, offset=head["next"], version=head["version"])
         assert base64.b64decode(head["data"]) + base64.b64decode(tail["data"]) == content
         await gateway.wait_path(phone, "forward", scope_only=True)
