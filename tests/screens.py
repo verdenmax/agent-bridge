@@ -6039,7 +6039,7 @@ async def paired_views():
             # memory mount. Keep Chromium on the software path so the long
             # browser journey does not lose its renderer midway through the
             # file-preview checks.
-            args=["--disable-dev-shm-usage", "--disable-gpu"],
+            args=["--disable-dev-shm-usage", "--disable-gpu", "--renderer-process-limit=2"],
             executable_path=shutil.which("chromium") or shutil.which("google-chrome"))
         async def view(w,h,*,touch=False):
             page = await browser.new_page(viewport={"width":w,"height":h},has_touch=touch)
