@@ -396,6 +396,14 @@ class Gateway(Forward):
             while (await phone.call("catalog", **fields))["connection_path"] not in ("p2p", "lan", "ipv6"):
                 await asyncio.sleep(.2)
 
+    async def wait_path(self, phone, expected, **fields):
+        # Route changes are reported after the failed transfer has been
+        # replayed. Poll the catalog instead of asserting on the first frame
+        # while the mobile transport is still switching paths.
+        async with asyncio.timeout(32):
+            while (await phone.call("catalog", **fields))["connection_path"] != expected:
+                await asyncio.sleep(.2)
+
     def datagram_received(self, data, address):
         if len(data) == 36 and data[:4] in (b"ABQ2", b"ABR2", b"ABH2"):
             if self.reachable:
@@ -428,7 +436,7 @@ async def interrupted_download(b, phone, gateway):
         direct.upstream = None
         tail = await phone.call("file_chunk", path=path, offset=head["next"], version=head["version"])
         assert base64.b64decode(head["data"]) + base64.b64decode(tail["data"]) == content
-        assert (await phone.call("catalog", scope_only=True))["connection_path"] == "forward"
+        await gateway.wait_path(phone, "forward", scope_only=True)
     finally:
         gateway.desktop.destination = gateway.upstream
         hop.close()
