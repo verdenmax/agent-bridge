@@ -12159,9 +12159,12 @@ async def check_screens():
             await main(preview_screens)
             await main(offline_history)
             return
-        async with asyncio.TaskGroup() as runs:
-            runs.create_task(independent_screens())
-            runs.create_task(main(screens))
+        # The two journeys already use separate processes, phones and browser
+        # contexts. Run them in sequence so two Chromium instances do not
+        # compete for the CI runner's shared memory and close each other's
+        # pages under load.
+        await independent_screens()
+        await main(screens)
     finally:
         loop.remove_signal_handler(signal.SIGTERM)
     # UI26 covers both the paired transfer and the file format samples.
