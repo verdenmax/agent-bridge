@@ -987,6 +987,13 @@ async def check_running_order(page):
              !button.querySelector(".taskSpinner")||!code||code.scrollWidth>code.clientWidth||
              clock.getBoundingClientRect().top>=line.getBoundingClientRect().bottom-1||
              Math.abs(height(row.session)-expected)>1)throw Error("ambiguous running task: "+access);
+          // Reproduce compact fallback glyphs even with a full CJK font.
+          // A shorter origin must leave at least as much room for the code.
+          const origin=line.querySelector(".taskOrigin");
+          origin.style.fontSize=".5em";
+          if(code.scrollWidth>code.clientWidth||code.getBoundingClientRect().right>line.getBoundingClientRect().right+1)
+            throw Error("running code clipped with compact origin: "+code.scrollWidth+"/"+code.clientWidth);
+          origin.style.removeProperty("font-size");
         }
         panel.observed=()=>[];
         draw(original,branch);

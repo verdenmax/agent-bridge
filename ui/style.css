@@ -528,9 +528,9 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .entry .taskPlace.splitTitle{display:grid;grid-template-columns:auto minmax(min(100%,2em),auto)}
 .entry .taskWhen,.entry .taskCode{flex:none}
 /* A single copyable code, with the distinguishing suffix visible. */
-.entry .taskCode{max-width:calc(100% - 22px);margin-left:6px;direction:rtl}
+.entry .taskCode{--code-gap:6px;max-width:calc(100% - 16px - var(--code-gap));margin-left:var(--code-gap);direction:rtl}
 .entry .taskCode bdi{direction:ltr}
-.entry .taskSummary:has(.taskCode) .taskPlace:not(:empty){min-width:16px}
+.entry .taskSummary .taskPlace:not(:empty){min-width:16px}
 .entry .taskPlace:not(:empty)+.taskInfo:not(:empty)::before{content:"·";font-family:system-ui;margin-inline:.35em}
 /* Keep the directory and creation hint together. A long folder may shrink
    before the date. Only the optional update clock can wrap out of view. */
@@ -566,14 +566,16 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
    and omit the shared timestamp when the line is short. */
 @container (10em < width <= 26em){
   .entry .hasOrigin .taskSummary:has(.taskCode) .taskInfo{flex-shrink:0}
-  .entry .hasOrigin .taskCode{max-width:calc(100% - 22px - 4.5em)}
+  /* The flex summary can shrink to its text. Reserve the folder and
+     origin against the whole subtitle, including with narrow fallbacks. */
+  .entry .hasOrigin .taskCode{max-width:calc(100cqi - 16px - var(--code-gap) - 4.5em)}
   .entry .taskSummary:has(.taskCode) .taskOrigin{display:inline}
   .entry .taskSummary:has(.taskCode) :is(.taskOrigin span,.taskBrief,.taskDetail){display:none}
 }
 @container (max-width:10em){
   /* Leave 16px for the folder. The fallback code must fit even when
      the system font has unusually wide digits or a wide # sign. */
-  .entry .taskCode{margin-left:2px;max-width:calc(100% - 18px);font-family:ui-monospace,Consolas,"Liberation Mono",monospace;font-size:.92em;letter-spacing:-.04em}
+  .entry .taskCode{--code-gap:2px;font-family:ui-monospace,Consolas,"Liberation Mono",monospace;font-size:.92em;letter-spacing:-.04em}
   .entry .taskSummary:has(.taskCode) .taskInfo{display:none}
 }
 .historyPanel .log{gap:9px;padding:9px 8px;margin:0;border-radius:12px;align-items:center}
@@ -1073,7 +1075,7 @@ body:not(.mobile) #agents[open]{
 .entry .taskAccess{font-size:12px;font-weight:400;white-space:nowrap;color:var(--muted)}
 /* The code already distinguishes rows of the same kind and minute. */
 @container (max-width:15.25em){
-  .entry:has(.taskAccess) .hasOrigin .taskCode{max-width:calc(100% - 22px)}
+  .entry:has(.taskAccess) .hasOrigin .taskCode{max-width:calc(100cqi - 16px - var(--code-gap))}
   .entry:has(.taskAccess) .taskSummary:has(.taskCode) .taskInfo{
     position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)
   }
