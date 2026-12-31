@@ -9967,7 +9967,10 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             await pc.wait_for_function("()=>online&&!refreshing&&!!snapshot",timeout=6000)
         finally:
             release_list.set()
-            await previous
+            try:
+                await asyncio.wait_for(previous,20)
+            except asyncio.TimeoutError:
+                previous.cancel()
             # Hiding the page can settle the original JS calls before the
             # intercepted requests have been aborted. Removing the last
             # handler early lets Chromium handle those requests a second time.
