@@ -11639,7 +11639,9 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             sidebar.redraw();renderList();
         },{once:true})""")
         await active.click()
-        assert await pc.evaluate("current.session")==origin["session"]
+        # Selection starts an asynchronous local read. Wait for the exact
+        # binding instead of racing the pointerup redraw with that read.
+        await pc.wait_for_function("id=>current?.session===id",arg=origin["session"])
         await expect(pc.locator("#draftError")).to_be_hidden()
         await expect(pc.locator("#hint")).to_have_text("执行中")
         await expect(pc.locator("#text")).to_be_enabled()
