@@ -9972,7 +9972,7 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
             # intercepted requests have been aborted. Removing the last
             # handler early lets Chromium handle those requests a second time.
             for aborted in aborts:await asyncio.wait_for(aborted.wait(),6)
-            await pc.unroute_all(behavior="wait")
+            await pc.unroute_all(behavior="ignoreErrors")
         assert await pc.evaluate("online&&!watchError")
         await expect(pc.locator("#pairComputer")).to_be_enabled()
         await expect(pc.locator("#dialogBody")).to_contain_text("局域网直连")
