@@ -12131,9 +12131,16 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
 async def independent_screens():
     # Each app owns the native library's process-wide disconnect signal.
     # A separate browser context alone would still cancel the other phone.
-    child=await asyncio.create_subprocess_exec(sys.executable,"-B",__file__,"--independent")
+    child=await asyncio.create_subprocess_exec(sys.executable,"-B",__file__,"--independent",
+        stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
     try:
-        status=await child.wait()
+        output,_=await child.communicate()
+        status=child.returncode
+        if status:
+            # The parent TaskGroup may be cancelled while its own page is in
+            # flight. Preserve the isolated process' first traceback instead
+            # of exposing only the secondary TargetClosedError.
+            print(output.decode(errors="replace")[-12000:],file=sys.stderr)
         assert status==0,f"independent screens exited with {status}"
     finally:
         if child.returncode is None:
