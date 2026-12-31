@@ -12156,13 +12156,20 @@ async def isolated_screens(mode):
     try:
         output,_=await child.communicate()
         status=child.returncode
+        child_lines=output.decode(errors="replace").splitlines()
         if status:
             # ci/admission.py keeps only the final lines of a failed suite.
             # Emit a compact child tail so the actual assertion survives the
             # public annotation instead of leaving only this wrapper error.
-            child_tail=output.decode(errors="replace").splitlines()[-10:]
+            child_tail=child_lines[-10:]
             print("ISOLATED_SCREENS_CHILD_TAIL "+mode,file=sys.stderr)
             print("\n".join(child_tail),file=sys.stderr)
+        else:
+            # ci/admission.py validates the complete coverage set from the
+            # parent stdout. Preserve the child suite's PASS identifiers while
+            # keeping ordinary browser output private to the isolated process.
+            for line in child_lines:
+                if line.startswith("PASS "):print(line)
         assert status==0,f"{mode} screens exited with {status}"
     finally:
         if child.returncode is None:
