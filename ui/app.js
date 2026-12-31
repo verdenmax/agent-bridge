@@ -68,7 +68,18 @@ let roster=[], lastList="", refreshing=false, pairGeneration=0, closing=null, si
 const pending=new Map(), drafts=new Map(), attempts=new Map(), previews=new Map(), busy=new Set();
 const unconfirmed=new Set();
 const names = {claude:"Claude Code",codex:"Codex",antigravity:"Antigravity"};
-const errors={STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_CONNECT:"无法建立可信的中继连接，请检查网络并从电脑重新扫码",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，请尝试同一 Wi-Fi 或更换网络",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
+const errors={
+  SSH_HOST:"请输入 SSH 别名或 user@host，端口应为 1–65535",SSH_CLIENT:"请在本机安装 OpenSSH 客户端和 scp",
+  SSH_AUTH:"SSH 登录失败，请先用密钥或 SSH 代理配置免交互登录。",SSH_TRUST:"主机身份尚未验证或已改变，请先在终端核对 SSH 指纹。",
+  SSH_TIMEOUT:"SSH 连接超时，请检查网络后重试。",SSH_PLATFORM:"仅支持 Linux x64、ARM64 和 Windows x64。请检查远端系统及 PowerShell。",
+  SSH_CONNECT:"SSH 连接失败，请检查主机、端口及 SSH 配置。",SSH_UNREACHABLE:"无法连接 SSH 主机，请检查地址和网络。",
+  SSH_COPY:"传输失败，请确认两端支持 scp 和 SFTP。",SSH_INSTALL:"无法在远端安装或校验程序，请检查用户目录权限和可用空间。",
+  SSH_PACKAGE:"未找到匹配的远端程序。请检查 GitHub 连接，或在本机配置 BRIDGE_WORKER_DIR。",SSH_UPDATE:"远端程序版本不匹配，请在执行设备中重新连接。",
+  SSH_WORKER:"远端程序启动失败，请检查远端系统及正在运行的 Bridge 版本。",SSH_PAUSED:"SSH 已断开，请在电脑的执行设备中重新连接。",
+  SSH_REMOVED:"此设备已移除，请在设置中切换执行设备。",SSH_SELF:"此连接指向本机，已取消添加。",SSH_DUPLICATE:"此设备已添加，请从设备列表选择。",
+  SSH_PROTOCOL:"SSH 返回格式异常，请检查远端登录脚本。",SSH_IDENTITY:"远端身份发生变化，已停止连接。请在电脑核对设备后重新添加。",
+  SSH_BUSY:"设备连接正忙，请稍后重试。",SSH_LIMIT:"最多可添加 32 台 SSH 设备。",DESTINATION_REQUIRED:"请在设置中选择获授权的执行设备。",
+  STALE_ADMIN:"管理服务已变化，本次未操作。请重新打开「网络与中继」核对。",BAD_INVITE:"邀请无效、已兑换或已过期",DEVICE_LIMIT:"中继设备名额已满，请先在电脑上移除旧手机",ALREADY_JOINED:"此设备已加入其他成员，请先解除原绑定",RELAY_CONNECT:"无法建立可信的中继连接，请检查网络并从电脑重新扫码",RELAY_OFFLINE:"中继未响应或身份校验失败，请检查邀请来源和网络",RELAY_UNAVAILABLE:"中继暂不可用，请检查是否已暂停、过期或额度不足。",REQUIRES_DIRECT:"请在直连模式下配置自建中继",DIRECT_FAILED:"未能建立 P2P 直连，请尝试同一 Wi-Fi 或更换网络",DENIED:"没有权限，或电脑已撤销授权",OFFLINE:"暂时连不上电脑",STALE_BINDING:"原会话已结束，请重新选择",EXPIRED:"二维码已失效，请在电脑上重新生成",CLAIMED:"二维码已被使用，请重新生成",BAD_TICKET:"无法识别配对信息",MISMATCH:"设备或会话不匹配",BAD_FRAME:"内容过长或格式无效",BAD_INPUT:"请检查消息长度与内容",BUSY:"当前会话正在处理请求",STALE_TURN:"这一轮已结束，请检查最新状态",NOT_FOUND:"未查到该命令，请先核对原终端",READ_ONLY:"当前仅允许查看",NETWORK_DISABLED:"请用 --network direct 或 relay 启动服务",AUTH_REQUIRED:"请先在电脑上登录 Antigravity",NO_HISTORY:"正在等待第一条消息",CAMERA:"无法访问相机，请允许相机权限或粘贴配对信息。",CANCELLED:"已取消",PEER_REFUSED:"Claude Code 拒绝接收协作消息"};
 Object.assign(errors,{NOTIFICATIONS:"请在 Android 系统设置中允许 Agent Bridge 发送通知",STALE_REQUEST:"此请求已处理或已失效",BAD_DECISION:"请检查每个问题的答案",BAD_MODEL:"该引擎当前没有这个模型，请重新选择",BAD_EFFORT:"该模型不支持此推理强度",HARNESS_UNAVAILABLE:"电脑未找到可启动的 CLI。请检查安装位置，安装后点「重新检测」。",
   HARNESS_DENIED:"系统拒绝启动引擎，请检查程序权限和系统安全策略。",
   HARNESS_START_FAILED:"无法启动引擎，请检查可执行文件、系统架构和运行环境。",
@@ -230,7 +241,7 @@ window.bridgeResult=(id,result)=>{pending.get(id)?.(result);pending.delete(id);}
 let auth;
 const consoleHelp="请重新打开电脑终端打印的完整控制台链接";
 let agentClient=mobile?null:createAgentClient(async (body,signal)=>{
-  const res=await fetch("/rpc",{signal,method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(body)});
+  const res=await fetch("/rpc",{signal,method:"POST",headers:{"X-Bridge":auth||"","Content-Type":"application/json"},body:json(execution.route(body))});
   // A response can stop after its headers. Neither a missing body nor a
   // gateway failure says anything about task membership or write delivery.
   if(res.status===408||res.status>=500)throw Error("INCOMPLETE_REPLY");
@@ -241,13 +252,21 @@ let agentClient=mobile?null:createAgentClient(async (body,signal)=>{
   if(data?.ok===false&&typeof data.error==="string"&&data.error)throw Error(data.error);
   throw Error("INCOMPLETE_REPLY");
 });
-function bindDevice(destination){
+function bindDevice(destination,preferred,list){
   target=destination;
+  execution.restore(destination?.to.id,list,preferred);
   // Identity belongs to this pairing. A validated route change on the same
   // device affects the next stream without invalidating an outstanding receipt.
   const client=destination?createAgentClient(async body=>{
     if(agentClient!==client)throw Error("STALE_BINDING");
-    try{return await native({action:"rpc",target,body});}
+    try{
+      const data=await native({action:"rpc",target,body:execution.route(body)});
+      if(client===agentClient&&body.op==="catalog")execution.update(data.destinations);
+      return data;
+    }catch(e){
+      if(client===agentClient&&e.message==="DESTINATION_REQUIRED"&&["list","catalog"].includes(body.op))execution.required();
+      throw e;
+    }
     finally{if(agentClient!==client)throw Error("STALE_BINDING");}
   }):null;
   agentClient=client;
@@ -915,7 +934,7 @@ const taskReplies=(()=>{
     return false;
   }
   function start(){
-    store=storageKey(target?.to.id);
+    store=storageKey(execution.key(target?.to.id||"console"));
     entries.clear();baseline=Date.now();
     // Storage can still return yesterday's copy after a failed write.
     // Merge only this computer's unsaved progress, then retry persistence.
@@ -2040,8 +2059,8 @@ function sessionReady({display=false}={}){
 }
 function syncPairButtons(){
   const pair=$("pair"),computer=$("pairComputer");
-  pair.disabled=!online||!about||about.network==="off";
-  pair.title=isConnecting()?"正在同步任务列表":!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
+  pair.disabled=(!online&&!execution.remote())||!about||about.network==="off";
+  pair.title=execution.remote()&&!pair.disabled?"配对手机，选择可访问的设备":isConnecting()?"正在同步任务列表":!online?"电脑服务暂不可用":about?.network==="off"?"电脑服务未开启网络连接":
     !current||current.state==="history"||current.state==="offline"?"配对手机，可选择整台电脑或单个项目":"配对当前会话";
   if(!computer||!inDialog(computer))return;
   computer.disabled=pair.disabled;
@@ -4735,9 +4754,9 @@ function engineSettings(){
   });
   retry.id="recheckEngines";scan.id="checkWsl";
   settingsReport("引擎检测",desktopSettings,el("p","仅检查这台电脑上的 CLI 安装位置。登录状态和模型可用性在使用时确认。"),list,retry,
-    ...(about?.windows?[el("p","也可检查 WSL 中的 CLI。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
+    ...(about?.windows&&!execution.remote()?[el("p","也可检查 WSL 中的 CLI。检查可能启动已停止的发行版。","wslNotice"),scan,wsl]:[]));
   retry.click();
-  if(checkingWsl&&about?.windows)scan.click();
+  if(checkingWsl&&about?.windows&&!execution.remote())scan.click();
 }
 const desktopLayout=mobile?null:layout();
 // Presentation belongs to this viewer, even when switching computers.
@@ -5005,6 +5024,7 @@ function desktopSettings(event){
   const defaults=entry("defaults","新任务默认设置","layers",()=>taskDialog(true));
   const checks=entry("engineCheck","引擎检测","code",engineSettings);
   const computer=entry("pairComputer","全局配对手机","scan",()=>phoneAccess.start(true,desktopSettings));
+  const executions=entry("executionSettings","执行设备","devices",execution.manage,el("small",execution.label()));
   const devicesButton=entry("devices","已配对设备","devices",phoneAccess.devices);
   const refreshButton=button("刷新任务列表","settingsItem",async()=>{
     const id=version;
@@ -5030,7 +5050,7 @@ function desktopSettings(event){
   settingsModal("设置",
     desktopUpdates.header(subpage("desktopUpdate",desktopUpdates.open)),
     settingGroup("任务与引擎",defaults,checks,refreshButton),
-    settingGroup(network,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service])),
+    settingGroup(network,executions,computer,devicesButton,...(["off","relay"].includes(about?.network)?[]:[service])),
     settingGroup("此浏览器",quotaDisplay.row(desktopSettings),sendKeys.row(),reset),
     fileDisplay.options(),guide);
   desktopLayout.syncReset();
@@ -5039,6 +5059,7 @@ function desktopSettings(event){
   if(restore)restoreSetting($(restore.id),restore.top);
 }
 $("settings").onclick=desktopSettings;
+$("executionDevice").onclick=()=>execution.manage();
 $("pair").onclick=()=>{
   // From the toolbar, only "View devices" leads into Settings.
   desktopReturn={id:"devices",top:0};
@@ -5144,7 +5165,7 @@ if(mobile){
 window.bridgeNotice=async()=>{
   // Pairing binds a transport before the grant exists. enter() drains the
   // inbox once the computer approves and the phone saves that grant.
-  if(!window.BridgeNative||!target||$("shell").hidden)return;
+  if(execution.remote()||!window.BridgeNative||!target||$("shell").hidden)return;
   const intent=noticeIntent={};
   noticeSession=null;
   try{
@@ -5159,8 +5180,10 @@ window.bridgeNotice=async()=>{
   }catch{/* Older shells do not have a notice inbox. */}
 };
 function enter(){
-  if(mobile)historyCache.mount(target.to.id);
-  if(mobile)offlineFiles.mount(target.to.id);
+  if(mobile&&!execution.remote()){
+    historyCache.mount(target.to.id);
+    offlineFiles.mount(target.to.id);
+  }
   pairingRequest=null;
   taskReplies.start();
   $("taskFolder").hidden=$("computerFiles").hidden=true;
@@ -5168,6 +5191,7 @@ function enter(){
   $("create").hidden=mobile;$("disconnect").hidden=false;$("pair").hidden=mobile;
   // The catalog may finish before the first roster. Keep actions gated
   // without reporting a connection failure during this initial read.
+  execution.paint();
   openingRoster=cycle;
   status("同步中","off");
   mountSidebar();
@@ -5260,6 +5284,7 @@ async function connect(data,manualInput){
           return;
         }
         if(seq===pairGeneration){
+          execution.paired(result);
           if(first)tour.paired();
           enter();
         }
@@ -5391,7 +5416,14 @@ async function openConsole(retryKey){
     return;
   }
   if(key!==auth||!$("shell").hidden)return;
-  try{sessionStorage.setItem("auth",key);}catch{}
+  execution.restore(null,about.destinations);
+  try{
+    if(sessionStorage.getItem("auth")!==key){
+      sessionStorage.removeItem("execution.v1:console");
+      execution.restore(null,about.destinations,"local");
+    }
+    sessionStorage.setItem("auth",key);
+  }catch{}
   enter();
 }
 async function openComputers(){
@@ -6625,7 +6657,7 @@ async function recheckGrant(){
       // A second grant edit can invalidate even this read at the host's
       // final revision check. Confirm only membership, never replay a write.
       if(!attempt&&e.message==="DENIED")continue;
-      if(e.message==="DENIED")historyCache.erase(target.to.id).catch(()=>{});
+      if(e.message==="DENIED"&&!execution.remote())historyCache.erase(target.to.id).catch(()=>{});
       try{computers.suspended(connectionInterrupted(e));}
       finally{
         const peer=target.to.id,computer=computers.title(false,peer);
@@ -8160,7 +8192,7 @@ function flash(text,host=$("modal").open?$("modal"):$("agentDialog").open?$("age
   return tip;
 }
 // A delayed pin can outlive a device switch. Only block the same host and task.
-const pinning=new Set(),pinKey=session=>json([target?.to?.id,session]);
+const pinning=new Set(),pinKey=session=>json([target?.to?.id,execution.id(),session]);
 async function setPin(row,pinned){
   const generation=cycle,session=row.session,key=pinKey(session);
   if(pinning.has(key))return;

@@ -149,8 +149,10 @@ impl Store {
             serde_json::from_value(v["destinations"].clone()).context("BAD_GRANT")?;
         self.db(move|db|{
             validate_selection(db,&ids)?;
-            let n=db.execute("UPDATE grants SET destinations=?,rev=? WHERE peer=? AND rev=? AND until_ts>unixepoch() AND scope_root='*' AND session='' AND peer NOT LIKE 'ssh:%'",
-                params![serde_json::to_string(&ids)?,Uuid::new_v4().to_string(),peer,expected])?;
+            let (workspace,root)=if ids.iter().any(|id|id=="local"){("","*")}else{("ssh-only","")};
+            let n=db.execute("UPDATE grants SET destinations=?,rev=?,workspace=?,scope_root=?
+                WHERE peer=? AND rev=? AND until_ts>unixepoch() AND (scope_root='*' OR workspace='ssh-only') AND session='' AND peer NOT LIKE 'ssh:%'",
+                params![serde_json::to_string(&ids)?,Uuid::new_v4().to_string(),workspace,root,peer,expected])?;
             ensure!(n==1,"STALE_GRANT");
             Ok(json!({"destinations":ids}))
         }).await
@@ -292,11 +294,15 @@ impl Gateway {
         row.enabled = op == "ssh_connect";
         if row.enabled {
             if !live.as_ref().is_some_and(Link::alive) {
-                if row.version == crate::RELEASE_TAG.trim()
-                    && let Ok((link, _)) = Link::open(&row).await
-                {
-                    *live = Some(link);
-                } else {
+                if row.version == crate::RELEASE_TAG.trim() {
+                    match Link::open(&row).await {
+                        Ok((link, _)) => *live = Some(link),
+                        Err(e)
+                            if matches!(e.to_string().as_str(), "SSH_WORKER" | "SSH_CONNECT") => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                if !live.as_ref().is_some_and(Link::alive) {
                     install::prepare(&mut row).await?;
                     *live = Some(Link::open(&row).await?.0);
                 }

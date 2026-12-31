@@ -2513,3 +2513,24 @@ body:not(.mobile) #outlinePanel{
   .mobile.shortViewport #modal.textSheet #dialogBody>p{line-height:1.25}
   .mobile.shortViewport #modal:is(.manualPair,.textSheet) .dialogTop:before{top:-4px}
 }
+
+/* Execution computer selection shares settings spacing, contrast and hit areas. */
+#executionDevice{max-width:100%;gap:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#executionDevice svg{flex:none}
+#executionDevice svg:last-child{margin-left:auto}
+.executionChoice[aria-current=true]{background:var(--hot)}
+.executionChoice span,.executionGrant label,.grantRow .quiet{overflow-wrap:anywhere;white-space:normal;min-width:0}
+.executionGrant{min-width:0;border:1px solid var(--line);border-radius:14px;padding:6px 14px;margin:10px 0}
+.executionGrant legend{font-size:14px;color:var(--secondary);padding:0 4px}
+.executionGrant label{min-height:44px;cursor:pointer}
+.executionGrant label+label{border-top:1px solid var(--line)}
+#executionDevice>span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#modal :is(#sshHost,#sshLabel,#sshPort){
+  width:68%;min-width:0;min-height:40px;margin:4px 0;padding:8px 12px;font:inherit;
+  border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--ink)
+}
+#modal :is(#sshHost,#sshLabel,#sshPort):focus{outline:2px solid var(--accent);outline-offset:1px}
+#modal .executionChoice[aria-current]:disabled{opacity:1;color:var(--ink);cursor:default}
+body:not(.mobile) :is(#executionSettings,.executionChoice) small:not(:empty){
+  display:block;color:var(--secondary);font-size:13px;line-height:1.4;margin-top:2px
+}

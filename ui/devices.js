@@ -19,6 +19,186 @@ function grantSummary(data){
   const files=[mode,policy?.preview_only&&"仅预览",policy?.hidden&&"显示隐藏项"].filter(Boolean);
   return {files:data.files?files.join(" · "):"未授权",extra:extra.join("、")};
 }
+// A gateway is the paired computer. An execution device is one explicit
+// destination behind it. Never infer a destination from a path or session ID.
+const execution=(()=>{
+  let id="local",rows=[],peer,opening;
+  const routeKey=key=>"execution.v1:"+(key||"console");
+  const remote=()=>id!=="local";
+  const key=value=>remote()?value+"@"+id:value;
+  const label=()=>rows.find(row=>row.id===id)?.label||(remote()?"SSH 设备":"本机");
+  const state=row=>({online:"已连接",offline:"按需连接",paused:"已断开",connecting:"连接中"})[row.state]||"状态未知";
+  const platforms={"windows-x86_64":"Windows x64","linux-x86_64":"Linux x64","linux-aarch64":"Linux ARM64"};
+  const info=row=>[row.id===id?"当前设备":"",platforms[row.platform],row.id!=="local"&&state(row)].filter(Boolean).join(" · ");
+  function restore(device,list,preferred){
+    peer=device;opening=null;
+    let saved;
+    try{saved=(mobile?localStorage:sessionStorage).getItem(routeKey(device));}catch{}
+    id=preferred??(/^[0-9a-f]{32}$/.test(saved||"")?saved:"local");
+    rows=list||[];
+  }
+  function remember(next){
+    const store=mobile?localStorage:sessionStorage;
+    if(next==="local")store.removeItem(routeKey(peer));
+    else store.setItem(routeKey(peer),next);
+  }
+  function forget(device){
+    try{localStorage.removeItem(routeKey(device));}catch{}
+  }
+  function paint(){
+    const toggle=$("executionDevice");
+    if(toggle){
+      toggle.hidden=mobile||!remote()&&rows.length<2;
+      toggle.title="切换执行设备 · "+label();
+      toggle.replaceChildren(icon("devices"),el("span",label()),icon("chevron"));
+    }
+    if(mobile&&target&&!$("shell").hidden)computers.syncHeading();
+    if(current)header();
+  }
+  function update(list){
+    if(!Array.isArray(list))return;
+    const before=label();rows=list;
+    if(before!==label()||!mobile)paint();
+  }
+  function paired(result){
+    const list=result.destinations||[];
+    const next=list[0]?.id||"local";
+    try{remember(next);}catch{}
+    restore(peer,list,next);
+  }
+  function route(body,selected=id){
+    if(selected==="local"||body.destinations_only||/^(pair_|relay_|ssh_)/.test(body.op)||
+      ["actions","about","check_update","check_wsl","devices","destinations","device_access","revoke","scope"].includes(body.op))return body;
+    return {...body,destination:selected};
+  }
+  async function discover(){
+    const source=agentClient;
+    const list=mobile?(await rpc("catalog",{destinations_only:true})).destinations:await rpc("destinations");
+    if(source!==agentClient)throw Error("STALE_BINDING");
+    if(!Array.isArray(list)||!list.length)throw Error("DENIED");
+    update(list);return list;
+  }
+  // An old pairing can be narrowed from this computer to SSH-only while
+  // the app is closed. Only initial reads can trigger device selection.
+  function required(){
+    if(opening||online||!target||$("shell").hidden)return;
+    const source=agentClient;
+    opening=discover().then(list=>{
+      if(source!==agentClient||online)return;
+      if(list.length===1&&list[0].id!==id)return select(list[0]);
+      return manage();
+    }).catch(e=>{if(source===agentClient)banner(failure(e));})
+      .finally(()=>{if(source===agentClient)opening=null;});
+  }
+  function select(row,confirmed=false){
+    if(row.id===id){dismiss();return;}
+    if(busy.size||dispatching.size)throw Error("正在提交操作，请等收到回执后再切换设备。");
+    if(!confirmed&&(hasAnswerDraft()||editableSavedAnswers().length||
+        !mobile&&($("text").value||drafts.size||unconfirmed.size||attempts.size||closedDrafts.size))){
+      const ok=button("切换设备","primary wide",()=>select(row,true));
+      modal("切换到「"+row.label+"」？",el("p",mobile?"未提交的问题回答将丢失。":"当前页面将重新打开，未发送的草稿和待核对回执会丢失。"),guardRepeat(ok));
+      parentPage(manage);return;
+    }
+    try{remember(row.id);}catch{if(!mobile)throw Error("无法保存选择，请允许使用浏览器的会话存储。");}
+    if(!mobile){location.reload();return;}
+    const gateway=target,list=rows;
+    computers.leave();
+    landing();bindDevice(gateway,row.id,list);enter();
+  }
+  function settings(back){
+    const entry=settingRow("执行设备","devices",()=>manage(back),el("small",label()));
+    entry.id="executionSettings";return entry;
+  }
+  function add(){
+    const host=el("input"),port=el("input"),name=el("input"),aliases=el("datalist");
+    host.id="sshHost";host.autocomplete="off";host.placeholder="SSH 别名或 user@host";
+    aliases.id="sshAliases";host.setAttribute("list",aliases.id);host.maxLength=253;
+    port.id="sshPort";port.type="number";port.min=1;port.max=65535;port.placeholder="沿用 SSH 配置";
+    name.id="sshLabel";name.placeholder="例如 开发机";name.maxLength=64;
+    const progress=el("p",null,"settingNote");progress.setAttribute("role","status");
+    const start=button("连接并添加","primary wide",async()=>{
+      if(!host.value.trim()||!port.checkValidity()){(!host.value.trim()?host:port).focus();throw Error("SSH_HOST");}
+      progress.textContent="正在验证连接并准备远端程序，首次连接可能需要一两分钟…";
+      const args={host:host.value.trim(),label:name.value.trim()||undefined,port:port.value?Number(port.value):undefined};
+      try{
+        const result=await rpc("ssh_add",args);
+        if(inDialog(start))await manage(undefined,result.id);
+      }finally{progress.textContent="";}
+    });
+    settingsModal("添加 SSH 设备",field("主机",host),aliases,field("端口",port),field("设备名称",name),
+      el("p","请先在终端用同一账号完成 SSH 主机验证，并配置免交互登录。连接时会在远端用户目录安装程序，跨平台时可能从 GitHub 下载同版本程序。"),
+      el("p","支持 Linux x64、ARM64 和 Windows x64。仅连接你信任的设备。不会自动授权给手机。"),progress,start);
+    parentPage(manage);
+    rpc("ssh_hosts").then(items=>{
+      if(inDialog(host))aliases.replaceChildren(...items.map(alias=>new Option(alias,alias)));
+    }).catch(()=>{});
+    host.focus();
+  }
+  function detail(row){
+    const active=row.id===id,paused=row.state==="paused";
+    const actions=[];
+    if(!active&&!paused)actions.push(settingRow("切换到此设备","devices",()=>select(row)));
+    function edit(op,caption){
+      const b=button(caption,"settingsItem"+(op==="ssh_remove"?" danger":""),async()=>{
+        const apply=async()=>{
+          await rpc(op,{id:row.id});
+          if(inDialog(b)||inDialog(ok))await manage();
+        };
+        const ok=button("确认移除","border wide danger",apply);
+        if(op==="ssh_remove"){
+          modal("移除「"+row.label+"」？",el("p","同时取消所有手机对它的访问。仅授权此设备的手机会被撤权。远端程序、任务和文件将保留。"),guardRepeat(ok));
+          parentPage(()=>detail(row));return;
+        }
+        b.textContent=op==="ssh_connect"?"连接中…":"正在断开…";
+        try{await apply();}finally{b.textContent=caption;}
+      });
+      b.prepend(icon(op==="ssh_remove"?"unlink":"globe"));
+      return b;
+    }
+    if(!active||row.state!=="online"){
+      if(row.state!=="online")actions.push(edit("ssh_connect","连接"));
+      if(!active&&!paused)actions.push(edit("ssh_disconnect","断开连接"));
+    }
+    if(!active)actions.push(edit("ssh_remove","移除设备"));
+    settingsModal(row.label,settingGroup(info(row),el("p",row.host+(row.port?" · "+row.port:""),"settingNote"),...actions),
+      el("p",active?"请先切换到其他设备，再断开或移除此设备。":"断开后手机也会暂停访问，重新连接后原授权仍然有效。","settingNote"));
+    parentPage(manage);
+  }
+  async function manage(back,added){
+    const parent=typeof back==="function"?back:mobile?phone.settings:desktopSettings;
+    const loading=el("p","正在读取执行设备…","settingNote");
+    settingsModal("执行设备",loading);parentPage(parent);
+    try{
+      const list=await discover();
+      if(!inDialog(loading))return;
+      const items=list.map(row=>{
+        const b=settingRow(row.label,row.id===id?"check":"devices",()=>{
+          if(!mobile&&row.id!=="local")return detail(row);
+          return select(row);
+        },el("small",info(row)));
+        b.classList.add("executionChoice");
+        if(row.id===id)b.setAttribute("aria-current","true");
+        if(row.id===id&&(mobile||id==="local")){
+          b.removeChild(b.lastElementChild);b.disabled=true;
+        }
+        if(mobile&&row.state==="paused")b.disabled=true;
+        return b;
+      });
+      if(!mobile){
+        const plus=settingRow("添加 SSH 设备","plus",add);
+        plus.id="sshAdd";items.push(plus);
+      }
+      loading.replaceWith(settingGroup(added?"设备已连接，选择后可切换":"选择任务所在的电脑",...items),
+        el("p",mobile?"只显示电脑授权的设备。切换后，任务、文件和新建操作都来自所选设备。":"切换后，任务、文件和引擎设置跟随所选设备。手机配对和中继始终由本机管理。","settingNote"));
+    }catch(e){
+      if(inDialog(loading))loading.replaceWith(el("p",failure(e)),button("重试","quiet wide",()=>manage(parent)));
+    }
+  }
+  return {restore,paint,paired,update,route,required,manage,remote,key,settings,label,forget,
+    id:()=>id,rows:()=>rows};
+})();
+
+
 // The address book belongs to this installation. Only one route enters a transport request.
 const computers=(()=>{
   // Until storage returns successfully an unknown book must never become an empty one.
@@ -47,13 +227,13 @@ const computers=(()=>{
   // computers can differ. Update this local hint only with the saved book.
   function syncHeading(){
     const button=$("switcher"),entry=find(book.active);
-    const full=entry&&book.entries.length>1?title():"";
+    const full=execution.remote()?execution.label():entry&&book.entries.length>1?title():"";
     button.title=full?"任务菜单 · 当前电脑 "+full:"任务菜单";
     button.setAttribute("aria-label",button.title);
     let tag=button.querySelector("small");
     if(!full){tag?.remove();return;}
     if(!tag)button.append(tag=el("small"));
-    syncComputerName(tag,entry,true);
+    if(execution.remote())tag.textContent=execution.label();else syncComputerName(tag,entry,true);
   }
   // The drawer covers the compact hint. Keep the distinguishing part
   // of a shared prefix visible in both places, including after a rename.
@@ -238,7 +418,12 @@ const computers=(()=>{
   // A live roster can precede the first full catalog. Its session IDs,
   // native thread IDs, project names and workspace mode must still match.
   const firstList=list=>json(list.map(row=>[row.session,row.thread_ref,row.project,!!row.workspace]).sort());
-  const sealed=()=>scratch.has(target?.to.id);
+  const scratchKey=()=>execution.key(target?.to.id);
+  function clearDevice(id){
+    for(const k of scratch.keys())if(k===id||k.startsWith(id+"@"))scratch.delete(k);
+    execution.forget(id);
+  }
+  const sealed=()=>scratch.has(scratchKey());
   function leave(interrupted=false){
     // Reopening an offline computer and then switching away must not
     // replace its still-sealed drafts with the empty loading screen.
@@ -278,12 +463,12 @@ const computers=(()=>{
       const closed=new Map(closedDrafts);
       if(catalog?.workspace&&catalog.write)rememberManagedDrafts(closed,null,id=>text.get(id)?.text);
       const latest=new Map([...attempts].map(([k,v])=>[k,freeze(v)]));
-      scratch.set(book.active,{scope,drafts:text,attempts:latest,pending:[...unconfirmed].map(freeze),
+      scratch.set(scratchKey(),{scope,drafts:text,attempts:latest,pending:[...unconfirmed].map(freeze),
         revision:catalog?.grant_revision,answerRevision,answers,closed});
     }
   }
   function suspended(interrupted){
-    if(!interrupted)scratch.delete(target?.to.id);
+    if(!interrupted)scratch.delete(scratchKey());
     else if(!sealed()&&(catalog||roster.length)){
       interruptDelivery();
       leave(true);
@@ -291,11 +476,11 @@ const computers=(()=>{
   }
   function verified(list){
     if(!catalog||!sealed())return;
-    const previous=scratch.get(target.to.id),{scope}=previous;
+    const previous=scratch.get(scratchKey()),{scope}=previous;
     // A failed discovery probe can produce an empty list. Keep the draft
     // private until we can verify the single task or a different scope.
     if(scope.session&&!catalog.workspace&&!list.length)return;
-    scratch.delete(target.to.id);
+    scratch.delete(scratchKey());
     const same=scope.roster
       ?scope.roster===firstList(list)&&list.every(row=>!!row.workspace===catalog.workspace)
       :scope.grant===boundary()&&scope.session===singleSession;
@@ -381,7 +566,7 @@ const computers=(()=>{
     const entries=original?book.entries.map(e=>e===original?entry:e):[...book.entries,entry];
     await persist(entries,id,book.preferred||id,{paired:true});
     await historyCache.erase(id).catch(()=>{});
-    scratch.delete(id);
+    clearDevice(id);
     adding=false;
   }
   async function updateRoute(next){
@@ -417,7 +602,7 @@ const computers=(()=>{
     const changed=active!==book.active;
     await persist(entries,active,preferred,{forgetId:id,editor:origin});
     taskReplies.forget(id);
-    scratch.delete(id);
+    clearDevice(id);
     if(!entries.length)landing();
     else if(changed)open();
     else if(inDialog(origin))manage();
@@ -566,7 +751,7 @@ const computers=(()=>{
     action.append(icon("devices"),label,icon("chevron"));
     return action;
   }
-  return {boot,remember,known:id=>!!book&&!!find(id),backFromScan,syncSwitch,disconnectForPairing,updateRoute,offlineReading,setOfflineReading,title,caption,drawerTitle,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
+  return {boot,remember,syncHeading,leave,known:id=>!!book&&!!find(id),backFromScan,syncSwitch,disconnectForPairing,updateRoute,offlineReading,setOfflineReading,title,caption,drawerTitle,shortcut,sealed,suspended,verified,loaded:()=>!!book,hasEntries:()=>!!book?.entries.length};
 })();
 
 // Owner only. The one-time ticket belongs to the current pairing dialog.
@@ -629,7 +814,37 @@ const phoneAccess=(()=>{
     if(invalidFolders)return note;
     await devices(note?phoneLabel(params.peer)+" · "+note:"",restore);
   }
+  function destinations(list,selected,change){
+    const box=el("fieldset",null,"executionGrant");
+    box.append(el("legend","可访问的设备"));
+    const options=list.map((row,index)=>{
+      const input=check("destination"+index,selected.includes(row.id));
+      input.value=row.id;
+      input.onchange=change;
+      box.append(field(row.id==="local"?"本机":row.label+" · SSH",input));
+      return input;
+    });
+    return {box,ids:()=>options.filter(b=>b.checked).map(b=>b.value)};
+  }
+  function editDestinations(r,restore){
+    const initial=r.destinations||["local"];
+    const list=destinations(execution.rows(),initial,()=>{
+      save.disabled=!list.ids().length||json(list.ids())===json(initial);
+    });
+    const save=button("保存设备范围","primary wide",async()=>{
+      list.box.disabled=true;
+      await change("device_access",{peer:r.peer,if_revision:r.revision,destinations:list.ids()},save,restore);
+    });
+    save.disabled=true;
+    modal("可访问的设备",el("p",phoneLabel(r.peer)),list.box,
+      el("p","所选设备将开放全部项目与历史，并沿用此手机的"+(r.write?"读写":"只读")+"权限。"+
+        (r.files?(r.file_policy?.mode==="custom"?"自定义目录仅限本机，SSH 文件不开放。":"文件权限也会应用到所有选中设备。"):"")+
+        (r.sandbox?"允许在所选设备上切换 Codex 沙箱。":"")),save);
+    parentPage(()=>devices("",restore));
+  }
   function deviceRange(r){
+    if(r.machine&&r.destinations?.some(id=>id!=="local"))
+      return r.destinations.map(id=>execution.rows().find(x=>x.id===id)?.label||"设备已移除").join("、")+" · 全部项目";
     if(r.session)return (r.workspace?"旧版工作区和":"")+"任务 #"+short(r.session);
     return r.machine?"整台电脑":r.project||"旧版工作区";
   }
@@ -644,7 +859,12 @@ const phoneAccess=(()=>{
     warning.id="fileScopeHint";mode.setAttribute("aria-describedby",warning.id);
     for(const [id,title] of [["project","仅任务目录"],["custom","自定义目录"],["machine","整台电脑"]])mode.add(new Option(title,id));
     mode.value=policy.mode||"project";
+    if(execution.remote()||r.destinations?.some(id=>id!=="local")){
+      mode.options[1].disabled=true;
+      if(mode.value==="custom")options.append(el("p","自定义目录只在本机生效。请切换到本机后编辑。"));
+    }
     const add=button("选择文件夹","border wide",()=>{
+      if(execution.remote())throw Error("请先切换到本机，再选择授权目录。");
       fileBrowser({choose:value=>addFolder(value,true),back:()=>{show();add.focus();}});
     });
     const path=el("input",null,"rename");
@@ -758,7 +978,7 @@ const phoneAccess=(()=>{
       const notice=unseenChange;
       $("dialogError").textContent=[note,!notice?.approved&&notice?.note].filter(Boolean).join(" · ");
       restore??=notice?.restore;
-      const list=await rpc("devices");
+      const [list]=await Promise.all([rpc("devices"),about?.destinations?rpc("destinations").then(execution.update):null]);
       if(!inDialog(loading))return;
       if(unseenChange===notice){unseenChange=null;recovered("devices");}
       let target;
@@ -769,6 +989,9 @@ const phoneAccess=(()=>{
           el("p",deviceRange(r)+" · "+(r.interrupt?"读写及中断":r.write?"可读写":"只读"),"grantRange"),
           el("p",r.persistent?"持续授权 · 直到撤销":new Date(r.expires*1000).toLocaleString()+" 到期"));
         if(r.files)info.append(el("p","文件 · "+files));
+        if(r.machine&&execution.rows().length>1){
+          info.append(button("更改设备范围","quiet",()=>editDestinations(r,location("edit"))));
+        }
         if(extra)info.append(el("p",extra));
         const revoke=button("撤销","border danger",()=>{
           const restore=location("revoke"),back=()=>devices("",restore);
@@ -878,9 +1101,19 @@ const phoneAccess=(()=>{
     const choose=field("授权范围",scope);
     const targetLabel=el("p",null,"grantRange");
     targetLabel.id="pairTarget";scope.setAttribute("aria-describedby",targetLabel.id);
-    const missingRange=()=>workspace.checked?!scope.value:workspaceOnly;
+    const list=q.destinations?.length>1?destinations(q.destinations,[execution.id()],showScope):null;
+    const selected=()=>list?list.ids():["local"];
+    const ssh=()=>selected().some(id=>id!=="local");
+    const missingRange=()=>!selected().length||!ssh()&&(workspace.checked?!scope.value:workspaceOnly);
+    const expand=field(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace);
+    let original=workspace.checked;
     function showScope(){
-      choose.hidden=!workspace.checked;
+      if(!workspace.disabled)original=workspace.checked;
+      workspace.disabled=ssh();
+      workspace.checked=ssh()||original;
+      expand.hidden=ssh();
+      choose.hidden=ssh()||!workspace.checked;
+      if(execution.remote())choose.hidden=true;
       files.disabled=!workspace.checked;
       if(files.disabled)files.checked=false;
       fileChoice.hidden=!workspaceOnly&&!workspace.checked;
@@ -888,7 +1121,10 @@ const phoneAccess=(()=>{
       confirm.disabled=missingRange();
       const range=scope.value&&scope.value!=="*"?"项目 · "+scope.value:scope.selectedOptions[0]?.textContent;
       const initial=workspaceOnly?"请选择项目或整台电脑。":q.label;
-      targetLabel.replaceChildren(phoneLabel(peer),el("br"),workspace.checked?range||"请选择授权范围":initial);
+      const caption=!selected().length?"请至少选择一台设备":ssh()||execution.remote()?
+        q.destinations.filter(item=>selected().includes(item.id)).map(item=>item.label).join("、")+" · 所有项目与历史":
+        workspace.checked?range||"请选择授权范围":initial;
+      targetLabel.replaceChildren(phoneLabel(peer),el("br"),caption);
     }
     function projects(data,loading=false){
       const selected=scope.value,paths=knownProjects(data,q.project||data?.project),labels=projectLabels(paths);
@@ -906,12 +1142,12 @@ const phoneAccess=(()=>{
     const confirm=button("确认连接","primary wide",async()=>{
       if(ticket!==q||form.disabled||!inDialog(form))return;
       if(missingRange())throw Error("BAD_GRANT");
-      const machine=workspace.checked&&scope.value==="*";
+      const machine=ssh()||workspace.checked&&scope.value==="*";
       const project=workspace.checked&&!machine?scope.value:undefined;
       q.confirming=form.disabled=true;
       q.connection.textContent="";
       confirm.textContent="正在确认配对…";
-      const request=confirmGrant({machine,project,token:q.token,session:q.session,peer,workspace:workspace.checked,
+      const request=confirmGrant({machine,project,destinations:list?selected():undefined,token:q.token,session:q.session,peer,workspace:workspace.checked,
         files:files.checked,decide:decide.checked,write:write.checked,interrupt:interrupt.checked,
         persistent:ttl.value==="persistent",seconds:ttl.value==="persistent"?3600:Number(ttl.value)},code);
       confirming.add(request);
@@ -960,9 +1196,9 @@ const phoneAccess=(()=>{
     };
     if(pending)pending.catch(()=>{if(!catalog)scope.showProjects();});
     form.append(el("p","核对手机上的六位数字。仅当两端一致时确认。"),
-      el("div",code,"digits"),targetLabel,
+      el("div",code,"digits"),...(list?[list.box]:[]),targetLabel,
       field("允许发送消息",write),field("允许停止或改方向",interrupt),
-      ...(q.machine?[]:[field(workspaceOnly?"授权项目或整台电脑（必选）":"扩大到项目或整台电脑",workspace)]),
+      ...(q.machine?[]:[expand]),
       choose,fileChoice,fileHint,field("允许审批和回答问题",decide),field("授权时长",ttl),warning,
       el("p","默认只读。项目及整机授权包含范围内的历史与原始工具记录。允许发送后可调用电脑工具，工具可访问范围取决于引擎沙箱。"),
       confirm);
@@ -1002,10 +1238,11 @@ const phoneAccess=(()=>{
       ctx.fillRect((i%size+4)*step,(Math.floor(i/size)+4)*step,step,step);
   }
   async function start(machine,back){
+    machine=machine||execution.remote();
     const session=!machine&&current&&!["offline","history"].includes(current.state)?current.session:undefined;
     const project=current?.project||railFilter.project||catalog?.project;
     // The approval page has no neighbouring rows to distinguish unnamed tasks.
-    const label=machine?"整台电脑 · 所有项目与历史":session?
+    const label=execution.remote()?execution.label()+" · 扫码后选择设备":machine?"整台电脑 · 所有项目与历史":session?
       "当前任务 · "+(knownTaskTitle(current)||unnamedTask+" · #"+short(session)):"扫码后在电脑上选择授权范围";
     const loading=el("p","正在生成一次性二维码…");
     pairingPage(back,"配对手机",loading);
@@ -1021,7 +1258,12 @@ const phoneAccess=(()=>{
       if(issuing)await issuing.catch(()=>{});
       if(!inDialog(loading))return;
       issuing=rpc("pair_start",session?{session}:{workspace:true});
-      try{q={...await issuing,session,label,project,machine,back};}
+      try{
+        q={...await issuing,session,label,project,machine,back};
+        if(execution.remote()&&!q.destinations?.some(row=>row.id===execution.id())){
+          await rpc("pair_cancel",{token:q.token});throw Error("SSH_REMOVED");
+        }
+      }
       finally{issuing=null;}
       if(!inDialog(loading)){rpc("pair_cancel",{token:q.token}).catch(()=>{});return;}
       ticket=q;

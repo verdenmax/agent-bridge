@@ -136,9 +136,15 @@ fn reply(v: Result<Value>, local: bool) -> Result<Vec<u8>> {
     Ok(data)
 }
 async fn local(path: &Path, op: Value) -> Result<Value> {
-    let mut stream = platform::connect(path)
+    let stream = platform::connect(path)
         .await
         .context("start agent-bridge serve first")?;
+    exchange(stream, op).await
+}
+async fn exchange(
+    mut stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    op: Value,
+) -> Result<Value> {
     stream
         .write_all(format!("{}\n", serde_json::to_string(&op)?).as_bytes())
         .await?;
@@ -215,7 +221,10 @@ async fn serve(
     loop {
         let stream = tokio::select! {
             _=stop.notified()=>break,
-            _=tokio::time::sleep(Duration::from_secs(600)),if worker=>{if host.worker_idle().await && slots.available_permits()==64{break}continue},
+            _=tokio::time::sleep(Duration::from_secs(600)), if worker => {
+                if host.worker_idle().await && slots.available_permits()==64 {break}
+                continue
+            },
             _=tokio::signal::ctrl_c()=>break,
             item=listener.accept()=>item?
         };

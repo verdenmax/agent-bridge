@@ -122,6 +122,7 @@ impl Link {
                 }
             ),
         };
+        ensure!(hello["error"] != "SSH_UPDATE", "SSH_UPDATE");
         ensure!(hello["ok"] == true, "SSH_WORKER");
         let data = &hello["data"];
         ensure!(

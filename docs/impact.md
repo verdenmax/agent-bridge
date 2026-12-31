@@ -8,7 +8,7 @@
 
 | 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
 |---|---|---|---|
-| `src/ssh.rs` | `src/store.rs` `src/desk.rs` `src/net.rs` `ui/devices.js` `tests/ssh.py` | 设备选择、授权修订、断开与移除 | SSH01 SSH02 |
+| `src/ssh.rs` | `src/store.rs` `src/desk.rs` `src/net.rs` `ui/devices.js` `tests/ssh.py` | 设备选择、授权修订、断开与移除 | SSH01 SSH02 SSH03 |
 | `src/ssh/install.rs` | `src/ssh.rs` `packaging/assemble.sh` `tests/ssh.py` | 跨系统安装、版本和校验 | SSH01 |
 | `src/ssh/transport.rs` | `src/ssh.rs` `src/wire.rs` `tests/ssh.py` | OpenSSH 握手、连接复用与超时 | SSH01 |
 | `src/ssh/worker.rs` | `src/main.rs` `src/host.rs` `src/store.rs` `tests/windows_native.py` `tests/ssh.py` | 远端用户进程、委托与撤权 | SSH01 SSH02 |

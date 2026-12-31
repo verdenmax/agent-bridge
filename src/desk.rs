@@ -30,6 +30,7 @@ enum TicketPhase {
     Withdrawn,
 }
 struct Ticket {
+    destinations: Vec<String>,
     entry: Option<String>,
     token: String,
     expires: Instant,
@@ -60,10 +61,21 @@ impl PairState {
 #[derive(Default, Clone)]
 pub struct Pairing(Arc<Mutex<PairState>>);
 impl Pairing {
-    async fn issue(&self, session: Option<String>, entry: Option<String>) -> String {
+    async fn issue(
+        &self,
+        session: Option<String>,
+        entry: Option<String>,
+        devices: &Value,
+    ) -> String {
         let token = Uuid::new_v4().simple().to_string();
         self.0.lock().await.pending = Some(Ticket {
             entry,
+            destinations: devices
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                .collect(),
             token: token.clone(),
             expires: Instant::now() + Duration::from_secs(120),
             session,
@@ -178,6 +190,13 @@ impl Pairing {
                     "MISMATCH"
                 );
                 ensure!(t.session.is_some() || v["workspace"] == true, "BAD_GRANT");
+                if let Some(ids) = v["destinations"].as_array() {
+                    ensure!(
+                        ids.iter()
+                            .all(|id| t.destinations.iter().any(|allowed| id == allowed)),
+                        "BAD_GRANT"
+                    );
+                }
                 let explicit = v["machine"] == true || v["project"].is_string();
                 ensure!(!explicit || v["workspace"] == true, "BAD_GRANT");
                 let target = json!({"op":"grant","peer":peer,"session": if explicit {None} else {t.session.as_ref()},
@@ -424,7 +443,8 @@ impl Actions {
                     .as_ref()
                     .and_then(|h| h.target["entry"].as_str())
                     .map(str::to_owned);
-                let token = self.pairing.issue(session, entry).await;
+                let devices = self.host.ssh.destinations(&self.host.db, LOCAL).await?;
+                let token = self.pairing.issue(session, entry, &devices).await;
                 let mut compatibility_root = None;
                 let ticket = if let Some(hosted) = hosted {
                     compatibility_root = hosted.compatibility_root;
@@ -447,7 +467,7 @@ impl Actions {
                 let mut result = render_ticket(ticket)?;
                 result["token"] = json!(token);
                 result["ttl"] = json!(120);
-                result["destinations"] = self.host.ssh.destinations(&self.host.db, LOCAL).await?;
+                result["destinations"] = devices;
                 // Changing presentation must never mint a second token or
                 // entry, race an outstanding claim, or reset the deadline.
                 if let Some(profile) = compatibility_root {

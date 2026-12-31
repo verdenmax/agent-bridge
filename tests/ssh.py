@@ -1,7 +1,9 @@
 """Synthetic SSH/SFTP transport. Real gateway, worker, mobile library and Iroh."""
 import asyncio
+import base64
+import io
 import json
-import os
+import sqlite3
 from pathlib import Path
 
 from clients import Phone, decode, main
@@ -36,7 +38,74 @@ assert "BatchMode=yes" in sys.argv and "StrictHostKeyChecking=yes" in sys.argv
     (root / ".ssh/config").write_text("Host lab other !disabled *\n")
 
 
-async def exercise(b, _):
+async def journey(link, root, lab):
+    from screens import open_phone, paired_views, expect
+
+    async with paired_views() as (pc, app, phone, _):
+        await pc.goto(link)
+        await pc.locator("#settings").click()
+        await pc.locator("#executionSettings").click()
+        await expect(pc.locator(".executionChoice")).to_have_count(2)
+        await pc.locator(".executionChoice").filter(has_text="Linux").click()
+        await pc.get_by_text("切换到此设备", exact=True).click()
+        await pc.wait_for_function("(p)=>typeof catalog!=='undefined' && catalog?.project===p", arg=str(root/"lab"))
+        await expect(pc.locator("#executionDevice")).to_contain_text("Linux")
+        await pc.locator("#pair").click()
+        await expect(pc.locator("canvas")).to_be_visible()
+        qr = await pc.evaluate("""async()=>{
+          const img=document.querySelector("#dialogBody canvas");
+          return img.toDataURL().split(",")[1];
+        }""")
+        import zxingcpp
+        from PIL import Image
+        phone.target=json.loads(zxingcpp.read_barcode(Image.open(io.BytesIO(base64.b64decode(qr)))).text)
+        token=phone.target.pop("token")
+        await phone.call("pair_claim",token=token)
+        await expect(pc.locator("#destination1")).to_be_checked()
+        await expect(pc.locator("#destination0")).not_to_be_checked()
+        await pc.locator("#destination1").uncheck()
+        confirm=pc.get_by_text("确认连接",exact=True)
+        await expect(confirm).to_be_disabled()
+        await pc.locator("#destination1").check()
+        await confirm.click()
+        await expect(pc.locator("#dialogTitle")).to_have_text("电脑已授权")
+        result=await phone.call("pair_poll",token=token)
+        assert result["approved"] and [row["id"] for row in result["destinations"]]==[lab]
+
+        async def native(raw):
+            data=json.loads(raw)
+            if data["action"]=="load":
+                return dict(ok=True,data=phone.target)
+            if data["action"] in ("identity","rpc","disconnect"):
+                return await asyncio.to_thread(phone.native,data)
+            return dict(ok=False,error="APP_UNSUPPORTED")
+        await open_phone(app,link,native)
+        await app.wait_for_function("(p)=>online && catalog?.project===p",arg=str(root/"lab"))
+        await expect(app.locator("#switcher")).to_contain_text("Linux")
+        await pc.get_by_text("查看设备",exact=True).click()
+        this_phone=phone.native(dict(action="identity"))["data"][:8]
+        await pc.locator(".grantRow").filter(has_text=this_phone).get_by_text("更改设备范围",exact=True).click()
+        await expect(pc.locator("#destination1")).to_be_checked()
+        await pc.locator("#destination0").check()
+        await pc.get_by_text("保存设备范围",exact=True).click()
+        await expect(pc.locator(".grantRange").filter(has_text="本机、Linux")).to_be_visible()
+        await app.locator("#switcher").click()
+        await app.locator("#disconnect").click()
+        await app.locator("#executionSettings").click()
+        await app.locator(".executionChoice").filter(has_text="本机").click()
+        await app.wait_for_function("(p)=>online && catalog?.project===p",arg=str(root))
+        await app.locator("#switcher").click()
+        await app.locator("#disconnect").click()
+        await app.locator("#executionSettings").click()
+        await app.locator(".executionChoice").filter(has_text="Linux").click()
+        await app.wait_for_function("(p)=>online && catalog?.project===p",arg=str(root/"lab"))
+        await phone.call("list",destination=lab)
+        await app.evaluate("landing()")
+        await app.wait_for_function("()=>pending.size === 0")
+        print("PASS SSH03",flush=True)
+
+
+async def exercise(b, link):
     root = Path(b.project)
     for name in ("lab", "other"):
         (root / name).mkdir(mode=0o700)
@@ -45,7 +114,7 @@ async def exercise(b, _):
     async def owner(op, error=None, **fields):
         return await b.call("action", stdin=json.dumps(dict(op=op, **fields)).encode(), error=error)
 
-    async def pair(ids):
+    async def pair(ids, write=False):
         phone = Phone()
         issued = await owner("pair_start", workspace=True)
         phone.target = decode(issued)
@@ -55,7 +124,7 @@ async def exercise(b, _):
         claim = await owner("pair_check", token=token)
         assert claim["code"] == code["code"]
         args = dict(token=token, peer=claim["peer"], workspace=True, machine=True,
-                    write=False, interrupt=False, seconds=600)
+                    write=write, interrupt=False, seconds=600)
         await owner("pair_confirm", "BAD_GRANT", **args, destinations=[])
         await owner("pair_confirm", **args, **({"destinations":ids} if ids else {}))
         return phone, claim["peer"]
@@ -80,6 +149,7 @@ async def exercise(b, _):
         await owner("ssh_connect", id=lab)
         assert (await owner("destinations"))[-1]["state"] == "online"
         await local.call("list", "DENIED", destination=lab)
+        await journey(link, root, lab)
         phone, peer = await pair([lab])
         await phone.call("list", "DESTINATION_REQUIRED")
         await phone.call("list", "DESTINATION_REQUIRED", destination="local")
@@ -88,8 +158,34 @@ async def exercise(b, _):
         allowed = (await phone.call("catalog", destinations_only=True))["destinations"]
         assert len(allowed) == 1 and allowed[0]["id"] == lab and "host" not in allowed[0]
         scope = await phone.call("catalog", scope_only=True, destination=lab)
+        # A pre-SSH gateway after a downgrade must not see a local grant.
+        db=sqlite3.connect(Path(b.state)/"bridge.db")
+        try:
+            assert db.execute("SELECT session,workspace,scope_root FROM grants WHERE peer=?", (peer,)).fetchone()==("", "ssh-only", "")
+        finally:
+            db.close()
         assert not scope["write"] and scope["machine"] and scope["project"] == str(root / "lab")
         await phone.call("create", "DENIED", id="empty", destination=lab)
+        # A long poll cannot block a concurrent send, and a repeated ID
+        # after reconnect must still resolve to just one native invocation.
+        writer, writer_peer = await pair([lab],write=True)
+        session = (await owner("new",destination=lab))["session"]
+        first = await writer.call("watch",destination=lab,session=session)
+        pending = asyncio.create_task(writer.call("watch",destination=lab,session=session,since=first["cursor"]))
+        await asyncio.sleep(.1)
+        assert not pending.done()
+        args = dict(destination=lab,session=session,id="ssh1",text="fromphone")
+        assert (await writer.call("send",**args))["state"] == "submitted"
+        assert (await pending)["snapshot"]
+        await owner("ssh_disconnect",id=lab)
+        await owner("ssh_connect",id=lab)
+        assert (await writer.call("status",id="ssh1",destination=lab))["state"] == "submitted"
+        await writer.call("send",**args)
+        assert (root/"lab/calls").read_text().splitlines()==["fromphone a"]
+        assert not (root/"calls").exists()
+        await owner("close",destination=lab,session=session)
+        await owner("revoke",peer=writer_peer)
+        await writer.call("list","DENIED",destination=lab)
         await change(peer, ["local", lab])
         assert (await phone.call("catalog", scope_only=True))["project"] == str(root)
         assert len((await phone.call("catalog", destinations_only=True))["destinations"]) == 2

@@ -137,6 +137,23 @@ async fn attach(state: &Path, socket: &Path) -> Result<Value> {
     }
     bail!("SSH_WORKER")
 }
+// The detached host can retire while its SSH stdio proxy is idle. Reopen
+// only a failed IPC connection. Once any byte is sent, never replay a write.
+async fn request(socket: &Path, start: &Mutex<()>, body: Value) -> Result<Value> {
+    let stream = match crate::platform::connect(socket).await {
+        Ok(stream) => stream,
+        Err(_) => {
+            let _guard = start.lock().await;
+            let hello = attach(socket.parent().context("BAD_STATE")?, socket).await?;
+            ensure!(
+                hello["node"] == body["node"] && hello["version"] == crate::RELEASE_TAG.trim(),
+                "SSH_IDENTITY"
+            );
+            crate::platform::connect(socket).await?
+        }
+    };
+    crate::exchange(stream, json!({"worker_v1":body})).await
+}
 pub async fn run(state: &Path) -> Result<()> {
     let socket = Arc::new(state.join("owner.sock"));
     let stdout = Arc::new(Mutex::new(tokio::io::stdout()));
@@ -154,17 +171,19 @@ pub async fn run(state: &Path) -> Result<()> {
     if failed {
         return Ok(());
     }
+    let start = Arc::new(Mutex::new(()));
     let slots = Arc::new(Semaphore::new(32));
     while let Ok(envelope) = line(&mut input, MAX_REQUEST + 4096).await {
         let id = envelope["seq"].as_u64().context("BAD_FRAME")?;
         let slot = slots.clone().acquire_owned().await?;
         let socket = socket.clone();
         let output = stdout.clone();
+        let start = start.clone();
         tokio::spawn(async move {
             let _slot = slot;
             let response = match timeout(
                 Duration::from_secs(31),
-                crate::local(&socket, json!({"worker_v1":envelope["body"]})),
+                request(&socket, &start, envelope["body"].clone()),
             )
             .await
             {

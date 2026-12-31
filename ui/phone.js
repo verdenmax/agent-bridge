@@ -872,8 +872,8 @@ const phone=(()=>{
       offline.id="offlineReading";
       settingsModal("设置",
         settingGroup("入门",guide),
-        settingGroup("设备与连接",computers.shortcut(),settingRow("连接详情","globe",()=>settings(null,true),route)),
-        settingGroup("任务与提醒",options,quotaDisplay.row(settings),offline),
+        settingGroup("设备与连接",computers.shortcut(),...(execution.remote()||execution.rows().length>1?[execution.settings(settings)]:[]),settingRow("连接详情","globe",()=>settings(null,true),route)),
+        settingGroup("任务与提醒",options,quotaDisplay.row(settings),...(execution.remote()?[]:[offline])),
         fileDisplay.options(),
         settingGroup("应用",settingRow("系统权限","shield",permissions),
           settingRow("检查更新","refresh",()=>updates(settings),versionLabel)));
@@ -969,7 +969,7 @@ const phone=(()=>{
     }
     if(connection&&old.v===2)offerRoute(old);
     // Stopping the local service must not wait for an unreachable computer.
-    const allowAlerts=!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active,reportConnection):null;
+    const allowAlerts=!execution.remote()&&!connection&&window.BridgeNative&&!ios?noticeSettings(options,old,active,reportConnection):null;
     if(!connection&&drawerVisit?.settings){
       const restore=drawerVisit.settings,body=$("dialogBody");
       delete drawerVisit.settings;

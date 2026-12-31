@@ -116,3 +116,7 @@ python3 ci/admission.py --host-only
 ```
 
 完整检查由 [GitHub Actions](.github/workflows/admission.yml) 安装固定版本的六个 CLI 工件和一个仅供测试的 Agent SDK，在临时用户目录运行真实交互式终端与本地模拟模型。具体哪些检查使用真实进程，哪些使用夹具，见[测试指南](docs/testing.md)。
+
+## 通过 SSH 使用另一台电脑
+
+在电脑网页打开「设置 → 设备与连接 → 执行设备」，添加已配置免交互登录的 Linux 或 Windows 主机，选择后即可使用该账号下已安装的引擎。手机配对确认时可以只选本机、只选 SSH 设备或同时选择。查看 [准备条件、切换和撤权](docs/components/ssh.md)。

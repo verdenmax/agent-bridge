@@ -386,8 +386,8 @@ impl Store {
         self.db(move |db| {
             // Compare and rotate in the same statement, including across owner windows.
             let changed = db.execute(
-                    "UPDATE grants SET workspace=CASE WHEN scope_root='' THEN ? ELSE workspace END,decide=?,can_files=?,file_policy=?,can_sandbox=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0) AND (?=0 OR scope_root='*')
-                    AND (session<>'' OR (workspace=? AND workspace<>'') OR (scope_root<>'' AND ?=1)) AND (? IS NULL OR rev=?)",
+                    "UPDATE grants SET workspace=CASE WHEN scope_root='' AND workspace<>'ssh-only' THEN ? ELSE workspace END,decide=?,can_files=?,file_policy=?,can_sandbox=?,rev=? WHERE peer=? AND until_ts>? AND (writable=1 OR ?=0) AND (?=0 OR scope_root='*' OR workspace='ssh-only')
+                    AND (session<>'' OR (workspace=? AND workspace<>'') OR ((scope_root<>'' OR workspace='ssh-only') AND ?=1)) AND (? IS NULL OR rev=?)",
                     params![scope,decide,files,policy,sandbox,Uuid::new_v4().to_string(),peer,now(),decide,sandbox,scope,workspace,if_revision,if_revision]
             )?;
             if changed == 0 && let Some(expected) = if_revision {
@@ -469,6 +469,11 @@ impl Store {
         self.db(move |db| {
             let end = if persistent { UNTIL_REVOKED } else { now() + seconds as i64 };
             crate::ssh::validate_selection(db,&destinations)?;
+            // An older binary understands a machine grant but cannot see
+            // destinations. Give SSH-only rows no local root or valid project hash.
+            let (scope,scope_root)=if destinations.iter().any(|d|d=="local"){
+                (scope,scope_root)
+            }else{("ssh-only".into(),String::new())};
             let targets=serde_json::to_string(&destinations)?;
             // Keep existing NOT NULL databases compatible. Only storage encodes None as ''.
             db.execute(
@@ -483,7 +488,7 @@ impl Store {
     pub async fn devices(&self) -> Result<Value> {
         let project = self.1.clone();
         self.db(move |db| {
-            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,scope_root,can_sandbox,rev,file_policy,destinations FROM grants WHERE peer NOT LIKE 'ssh:%' AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'') ORDER BY until_ts DESC")?;
+            let mut q = db.prepare("SELECT peer,NULLIF(session,''),writable,can_interrupt,until_ts,workspace,decide,can_files,CASE WHEN workspace='ssh-only' THEN '*' ELSE scope_root END,can_sandbox,rev,file_policy,destinations FROM grants WHERE peer NOT LIKE 'ssh:%' AND until_ts>? AND (session<>'' OR workspace=? OR workspace='ssh-only' OR scope_root<>'') ORDER BY until_ts DESC")?;
             let rows = q.query_map(params![now(),project], |r| { let root=r.get::<_,String>(8)?;let expiry=r.get::<_,i64>(4)?; Ok(json!({
                 "peer": r.get::<_,String>(0)?, "destinations":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(12)?).map_err(|_|rusqlite::Error::InvalidQuery)?, "session": r.get::<_,Option<String>>(1)?,
                 "write": r.get::<_,bool>(2)?, "interrupt": r.get::<_,bool>(3)?,
@@ -519,7 +524,7 @@ impl Store {
         let project = self.1.clone();
         self.db(move |db| {
             db.query_row(
-                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,scope_root,can_sandbox,file_policy,until_ts,destinations FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR scope_root<>'')",
+                "SELECT NULLIF(session,''),writable,rev,can_interrupt,workspace,decide,can_files,CASE WHEN workspace='ssh-only' THEN '*' ELSE scope_root END,can_sandbox,file_policy,until_ts,destinations FROM grants WHERE peer=? AND until_ts>? AND (session<>'' OR workspace=? OR workspace='ssh-only' OR scope_root<>'')",
                 params![peer, now(),project],
                 |r| {
                     let until:i64=r.get(10)?;

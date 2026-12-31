@@ -1123,7 +1123,7 @@ function header(){
   const title=snapshot?.name||taskTitle(row);
   syncPlainText($("sessionTitle"),title);
   if($("commands").title!==title)$("commands").title=title;
-  syncPlainText(meta,[names[row.engine],row.project].filter(Boolean).join("  ·  "));
+  syncPlainText(meta,[execution.remote()?execution.label():"",names[row.engine],row.project].filter(Boolean).join("  ·  "));
   const details=[meta.textContent,clockLabel(taskTime(row)||row.time,true)].filter(Boolean).join(" · ");
   if(meta.title!==details)meta.title=details;
 }
