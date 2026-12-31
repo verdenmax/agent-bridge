@@ -482,6 +482,9 @@ body:not(.mobile) #modal.fileBrowser[inert]::backdrop{background:#1f224522}
 .callBox .copyPart{position:absolute;right:0;top:0;width:40px;height:40px;padding:9px;color:inherit}
 .previewLimit{font-size:14px;color:var(--muted)}
 .callBox .part+.part{border-top:1px solid var(--line)}
+.patchPart pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.patchPart pre::first-line{color:var(--muted)}
+.webLink{color:var(--accent);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .mobile .callBox pre{background:none;font:14px/1.55 ui-monospace,monospace;padding:5px 48px 13px 14px;margin:0;max-height:none;white-space:pre-wrap;overflow-wrap:anywhere}
 .callBox em{color:#bd3565;font-style:normal}.callBox strong{color:#93691f;font-weight:400}
 .mobile .copyPart{width:48px;height:48px}

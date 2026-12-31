@@ -3051,6 +3051,11 @@ function describeTool(e){
     const queries=fragment?[]:[...new Set(list.filter(v=>typeof v==="string"&&v.trim()))];
     return {title:"网页搜索",icon:"globe",label:status+"在网页中搜索 "+(queries[0]||""),queries};
   }
+  if(/^fileChange$/i.test(name)&&Array.isArray(args?.changes)){
+    const changes=args.changes.filter(change=>change&&typeof change==="object");
+    return {title:"文件修改",icon:"document",
+      label:status+(changes.length?changes.length+" 个文件修改":"文件修改"),changes};
+  }
   return {title:name,icon:"tool",label:status+"调用 "+name};
 }
 // WebKit skips overflow regions during Tab navigation. Include only blocks
@@ -3123,6 +3128,20 @@ function toolPreview(e,view,owner,{linkQueries=false}={}){
   if(e.truncated)parts.push(owner?.querySelector(".previewLimit")||el("p","预览已截断。","previewLimit"));
   if(view.queries?.length){
     for(const q of view.queries)blocks.push(toolBlock(box,"query"+blocks.length,q,"查询",{link:linkQueries}));
+  }else if(view.changes?.length){
+    for(const [index,change] of view.changes.entries()){
+      const path=typeof change.path==="string"?change.path:"未命名文件";
+      const kind=typeof change.kind==="string"?change.kind:change.kind?.type;
+      const label=({add:"新增",create:"新增",delete:"删除",remove:"删除",
+        update:"修改",modify:"修改"}[String(kind).toLowerCase()]||"修改")+" · "+path;
+      let diff=change.diff??change.patch??change.content;
+      if(typeof diff!=="string"&&typeof change.oldText==="string"&&typeof change.newText==="string")
+        diff="--- 原内容\n+++ 新内容\n"+change.newText;
+      if(typeof diff!=="string")diff=JSON.stringify(change,null,2);
+      const row=toolBlock(box,"change"+index,diff,label);
+      row.classList.add("patchPart");
+      blocks.push(row);
+    }
   }else if(view.command){
     blocks.push(toolBlock(box,"command",view.command,view.argv?"参数列表":"命令",{syntax:!view.argv}));
   }else if(e.input)blocks.push(toolBlock(box,"input",e.input,e.truncated?"可见输入":"输入"));

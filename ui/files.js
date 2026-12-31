@@ -196,6 +196,22 @@ const messageFiles=(()=>{
     b.title=f.path+(f.line?" · 第 "+f.line+" 行":"");b.prepend(icon("document"));
     return b;
   }
+  // External Markdown links stay web links and never enter the project file resolver.
+  function externalLink(raw,label){
+    let url;
+    try{
+      const parsed=new URL(raw);
+      if(!["http:","https:"].includes(parsed.protocol)||!parsed.host||parsed.username||parsed.password)return;
+      url=parsed.href;
+    }catch{return;}
+    const a=el("a",label||url,"webLink");
+    a.href=url;a.target="_blank";a.rel="noopener noreferrer";a.title=url;
+    if(mobile)a.onclick=event=>{
+      event.preventDefault();
+      native({action:"openLink",url}).catch(()=>{});
+    };
+    return a;
+  }
   // Keep absolute and explicitly relative paths together across spaces:
   // the tail of "./初稿 A/file.txt" could name another file. Stop at the first filename.
   // Scoped packages and image scale suffixes are common after a path
@@ -204,7 +220,7 @@ const messageFiles=(()=>{
   const relative=String.raw`[${word}-]+[\\/](?:[${word}@./\\-]|${segment})+`;
   const local=localScheme.source.slice(1)+String.raw`/(?:[a-z]:/)?[${word}@./-]+`;
   const standalone=String.raw`(?:${local}|${prefixed}|${relative})\.[\w-]{1,12}(?:${locator.source})?`;
-  const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|\b[a-z][\w+.-]*://\S+`,"giu");
+  const paths=new RegExp(String.raw`(?:^|[\s,，。；：、(（“‘「<])(${standalone})(?=$|[\s,，。；：、)）”’」>]|\.(?:$|\s))|(\b[a-z][\w+.-]*://[^\s<>()]+)`,"giu");
   const documentName=/\.(?:md|mdown|markdown|mkd|txt|[ct]sv|jsonl?|docx?|pptx?|xlsx?|od[pts]|rtf|pdf|ipynb|epub|zip|7z|rar|tar|gz|tgz|bz2|tbz2?|xz|txz|zst|zstd|tzst|png|jpe?g|gif|webp|heic|avif|bmp|tiff?|mp[34]|mov|m4[av]|webm|wav|ogg|flac)$/i;
   // Inline code may contain an entire command or a glob. Offer ambiguous
   // paths with spaces through explicit ./ paths or Markdown destinations.
@@ -291,7 +307,15 @@ const messageFiles=(()=>{
       if(!s.includes(".")||!/[\\/]/.test(s)){if(s)node.append(s);return;}
       let pos=0;
       for(const match of s.matchAll(paths)){
-        if(!match[1])continue; // Do not reinterpret part of a URL.
+        if(match[2]){
+          const raw=match[2].replace(/[.,，。；：、!?！？]+$/,"");
+          const a=externalLink(raw,raw);
+          if(!a)continue;
+          node.append(s.slice(pos,match.index),a);
+          pos=match.index+raw.length;
+          continue;
+        }
+        if(!match[1])continue;
         const raw=match[1],f=ref(raw);
         if(!f)continue;
         node.append(s.slice(pos,match.index+match[0].length-raw.length),link(record(f,true),raw));
@@ -372,10 +396,13 @@ const messageFiles=(()=>{
         plain(text.slice(pos,match.index));
         if(through<0){node.append(text.slice(match.index));return;}
         const singleLine=!text.slice(match.index,through).includes("\n");
-        const f=singleLine&&!escaped&&ref(destination(text.slice(end+2,through)),"link");
+        const target=destination(text.slice(end+2,through));
         const caption=text.slice(parts.lastIndex,end).replace(/^(`|\*\*)(.+)\1$/,"$2");
         const label=caption.trim()?caption:"";
-        if(!f)node.append(text.slice(match.index,through+1));
+        const external=singleLine&&!escaped&&externalLink(target,label);
+        const f=external?null:singleLine&&!escaped&&ref(target,"link");
+        if(external&&token!=="![")node.append(external);
+        else if(!f)node.append(text.slice(match.index,through+1));
         else if(thread?.offline||token!=="!["||label&&(match.index||through+1<text.length||node.matches?.("li,td,th")))
           node.append(link(record(f),label));
         else if(refs){

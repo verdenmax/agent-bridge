@@ -35,6 +35,13 @@ enum Path {
     Forward,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Wait {
+    Normal,
+    Progress,
+    VerifyPath,
+}
+
 struct Link {
     conn: Connection,
     _endpoint: Endpoint,
@@ -62,7 +69,7 @@ impl Link {
         Ok(Self::new(ep, conn, path))
     }
 
-    async fn exchange(&self, bytes: &[u8], watch_progress: bool) -> Result<Value> {
+    async fn exchange(&self, bytes: &[u8], wait: Wait) -> Result<Value> {
         const MAX_REPLY: usize = 4 * 1024 * 1024;
         const IDLE: Duration = Duration::from_secs(6);
         // Waiting locally is not evidence of network failure. Start the
@@ -72,13 +79,27 @@ impl Link {
             let (mut send, recv) = self.conn.open_bi().await?;
             send.write_all(bytes).await?;
             send.finish()?;
-            Ok::<_, anyhow::Error>(recv)
+            Ok::<_, anyhow::Error>((send, recv))
         };
-        let reply = if watch_progress {
+        let reply = if wait != Wait::Normal {
             // A slow download is healthy while this stream keeps advancing.
             // Keep partial bytes private until a complete response arrives.
-            let mut recv = timeout(IDLE, start).await.context("OFFLINE")??;
+            let (send, mut recv) = timeout(IDLE, start).await.context("OFFLINE")??;
             let mut reply = Vec::new();
+            if wait == Wait::VerifyPath {
+                // A socket may outlive its network when the phone wakes.
+                // An ACK proves delivery even while the host is enumerating
+                // tasks. Never delay a response just to wait for its ACK.
+                tokio::select! {
+                    part = recv.read_chunk(MAX_REPLY) => {
+                        let Some(part) = part? else { anyhow::bail!("BAD_FRAME") };
+                        reply.extend_from_slice(&part);
+                    }
+                    ack = timeout(Duration::from_millis(1200), send.stopped()) => {
+                        ensure!(ack.context("OFFLINE")??.is_none(), "OFFLINE");
+                    }
+                }
+            }
             while let Some(part) = timeout(IDLE, recv.read_chunk(MAX_REPLY))
                 .await
                 .context("OFFLINE")??
@@ -88,7 +109,7 @@ impl Link {
             }
             reply
         } else {
-            start.await?.read_to_end(MAX_REPLY).await?
+            start.await?.1.read_to_end(MAX_REPLY).await?
         };
         Ok(serde_json::from_slice(&reply)?)
     }
@@ -98,11 +119,14 @@ impl Link {
     // can read its own device list even when every SSH worker is offline.
     async fn route_info(&self) -> Result<Value> {
         let view = self
-            .exchange(br#"{"op":"catalog","scope_only":true}"#, false)
+            .exchange(br#"{"op":"catalog","scope_only":true}"#, Wait::Normal)
             .await?;
         if view["ok"] == false && view["error"] == "DESTINATION_REQUIRED" {
             return self
-                .exchange(br#"{"op":"catalog","destinations_only":true}"#, false)
+                .exchange(
+                    br#"{"op":"catalog","destinations_only":true}"#,
+                    Wait::Normal,
+                )
                 .await;
         }
         Ok(view)
@@ -161,7 +185,7 @@ impl Pair {
                 Ok(link) => Ok(link),
                 Err(_) => self.forwarded().await,
             },
-            _ = sleep(Duration::from_millis(1400)) => {}
+            _ = sleep(Duration::from_millis(400)) => {}
         }
         let forward = self.forwarded();
         tokio::pin!(forward);
@@ -312,11 +336,16 @@ pub(super) async fn request(
     let history = body["session"]
         .as_str()
         .is_some_and(|id| id.starts_with("log-"));
-    let watch_progress = matches!(
-        body["op"].as_str(),
-        Some("list" | "file_chunk" | "attachment" | "read_file")
-    ) || (body["op"] == "watch" && !history)
-        || (body["op"] == "catalog" && body["scope_only"] == true);
+    let wait = match body["op"].as_str() {
+        _ if !auto => Wait::Normal,
+        Some("list") => Wait::VerifyPath,
+        Some("catalog") if body["scope_only"] == true || body["destinations_only"] == true => {
+            Wait::VerifyPath
+        }
+        Some("file_chunk" | "attachment" | "read_file") => Wait::Progress,
+        Some("watch") if !history => Wait::Progress,
+        _ => Wait::Normal,
+    };
     let mut retry = None;
     let alerts = body["op"] == "alerts";
     // Allow one full twelve-second alerts poll ahead of us, but don't open
@@ -392,7 +421,7 @@ pub(super) async fn request(
                 } else {
                     None
                 };
-                link.exchange(bytes, watch_progress && auto).await
+                link.exchange(bytes, wait).await
             };
             Ok::<_, anyhow::Error>((link, response))
         };

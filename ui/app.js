@@ -3327,7 +3327,13 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
   refreshing=request;
   const stale=()=>c!==cycle||id!==version||client!==agentClient||refreshing!==request;
   try{
-    const list=await rpc("list",{},viewSignal());
+    // Opening or waking a phone always needs both reads. Start them on
+    // the same connection, but publish neither roster nor controls until
+    // their grant revisions agree. A sealed device needs a fresh check.
+    const [list,initialGrant]=await Promise.all([
+      rpc("list",{},viewSignal()),
+      mobile&&(verifyScope||!online)&&!computers.sealed()?readScope():null
+    ]);
     if(stale())return;
     // On the desktop the same managed binding timestamps the running
     // row and final reply. A pre-reply roster cannot supersede that reply.
@@ -3344,7 +3350,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
     }
     let grant;
     const retryDrawer=mobile&&$("modal").open&&$("dialogBody").querySelector(".navScopeRetry");
-    if(mobile&&(verifyScope||retryDrawer||!online||computers.sealed()||needsScope(list))){
+    if(mobile&&(initialGrant||verifyScope||retryDrawer||!online||computers.sealed()||needsScope(list))){
       // The drawer may still be waiting for an older grant. Verify independently
       // before restoring pending work, even on hosts without revisions.
       const revision=list[0]?.grant_revision;
@@ -3355,7 +3361,7 @@ async function refresh({writerCheck=false,verifyScope=false,retryGrant=true,afte
         foregroundCycle=cycle;
         controls();
       }
-      grant=await (changed||computers.sealed()?queryScope():readScope());
+      grant=initialGrant&&!computers.sealed()?initialGrant:await (changed||computers.sealed()?queryScope():readScope());
       if(stale())return;
       if(revision&&catalog?.grant_revision&&revision!==catalog.grant_revision){
         // A grant change can overtake an already authorized list. Re-read

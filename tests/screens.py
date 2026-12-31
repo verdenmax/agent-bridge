@@ -9754,6 +9754,23 @@ print(json.dumps({"type":"control_response","response":{"request_id":req["reques
                 {engine:"codex",project:"C:/work"});
               return [...row.querySelectorAll(".replyFiles .fileOpen")].map(b=>b.title);
             }""")==["src/main.rs · 第 9 行","img/p.png","src/util.rs · 第 3 行","报告.markdown","数据.tsv","图.webp"]
+            assert await page.evaluate("""()=>{
+              const row=messageRow({role:"assistant",text:
+                "[PlugHelm](https://github.com/test/plughelm/commit/1234) and https://github.com/test/other"},
+                {engine:"codex",project:"C:/work"});
+              return [...row.querySelectorAll(".webLink")].map(a=>[a.textContent,a.href,a.target]);
+            }""")==[
+              ["PlugHelm","https://github.com/test/plughelm/commit/1234","_blank"],
+              ["https://github.com/test/other","https://github.com/test/other","_blank"]]
+            assert await page.evaluate("""()=>{
+              const e={kind:"tool",id:"edit",name:"fileChange",status:"done",
+                input:JSON.stringify({changes:[{kind:{type:"add"},path:"docs/protocol.md",
+                  diff:"+## 新增\n+内容\n"}]})};
+              const view=describeTool(e),box=document.createElement("div");
+              box.append(...toolPreview(e,view));
+              return [view.title,box.querySelectorAll(".patchPart").length,
+                box.querySelector(".patchPart").textContent.includes("+## 新增")];
+            }""")==["文件修改",1,True]
             # Literal half-open intervals and a link still streaming must not swallow adjacent cells.
             assert await page.evaluate("""()=>tableCells("| [09:00, 10:00) | [说明](src/ | 甲 |")""")==[
                 "[09:00, 10:00)","[说明](src/","甲"]
