@@ -40,6 +40,7 @@ struct Link {
     _endpoint: Endpoint,
     path: Path,
     probe: std::sync::Mutex<Option<&'static str>>,
+    streams: Semaphore,
     polls: Semaphore,
 }
 impl Link {
@@ -49,8 +50,9 @@ impl Link {
             _endpoint: endpoint,
             path,
             probe: Default::default(),
-            // The host accepts ten concurrent streams per connection. Leave
-            // room for fresh snapshots and commands after a foreground resume.
+            // Match net::listen. Polls acquire their smaller budget first so
+            // queued observers cannot occupy the slots for user commands.
+            streams: Semaphore::new(10),
             polls: Semaphore::new(5),
         }
     }
@@ -60,12 +62,50 @@ impl Link {
         Ok(Self::new(ep, conn, path))
     }
 
-    async fn exchange(&self, bytes: &[u8]) -> Result<Value> {
-        let (mut send, mut recv) = self.conn.open_bi().await?;
-        send.write_all(bytes).await?;
-        send.finish()?;
-        let reply = recv.read_to_end(4 * 1024 * 1024).await?;
+    async fn exchange(&self, bytes: &[u8], watch_progress: bool) -> Result<Value> {
+        const MAX_REPLY: usize = 4 * 1024 * 1024;
+        const IDLE: Duration = Duration::from_secs(6);
+        // Waiting locally is not evidence of network failure. Start the
+        // route timeout only once the request has a stream slot.
+        let _slot = self.streams.acquire().await?;
+        let start = async {
+            let (mut send, recv) = self.conn.open_bi().await?;
+            send.write_all(bytes).await?;
+            send.finish()?;
+            Ok::<_, anyhow::Error>(recv)
+        };
+        let reply = if watch_progress {
+            // A slow download is healthy while this stream keeps advancing.
+            // Keep partial bytes private until a complete response arrives.
+            let mut recv = timeout(IDLE, start).await.context("OFFLINE")??;
+            let mut reply = Vec::new();
+            while let Some(part) = timeout(IDLE, recv.read_chunk(MAX_REPLY))
+                .await
+                .context("OFFLINE")??
+            {
+                ensure!(part.len() <= MAX_REPLY - reply.len(), "BAD_FRAME");
+                reply.extend_from_slice(&part);
+            }
+            reply
+        } else {
+            start.await?.read_to_end(MAX_REPLY).await?
+        };
         Ok(serde_json::from_slice(&reply)?)
+    }
+
+    // Validate the gateway, independent of the selected execution machine.
+    // Older gateways only understand scope_only. A destination-only grant
+    // can read its own device list even when every SSH worker is offline.
+    async fn route_info(&self) -> Result<Value> {
+        let view = self
+            .exchange(br#"{"op":"catalog","scope_only":true}"#, false)
+            .await?;
+        if view["ok"] == false && view["error"] == "DESTINATION_REQUIRED" {
+            return self
+                .exchange(br#"{"op":"catalog","destinations_only":true}"#, false)
+                .await;
+        }
+        Ok(view)
     }
 }
 
@@ -153,7 +193,7 @@ impl Pair {
             // Refresh candidates only through an authenticated connection to the
             // same host. Never adopt a new coordinator, relay policy or identity.
             if refresh && let Some(current) = original.upgrade() {
-                let ask = current.exchange(br#"{"op":"catalog","scope_only":true}"#);
+                let ask = current.route_info();
                 if let Ok(Ok(view)) = timeout(Duration::from_secs(3), ask).await
                     && view["ok"] == true
                     && let Ok((addr, Route::Direct(server))) =
@@ -180,7 +220,7 @@ impl Pair {
                 }
             };
             // A handshake alone says nothing about the current grant or the response path.
-            let check = next.exchange(br#"{"op":"catalog","scope_only":true}"#);
+            let check = next.route_info();
             let Ok(Ok(reply)) = timeout(Duration::from_secs(4), check).await else {
                 note("validation");
                 continue;
@@ -272,8 +312,10 @@ pub(super) async fn request(
     let history = body["session"]
         .as_str()
         .is_some_and(|id| id.starts_with("log-"));
-    let quick = body["op"] == "list"
-        || (body["op"] == "watch" && !history)
+    let watch_progress = matches!(
+        body["op"].as_str(),
+        Some("list" | "file_chunk" | "attachment" | "read_file")
+    ) || (body["op"] == "watch" && !history)
         || (body["op"] == "catalog" && body["scope_only"] == true);
     let mut retry = None;
     let alerts = body["op"] == "alerts";
@@ -350,14 +392,7 @@ pub(super) async fn request(
                 } else {
                     None
                 };
-                if quick && auto {
-                    timeout(Duration::from_secs(6), link.exchange(bytes))
-                        .await
-                        .context("OFFLINE")
-                        .and_then(|r| r)
-                } else {
-                    link.exchange(bytes).await
-                }
+                link.exchange(bytes, watch_progress && auto).await
             };
             Ok::<_, anyhow::Error>((link, response))
         };

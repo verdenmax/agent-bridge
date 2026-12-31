@@ -77,13 +77,25 @@ async def observer_pressure(phone, b, key):
     # Hold ten unchanged cursors across a resume, independent of how many
     # workers Python selects for user commands on the CI machine.
     cursor = (await phone.call("alerts"))["cursor"]
+    # A burst of previews and the approval polls share one transport.
+    path = "preview.txt"
+    blocks = [bytes([i]) * (192 * 1024) for i in range(16)]
+    (b.project / path).write_bytes(b"".join(blocks))
+    first = await phone.call("file_chunk", session=key, path=path)
+    async def read(i):
+        page = await phone.call("file_chunk", session=key, path=path,
+                                offset=i * first["next"], version=first["version"])
+        assert base64.b64decode(page["data"]) == blocks[i]
+
     poll = dict(action="rpc", target=phone.target, body=dict(op="alerts", since=cursor))
     loop = asyncio.get_running_loop()
     with ThreadPoolExecutor(max_workers=10) as readers:
         pending = [loop.run_in_executor(readers, phone.native, poll) for _ in range(10)]
         try:
             await asyncio.sleep(.25)
-            sent = await phone.call("send", session=key, id="resume1", text="resume-probe")
+            sent, _ = await asyncio.gather(
+                phone.call("send", session=key, id="resume1", text="resume-probe"),
+                asyncio.gather(*(read(i) for i in range(len(blocks)))))
             assert sent["state"] == "submitted"
             assert (await phone.call("watch", session=key))["snapshot"]
             assert (await phone.call("alerts"))["cursor"] == cursor
@@ -270,7 +282,7 @@ async def protocol(b, link):
         await wait
         assert not await local("devices")
         await phone.call("history",session=key,error="DENIED")
-        await b.call("grant", peer, key, "--write", "--decide")
+        await b.call("grant", peer, key, "--workspace", "--write", "--decide", "--files")
         await background_dial(phone)
         await observer_pressure(phone, b, key)
         await b.call("revoke", peer)
@@ -371,6 +383,19 @@ class Gateway(Forward):
     reachable = False
     forwarded = 0
 
+    async def setup(self, b):
+        host = await b.call("address")
+        port = next(int(a["Ip"].split(":")[1]) for a in host["addrs"] if "Ip" in a and "[" not in a["Ip"])
+        self.upstream = ("127.0.0.1", port)
+        self.broker = rendezvous["Broker"](host["id"], local_test=True)
+        self.desktop = rendezvous["Desktop"](("127.0.0.1", int(self.address.split(":")[1])), self.upstream)
+
+    async def restore_direct(self, phone, **fields):
+        self.reachable = True
+        async with asyncio.timeout(32):
+            while (await phone.call("catalog", **fields))["connection_path"] not in ("p2p", "lan", "ipv6"):
+                await asyncio.sleep(.2)
+
     def datagram_received(self, data, address):
         if len(data) == 36 and data[:4] in (b"ABQ2", b"ABR2", b"ABH2"):
             if self.reachable:
@@ -380,12 +405,33 @@ class Gateway(Forward):
         super().datagram_received(data, address)
 
 
+async def interrupted_download(b, phone, gateway):
+    # Put a removable UDP hop on the punched path only. Blackhole it after
+    # the first chunk without telling the mobile library about the outage.
+    await asyncio.to_thread(phone.native, dict(action="disconnect"))
+    hop, direct = await asyncio.get_running_loop().create_datagram_endpoint(
+        Forward, local_addr=("127.0.0.1", 0))
+    direct.upstream = gateway.upstream
+    gateway.desktop.destination = hop.get_extra_info("sockname")
+    path = "download.txt"
+    content = b"a" * (192 * 1024) + b"after-failover"
+    (b.project / path).write_bytes(content)
+    try:
+        assert (await phone.call("catalog", scope_only=True))["connection_path"] == "p2p"
+        head = await phone.call("file_chunk", path=path)
+        gateway.reachable = False
+        direct.upstream = None
+        tail = await phone.call("file_chunk", path=path, offset=head["next"], version=head["version"])
+        assert base64.b64decode(head["data"]) + base64.b64decode(tail["data"]) == content
+        assert (await phone.call("catalog", scope_only=True))["connection_path"] == "forward"
+    finally:
+        gateway.desktop.destination = gateway.upstream
+        hop.close()
+    await gateway.restore_direct(phone, scope_only=True)
+
+
 async def automatic(b, link, root):
-    host = await b.call("address")
-    port = next(int(a["Ip"].split(":")[1]) for a in host["addrs"] if "Ip" in a and "[" not in a["Ip"])
-    root.upstream = ("127.0.0.1", port)
-    root.broker = rendezvous["Broker"](host["id"], local_test=True)
-    root.desktop = rendezvous["Desktop"](("127.0.0.1", int(root.address.split(":")[1])), root.upstream)
+    await root.setup(b)
     addr, secret = link.split("#")
     async with aiohttp.ClientSession(headers={"X-Bridge":secret, "Origin":addr[:-1]}) as http:
         async def local(op, **args):
@@ -407,7 +453,7 @@ async def automatic(b, link, root):
         claim = await local("pair_check", token=token)
         assert code["code"] == claim["code"] and root.forwarded
         await local("pair_confirm", token=token, peer=claim["peer"], workspace=True,
-                    machine=True, write=True, interrupt=False, seconds=120)
+                    machine=True, write=True, files=True, interrupt=False, seconds=120)
         scope = await phone.call("catalog", scope_only=True)
         assert scope["connection_path"] == "forward" and scope["direct_target"]["fallback"] == "forward"
         key = (await local("new"))["session"]
@@ -415,14 +461,12 @@ async def automatic(b, link, root):
         pending = asyncio.create_task(phone.call("watch", session=key, since=first["cursor"]))
         await asyncio.sleep(.1)
         assert not pending.done()
-        root.reachable = True
-        async with asyncio.timeout(32):
-            while (await phone.call("catalog", scope_only=True))["connection_path"] not in ("p2p","lan","ipv6"):
-                await asyncio.sleep(.2)
+        await root.restore_direct(phone, scope_only=True)
         await phone.call("send", id="once", session=key, text="seamless")
         await pending
         await b.until(key, lambda s:"used a" in str(s))
         assert Path(b.project, "calls").read_text().splitlines() == ["seamless a"]
+        await interrupted_download(b, phone, root)
         root.transport.close()
         assert "seamless" in str(await phone.call("history", session=key))
         # A history watch verifies and replays ACP. A slow engine response on
@@ -985,6 +1029,15 @@ async def codex_receipts(b, _link):
         await server.cleanup()
 
 
+async def with_gateway(experiment):
+    transport, gateway = await asyncio.get_running_loop().create_datagram_endpoint(
+        Gateway, local_addr=("127.0.0.1", 0))
+    try:
+        await main(experiment, gateway)
+    finally:
+        transport.close()
+
+
 async def check_routes():
     await main(codex_receipts)
     await main()
@@ -994,12 +1047,7 @@ async def check_routes():
         await main(forwarded, forward)
     finally:
         transport.close()
-    transport, gateway = await asyncio.get_running_loop().create_datagram_endpoint(
-        Gateway, local_addr=("127.0.0.1", 0))
-    try:
-        await main(automatic, gateway)
-    finally:
-        transport.close()
+    await with_gateway(automatic)
     transport, coordinator = await asyncio.get_running_loop().create_datagram_endpoint(
         Direct, local_addr=("127.0.0.1", 0))
     try:

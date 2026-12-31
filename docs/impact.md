@@ -9,7 +9,7 @@
 | 改动起点 | 还要检查 | 可能一起失效的行为 | 测试锚点 |
 |---|---|---|---|
 | `mobile/core/src/lib.rs` | `mobile/core/src/routes.rs` `mobile/core/src/harmony.rs` `mobile/harmony/entry/src/main/cpp/bridge.c` `ui/app.js` `tests/clients.py` | 设备身份、调用时限和系统外壳的回复 | HM01 PAIR05 NET02 |
-| `mobile/core/src/routes.rs` | `mobile/core/src/lib.rs` `relay/client/src/lib.rs` `tests/clients.py` | 直连和转发、切换连接、并发 watch | NET03 NET05 |
+| `mobile/core/src/routes.rs` | `mobile/core/src/lib.rs` `src/net.rs` `relay/client/src/lib.rs` `tests/clients.py` `tests/ssh.py` | 单连接并发、直连和转发切换、仅授权 SSH 设备时的路径验证 | NET03 NET05 SSH02 |
 | `mobile/core/src/harmony.rs` | `mobile/harmony/entry/src/main/ets/Device.ets` `mobile/harmony/entry/src/main/ets/pages/Index.ets` `ui/devices.js` `ui/history-cache.js` `ui/offline-files.js` `tests/harmony.py` | 鸿蒙本机密钥、切换电脑、缓存隔离和撤权 | HM01 |
 | `src/ssh.rs` | `src/store.rs` `src/desk.rs` `src/net.rs` `ui/devices.js` `tests/ssh.py` | 设备选择、授权修订、断开与移除 | SSH01 SSH02 SSH03 |
 | `src/ssh/install.rs` | `src/ssh.rs` `packaging/assemble.sh` `tests/ssh.py` | 跨系统安装、版本和校验 | SSH01 |

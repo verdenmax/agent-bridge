@@ -6,7 +6,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from clients import Phone, decode, main
+from clients import Phone, decode, with_gateway
 
 
 def transport(root):
@@ -33,6 +33,9 @@ assert alias in ("lab", "other")
 home = base / alias
 os.chdir(home)
 os.environ["HOME"] = str(home)
+# The gateway's UDP listener settings do not travel over SSH.
+os.environ.pop("BRIDGE_FORWARD_ADDR", None)
+os.environ.pop("BRIDGE_DIRECT_PAIR", None)
 if not cmd.endswith(" worker"):
     os.environ["PATH"] = "/usr/bin:/bin"
 os.execl("/bin/sh", "sh", "-c", cmd)''',
@@ -127,7 +130,8 @@ async def journey(link, root, lab):
         print("PASS SSH03",flush=True)
 
 
-async def exercise(b, link):
+async def exercise(b, link, gateway):
+    await gateway.setup(b)
     root = Path(b.project)
     for name in ("lab", "other"):
         (root / name).mkdir(mode=0o700)
@@ -136,17 +140,19 @@ async def exercise(b, link):
     async def owner(op, error=None, **fields):
         return await b.call("action", stdin=json.dumps(dict(op=op, **fields)).encode(), error=error)
 
-    async def pair(ids, write=False):
+    async def pair(ids, write=False, files=False, via_forward=False):
         phone = Phone()
         issued = await owner("pair_start", workspace=True)
         phone.target = decode(issued)
+        if via_forward:
+            phone.target["to"]["addrs"] = []
         assert "destinations" not in phone.target
         token = phone.target.pop("token")
         code = await phone.call("pair_claim", token=token)
         claim = await owner("pair_check", token=token)
         assert claim["code"] == code["code"]
         args = dict(token=token, peer=claim["peer"], workspace=True, machine=True,
-                    write=write, interrupt=False, seconds=600)
+                    write=write, files=files, interrupt=False, seconds=600)
         await owner("pair_confirm", "BAD_GRANT", **args, destinations=[])
         await owner("pair_confirm", **args, **({"destinations":ids} if ids else {}))
         return phone, claim["peer"]
@@ -195,10 +201,21 @@ async def exercise(b, link):
         assert "event_cache" not in scope
         assert not scope["write"] and scope["machine"] and scope["project"] == str(root / "lab")
         await phone.call("create", "DENIED", id="empty", destination=lab)
+        # A phone with no local grant can recover direct access to the
+        # gateway while reading a file on the selected SSH machine.
+        writer, writer_peer = await pair([lab], write=True, files=True, via_forward=True)
+        assert (await writer.call("catalog", destinations_only=True))["connection_path"] == "forward"
+        session = (await owner("new",destination=lab))["session"]
+        file = dict(destination=lab, session=session, path="parts.txt")
+        content = b"abc" * 70000
+        (root / "lab" / file["path"]).write_bytes(content)
+        head = await writer.call("file_chunk", **file)
+        await gateway.restore_direct(writer, destinations_only=True)
+        await writer.call("catalog", "DESTINATION_REQUIRED", scope_only=True)
+        tail = await writer.call("file_chunk", **file, offset=head["next"], version=head["version"])
+        assert base64.b64decode(head["data"]) + base64.b64decode(tail["data"]) == content
         # A long poll cannot block a concurrent send, and a repeated ID
         # after reconnect must still resolve to just one native invocation.
-        writer, writer_peer = await pair([lab],write=True)
-        session = (await owner("new",destination=lab))["session"]
         first = await writer.call("watch",destination=lab,session=session)
         pending = asyncio.create_task(writer.call("watch",destination=lab,session=session,since=first["cursor"]))
         await asyncio.sleep(.1)
@@ -234,4 +251,4 @@ async def exercise(b, link):
 
 
 if __name__ == "__main__":
-    asyncio.run(main(exercise))
+    asyncio.run(with_gateway(exercise))
