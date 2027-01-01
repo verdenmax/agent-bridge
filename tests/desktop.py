@@ -1396,6 +1396,7 @@ async def busy_history(b,root,key,prior):
     first=await b.call("watch",key,"--since",prior)
     page=first["snapshot"]
     assert page["writer_busy"] and page["history_source"]=="local" and page["partial"],page
+    assert page["history_state"]=="failed",page
     user,answer,call,error=page["events"]
     assert user["text"]=="my question" and user["timestamp"]=="2026-10-09T12:23:01Z"
     assert answer["text"]=="checking" and answer["usage"]["input_tokens"]==15
@@ -1408,6 +1409,13 @@ async def busy_history(b,root,key,prior):
     log.write_text(data+step(5,"PLANNER_RESPONSE",content="updated"))
     later=await b.call("watch",key,"--since",first["cursor"])
     assert later["snapshot"]["events"][-1]["text"]=="updated"
+    pending_data=step(0,"USER_INPUT",source="USER_EXPLICIT",content="<USER_REQUEST>my question</USER_REQUEST>")
+    pending_data+=step(1,"PLANNER_RESPONSE",content="checking",
+        tool_calls=[dict(name="run_command",id="pending",args=json.dumps(dict(command="echo wait")))])
+    pending_data+=step(2,"GENERIC",tool_call_id="pending",content="",status="PENDING")
+    log.write_text(pending_data)
+    pending=(await b.call("watch",key,"--since",later["cursor"]))["snapshot"]
+    assert pending["history_state"]=="waiting_confirmation",pending
     # A later command can reuse the same offset, length and native ID.
     assert later["snapshot"]["events"][2]["id"]==call["id"]
     log.write_text(data.replace("echo ok","echo no"))

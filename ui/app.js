@@ -2168,11 +2168,22 @@ function controls(){
   $("writerNotice").toggleAttribute("hidden",!occupied);
   if(occupied){
     const running=desktopBusy(current)||history&&snapshot.desktop_running;
-    syncPlainText($("writerTitle"),running?"其他应用正在执行此对话":"其他应用仍占用此对话");
+    const observed=history&&current.engine==="antigravity"?snapshot.history_state:"";
+    const title=observed==="waiting_confirmation"?"其他应用正在等待确认":
+      observed==="running_tool"?"其他应用正在执行工具":
+      observed==="failed"?"其他应用上一轮失败":
+      observed==="completed"?"其他应用已完成本轮":
+      running?"其他应用正在执行此对话":"其他应用仍占用此对话";
+    syncPlainText($("writerTitle"),title);
     const state=running?"":rechecked===version?"仍被占用，未检测到执行。":"未检测到执行。";
     const checking=checkingWriter===version;
+    const observedText=observed==="waiting_confirmation"?"当前记录显示原终端正在等待工具确认。":
+      observed==="running_tool"?"当前记录显示原终端正在运行工具。":
+      observed==="failed"?"当前记录显示上一轮未完成，原终端返回了失败状态。":
+      observed==="completed"?"当前记录显示上一轮已经完成，原终端仍保留写入权。":"";
     const message=current.engine==="antigravity"?
       (rechecked===version?"仍被占用。":"")+"请在原 Antigravity 客户端关闭此对话后重试。"+
+        (observedText?" "+observedText:"")+
         (snapshot.history_source==="local"?(snapshot.history_unrecognized?"本地只读记录中有无法解析的步骤。":snapshot.history_incomplete?"本地只读记录可能不完整。":"正在显示本地只读记录。"):
           snapshot.events?.length?"当前显示上次读取的记录。":"暂时没有可核对的本地记录。"):
       "请在原客户端关闭此对话后重试。"+state;

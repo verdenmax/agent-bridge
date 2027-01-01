@@ -336,7 +336,7 @@ impl Mirror {
             history.add(&row.key, scope, offset, &step);
         }
         missing |= history.unsupported;
-        let mut page = json!({"history_unrecognized":history.unsupported,"mirror_id":scope,"writer_busy":true,"history_source":"local","mirror_format":2,"events":history.rows,
+        let mut page = json!({"history_unrecognized":history.unsupported,"history_state":history.state.unwrap_or("unknown"),"mirror_id":scope,"writer_busy":true,"history_source":"local","mirror_format":2,"events":history.rows,
             "before":next,"partial":missing || next.is_some(),"history_incomplete":missing});
         if let Some(usage) = history.usage {
             page["usage"] = usage;
@@ -387,6 +387,10 @@ pub(crate) async fn busy(
 #[derive(Default)]
 struct History {
     unsupported: bool,
+    // This is a bounded projection of the last known native step. It never
+    // includes tool arguments or engine diagnostics, and unknown structures
+    // remain unknown instead of being guessed as an active turn.
+    state: Option<&'static str>,
     rows: Vec<Value>,
     pending: Vec<(u64, Option<String>, usize)>,
     usage: Option<Value>,
@@ -413,6 +417,25 @@ fn step_status(step: &Value) -> &'static str {
         "DONE" | "COMPLETED" => "done",
         "ERROR" | "FAILED" | "CANCELLED" | "CANCELED" => "failed",
         "RUNNING" | "PENDING" => "running",
+        _ => "unknown",
+    }
+}
+
+fn generic_state(step: &Value) -> &'static str {
+    if step["exit_code"].as_i64().is_some_and(|code| code != 0) {
+        return "failed";
+    }
+    match step["status"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_start_matches("CORTEX_STEP_STATUS_")
+    {
+        "PENDING" | "WAITING_CONFIRMATION" | "WAITING_FOR_CONFIRMATION" => "waiting_confirmation",
+        "RUNNING" => "running_tool",
+        "ERROR" | "FAILED" | "CANCELLED" | "CANCELED" => "failed",
+        // A completed tool is followed by another planner/model step in a
+        // normal turn. Keep the state active until that step arrives.
+        "DONE" | "COMPLETED" => "running",
         _ => "unknown",
     }
 }
@@ -445,11 +468,22 @@ impl History {
                     None | Some("USER_EXPLICIT" | "USER")
                 ) =>
             {
+                self.state = Some("running");
                 let mut message = text_event("user", user_body(text));
                 content::mirror_media(&mut message, &step["media"]);
                 self.rows.push(message);
             }
             "PLANNER_RESPONSE" | "MODEL_RESPONSE" => {
+                self.state = Some(
+                    if step["tool_calls"]
+                        .as_array()
+                        .is_some_and(|calls| !calls.is_empty())
+                    {
+                        "running_tool"
+                    } else {
+                        "completed"
+                    },
+                );
                 let mut usage = json!({});
                 for field in [
                     "input_tokens",
@@ -513,6 +547,7 @@ impl History {
                 }
             }
             "GENERIC" => {
+                self.state = Some(generic_state(step));
                 let mut matches = self.pending.iter().filter(|(expected, id, _)| {
                     if let Some(actual) = step["tool_call_id"].as_str() {
                         id.as_deref() == Some(actual)
@@ -552,6 +587,7 @@ impl History {
                 }
             }
             "ERROR" | "ERROR_MESSAGE" => {
+                self.state = Some("failed");
                 // Never export free-form engine diagnostics or local paths.
                 self.rows
                     .push(text_event("system", prompt_failure(&step["error"])));
@@ -560,7 +596,10 @@ impl History {
                 self.rows.push(text_event("system", "已压缩上下文"))
             }
             "SYSTEM_MESSAGE" | "USER_INPUT" => (),
-            _ => self.unsupported = true,
+            _ => {
+                self.unsupported = true;
+                self.state = Some("unknown");
+            }
         }
         for (i, e) in self.rows[start..].iter_mut().enumerate() {
             *e = stamped(e.take(), at, "engine");

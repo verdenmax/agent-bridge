@@ -29,11 +29,17 @@ impl Saved {
 }
 
 const DIRECTORY_TIMEOUT: Duration = Duration::from_secs(15);
+// A forced verification may arrive immediately after another request has
+// completed the same ACP scan. Joining this short window removes duplicate
+// cold starts without turning the directory into an unchecked cache. The
+// selected session still performs its own native idle check before any write.
+const VERIFICATION_JOIN_WINDOW: Duration = Duration::from_secs(5);
 type Rows = Arc<Vec<Saved>>;
 
 #[derive(Clone)]
 struct Snapshot {
     rows: Rows,
+    checked: std::time::Instant,
     until: std::time::Instant,
     issue: Option<&'static str>,
 }
@@ -86,6 +92,7 @@ impl Directory {
         };
         self.snapshot.send_replace(Some(Snapshot {
             rows,
+            checked: std::time::Instant::now(),
             issue,
             until: std::time::Instant::now() + Duration::from_secs(ttl),
         }));
@@ -93,10 +100,13 @@ impl Directory {
     }
 
     pub async fn verified(&self, cfg: &Config, refresh: bool) -> Result<Rows> {
+        // Only a caller that arrived while another scan held the lock may
+        // join its fresh result. A later independent refresh must observe
+        // directory removal, logout, or a changed project immediately.
+        let joined_in_flight = self.writer.clone().try_lock_owned().is_err();
         let _writer = self.writer.lock().await;
-        if !refresh
-            && let Some(s) = self.recent()
-            && s.issue.is_none()
+        if let Some(s) = self.recent()
+            && can_reuse_verification(&s, refresh, joined_in_flight)
         {
             return Ok(s.rows);
         }
@@ -128,6 +138,30 @@ impl Directory {
         self.recent()
             .map(|s| (s.rows, s.issue))
             .unwrap_or_else(|| (self.cached(), Some("pending")))
+    }
+}
+
+fn can_reuse_verification(snapshot: &Snapshot, refresh: bool, joined_in_flight: bool) -> bool {
+    snapshot.issue.is_none()
+        && (!refresh || joined_in_flight && snapshot.checked.elapsed() < VERIFICATION_JOIN_WINDOW)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forced_verification_only_joins_a_waiting_request() {
+        let now = std::time::Instant::now();
+        let snapshot = Snapshot {
+            rows: Rows::default(),
+            checked: now,
+            until: now + Duration::from_secs(45),
+            issue: None,
+        };
+        assert!(can_reuse_verification(&snapshot, false, false));
+        assert!(can_reuse_verification(&snapshot, true, true));
+        assert!(!can_reuse_verification(&snapshot, true, false));
     }
 }
 

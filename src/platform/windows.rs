@@ -23,7 +23,10 @@ use windows_sys::Win32::{
     Foundation::ERROR_PIPE_BUSY,
     Networking::WinSock::{SIO_AF_UNIX_GETPEERPID, SOCKET_ERROR, WSAGetLastError, WSAIoctl},
     System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
-    UI::Shell::ShellExecuteW,
+    UI::{
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW},
+    },
 };
 
 pub fn home() -> OsString {
@@ -72,6 +75,22 @@ pub fn open_browser(link: &str) {
         unsafe {
             ShellExecuteW(null_mut(), null(), url.as_ptr(), null(), null(), 1);
         }
+    }
+}
+
+pub fn startup_error(error: &anyhow::Error) {
+    let message = format!(
+        "Agent Bridge 启动失败\n\n{error}\n\n如果刚刚升级过，请先关闭旧的 AgentBridge 进程，再从完整的 Windows 原生压缩包中启动。"
+    );
+    let message = wide(OsStr::new(&message));
+    let title = wide(OsStr::new("Agent Bridge"));
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        );
     }
 }
 fn pipe_name(path: &Path) -> Result<String> {

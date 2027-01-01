@@ -71,6 +71,8 @@
 
 原生版将配对与状态保存在 <code>%LOCALAPPDATA%\AgentBridge</code>，与 WSL 相互独立。更换环境需重新配对。不要复制密钥或共享数据目录。
 
+如果双击后没有打开浏览器，先在任务管理器结束仍在运行的旧 `AgentBridge.exe`，再重新双击。新版在启动失败时会弹出错误原因。若使用旧版看不到提示，请在 PowerShell 中运行 `.AgentBridge.exe` 查看错误。不要删除 `%LOCALAPPDATA%\AgentBridge`，其中保存了配对身份和授权状态。
+
 **仅 WSL2 版**　先运行 `wsl.exe -l -v` 确认默认发行版。Codex 或 Claude Code 和桥接服务必须在同一个 WSL2 发行版、同一用户下运行。在网页新建任务时选择 WSL 内的工作目录。启动器不接管 PowerShell 原生进程。要求 WSL 的 localhost 转发可用。使用 Iroh 公共服务时选择第 2 项。
 
 ## 配对与权限

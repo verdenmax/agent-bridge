@@ -322,7 +322,7 @@ async fn main() -> Result<()> {
             ui,
             relay_admin_state,
         } => {
-            return serve(
+            let result = serve(
                 &state,
                 project_config(project, agy)?,
                 cli.network,
@@ -331,6 +331,13 @@ async fn main() -> Result<()> {
                 false,
             )
             .await;
+            #[cfg(windows)]
+            if env::args_os().len() == 1
+                && let Err(error) = &result
+            {
+                platform::startup_error(error);
+            }
+            return result;
         }
         Command::Worker | Command::WorkerHost => {
             ensure!(
