@@ -64,7 +64,17 @@ def check(root, binary, mode, fallback=False):
                     pass
             else:
                 service.terminate()
-            service.wait(10)
+            try:
+                service.wait(10)
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    try:
+                        os.killpg(service.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    service.kill()
+                service.wait(5)
 
 
 if __name__ == "__main__":

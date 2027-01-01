@@ -134,7 +134,17 @@ async def scenario(b, link):
                     pass
             else:
                 runner.terminate()
-        await runner.wait()
+        try:
+            await asyncio.wait_for(runner.wait(), 5)
+        except asyncio.TimeoutError:
+            if os.name == "posix":
+                try:
+                    os.killpg(runner.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                runner.kill()
+            await runner.wait()
         await reader
 
 

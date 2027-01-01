@@ -12189,7 +12189,17 @@ async def isolated_screens(mode):
                     child.terminate()
             except ProcessLookupError:
                 pass
-            await child.wait()
+            try:
+                await asyncio.wait_for(child.wait(),10)
+            except asyncio.TimeoutError:
+                try:
+                    if os.name == "posix":
+                        os.killpg(child.pid,signal.SIGKILL)
+                    else:
+                        child.kill()
+                except ProcessLookupError:
+                    pass
+                await child.wait()
 
 
 async def check_screens():
