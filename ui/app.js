@@ -7043,7 +7043,12 @@ function historyPanel(search,filtersState,initial=filtersState,local=false){
     if(!local&&mobile&&drawer?.panel===panel)preview();
     return load(0,initialDepth);
   }
-  const visible=row=>(!pendingKeys||pendingKeys.has(threadKey(row)))&&matches(row);
+  // A history page keeps its previous rows under the pointer while a new
+  // index read is in flight. Live roster bindings are already authoritative
+  // from the host and must stay visible during that transition. Applying the
+  // pending page gate to them can hide the entire roster when the selected
+  // history row has a different thread key.
+  const visible=row=>(!pendingKeys||row.state!=="history"||row.desktop_running||pendingKeys.has(threadKey(row)))&&matches(row);
   function matches(row,aliases=true){
     if(local)aliases=false;
     if(project.value&&project.value!==row.project)return false;
