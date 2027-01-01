@@ -8,6 +8,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,38 +136,71 @@ def self_test(plan):
             continue
         raise AssertionError("gate failed to reject invalid coverage")
 
+    # A normal child exit must remove the per-suite fixture root. This catches
+    # regressions in the cleanup boundary without adding a public coverage ID.
+    with tempfile.TemporaryDirectory(prefix="admission-parent-") as parent:
+        previous = os.environ.get("LAB_TMPDIR")
+        os.environ["LAB_TMPDIR"] = parent
+        try:
+            execute([sys.executable, "-c",
+                     "from pathlib import Path; Path(__import__('os').environ['LAB_TMPDIR'], 'marker').write_text('ok')"],
+                    timeout=10, suite="lifecycle-self-test")
+        finally:
+            if previous is None:
+                os.environ.pop("LAB_TMPDIR", None)
+            else:
+                os.environ["LAB_TMPDIR"] = previous
+        require(not any(Path(parent).iterdir()), "suite fixture root was not removed")
+
 
 def execute(cmd, timeout, suite):
-    with subprocess.Popen(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, start_new_session=os.name == "posix") as proc:
-        try:
-            output, _ = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            # Give fixture signal handlers a chance to reap detached children.
-            if os.name == "posix":
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGTERM)
-            else:
-                proc.terminate()
+    # Keep every suite's large engine fixtures under a private, disposable
+    # root. If an outer timeout has to SIGKILL the suite, its TemporaryDirectory
+    # cannot run __exit__, so cleanup belongs to this parent process instead.
+    # This prevents Codex package copies from accumulating in /tmp across runs.
+    temp_parent = os.environ.get("LAB_TMPDIR") or os.environ.get("RUNNER_TEMP") or "/tmp"
+    with tempfile.TemporaryDirectory(prefix=f"agent-bridge-{suite}-", dir=temp_parent) as lab_tmp:
+        env = os.environ.copy()
+        env["LAB_TMPDIR"] = lab_tmp
+        with subprocess.Popen(cmd, cwd=ROOT, env=env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              start_new_session=os.name == "posix") as proc:
             try:
-                proc.communicate(timeout=40)
+                output, _ = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
+                # Give fixture signal handlers a chance to reap detached children.
                 if os.name == "posix":
                     with contextlib.suppress(ProcessLookupError):
-                        os.killpg(proc.pid, signal.SIGKILL)
+                        os.killpg(proc.pid, signal.SIGTERM)
                 else:
-                    proc.kill()
+                    proc.terminate()
                 try:
-                    proc.communicate(timeout=10)
+                    proc.communicate(timeout=40)
                 except subprocess.TimeoutExpired:
-                    # A broken descendant must not replace the useful timeout
-                    # annotation with a second raw traceback. The process group
-                    # has already received SIGKILL, so only reap the leader.
-                    with contextlib.suppress(ProcessLookupError):
+                    if os.name == "posix":
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(proc.pid, signal.SIGKILL)
+                    else:
                         proc.kill()
-                    proc.wait()
-            print(f"::error title=Admission {suite}::Timeout after {timeout}s", flush=True)
-            raise SystemExit(f"timed out {cmd}") from None
+                    try:
+                        proc.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        if os.name == "posix":
+                            with contextlib.suppress(ProcessLookupError):
+                                os.killpg(proc.pid, signal.SIGKILL)
+                        else:
+                            proc.kill()
+                        # A broken descendant must not replace the useful timeout
+                        # annotation with a second raw traceback. The process group
+                        # has already received SIGKILL, so only reap the leader.
+                        with contextlib.suppress(ProcessLookupError):
+                            proc.kill()
+                        proc.wait()
+                print(f"::error title=Admission {suite}::Timeout after {timeout}s", flush=True)
+                raise SystemExit(f"timed out {cmd}") from None
+    # The TemporaryDirectory context removes the fixture root after normal
+    # completion, timeout, or a failed subprocess assertion. Its cleanup is
+    # owned by this parent even when the child had to be force-killed.
     if proc.returncode:
         print(f"::error title=Admission {suite}::Exit {proc.returncode} {failure_site(output)}", flush=True)
         # These harnesses use only isolated synthetic fixtures. Do not log request history.

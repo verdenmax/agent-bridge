@@ -18,7 +18,7 @@ python3 ci/check_docs.py
 python3 ci/admission.py --host-only
 ```
 
-host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh、本机客户端、SQLite 重启与协议夹具。host、clients 和 screens 的守护进程共用[隔离的 PATH](../tests/bridge.py)，其中只有 Python、ACP 夹具和只回答模型目录查询的 Codex stdio 替身。不会调用电脑上已安装的引擎。使用可写、足够短的 Unix socket 路径。临时盘受限时设置 LAB_TMPDIR 和 TMPDIR。
+host-only 运行生产模块的 Rust 测试、真实守护进程、两端 Iroh、本机客户端、SQLite 重启与协议夹具。host、clients 和 screens 的守护进程共用[隔离的 PATH](../tests/bridge.py)，其中只有 Python、ACP 夹具和只回答模型目录查询的 Codex stdio 替身。不会调用电脑上已安装的引擎。使用可写、足够短的 Unix socket 路径。临时盘受限时设置 LAB_TMPDIR 和 TMPDIR。准入父进程会为每个套件再创建私有临时根，并在正常退出、失败或超时强制终止后统一清理，避免 Codex/Claude 工件在超时后残留到 /tmp。
 
 ### 闪动和输入卡顿
 
