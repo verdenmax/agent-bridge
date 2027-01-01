@@ -156,7 +156,15 @@ def execute(cmd, timeout, suite):
                         os.killpg(proc.pid, signal.SIGKILL)
                 else:
                     proc.kill()
-                proc.communicate(timeout=10)
+                try:
+                    proc.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    # A broken descendant must not replace the useful timeout
+                    # annotation with a second raw traceback. The process group
+                    # has already received SIGKILL, so only reap the leader.
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
+                    proc.wait()
             print(f"::error title=Admission {suite}::Timeout after {timeout}s", flush=True)
             raise SystemExit(f"timed out {cmd}") from None
     if proc.returncode:
