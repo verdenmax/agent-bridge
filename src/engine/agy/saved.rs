@@ -146,25 +146,6 @@ fn can_reuse_verification(snapshot: &Snapshot, refresh: bool, joined_in_flight: 
         && (!refresh || joined_in_flight && snapshot.checked.elapsed() < VERIFICATION_JOIN_WINDOW)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn forced_verification_only_joins_a_waiting_request() {
-        let now = std::time::Instant::now();
-        let snapshot = Snapshot {
-            rows: Rows::default(),
-            checked: now,
-            until: now + Duration::from_secs(45),
-            issue: None,
-        };
-        assert!(can_reuse_verification(&snapshot, false, false));
-        assert!(can_reuse_verification(&snapshot, true, true));
-        assert!(!can_reuse_verification(&snapshot, true, false));
-    }
-}
-
 async fn directory(cfg: &Config) -> Result<Vec<Saved>> {
     let (mut pipe, init) = Pipe::start_with_timeout(cfg, DIRECTORY_TIMEOUT).await?;
     ensure!(init.history(), "UNSUPPORTED");
@@ -278,4 +259,23 @@ pub(crate) async fn transcript(cfg: &Config, record: &Saved, before: Option<u64>
         page["can_upload"] = json!(init.images);
     }
     Ok(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forced_verification_only_joins_a_waiting_request() {
+        let now = std::time::Instant::now();
+        let snapshot = Snapshot {
+            rows: Rows::default(),
+            checked: now,
+            until: now + Duration::from_secs(45),
+            issue: None,
+        };
+        assert!(can_reuse_verification(&snapshot, false, false));
+        assert!(can_reuse_verification(&snapshot, true, true));
+        assert!(!can_reuse_verification(&snapshot, true, false));
+    }
 }
