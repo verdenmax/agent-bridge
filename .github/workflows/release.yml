@@ -28,7 +28,9 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
           sha="$(git rev-parse HEAD)"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=main&event=push&head_sha=$sha" > "$RUNNER_TEMP/runs.json"
+          # Keep the exact-SHA gate deterministic even when a busy repository
+          # has more than the API's default 30 recent runs.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=main&event=push&head_sha=$sha&per_page=100" > "$RUNNER_TEMP/runs.json"
           for workflow in admission mobile packages; do
             run="$(jq -er --arg name ".github/workflows/$workflow.yml" --arg sha "$sha" '.workflow_runs | map(select(.path==$name and .head_sha==$sha and .conclusion=="success" and .head_branch=="main" and .event=="push")) | first | .id // empty' "$RUNNER_TEMP/runs.json")" || {
               echo "::error::No passing $workflow run for $sha"
