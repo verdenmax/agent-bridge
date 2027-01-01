@@ -4,8 +4,10 @@ Only the system QR reader, Asset Store and WebView are substituted on Linux.
 import asyncio
 import itertools
 import json
+import os
 import runpy
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -30,7 +32,8 @@ async def scenario(b, link):
                     "-o", str(module)], check=True)
     runner = await asyncio.create_subprocess_exec(
         node, ROOT / "tests/harmony.cjs", module, folder, stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE, limit=4*1024*1024)
+        stdout=asyncio.subprocess.PIPE, limit=4*1024*1024,
+        start_new_session=os.name == "posix")
     pending = {}
     ids = itertools.count()
 
@@ -124,7 +127,13 @@ async def scenario(b, link):
                 await browser.close()
     finally:
         if runner.returncode is None:
-            runner.terminate()
+            if os.name == "posix":
+                try:
+                    os.killpg(runner.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                runner.terminate()
         await runner.wait()
         await reader
 

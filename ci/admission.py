@@ -1,9 +1,11 @@
 """Required set is checked in. Missing, skipped and additional results fail closed."""
 import argparse
 import collections
+import contextlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -76,6 +78,17 @@ def match(expected, actual):
     require(expected==actual, f"missing {expected-actual}, extra {actual-expected}")
 
 
+def match_suite(expected, actual, suite):
+    """Turn coverage drift into a useful CI annotation instead of a wrapper traceback."""
+    try:
+        match(expected, actual)
+    except ValueError as error:
+        # Coverage IDs are public test metadata. Do not include subprocess
+        # output here because it may contain paths or request details.
+        print(f"::error title=Admission {suite} coverage::{error}", flush=True)
+        raise SystemExit(f"coverage mismatch in {suite}") from None
+
+
 def rust_cases(output):
     names = re.findall(r"^test ([\w:]+) \.\.\. ok$", output, re.M)
     summary = re.findall(
@@ -125,16 +138,25 @@ def self_test(plan):
 
 def execute(cmd, timeout, suite):
     with subprocess.Popen(cmd, cwd=ROOT, text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT) as proc:
+                          stderr=subprocess.STDOUT, start_new_session=os.name == "posix") as proc:
         try:
             output, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             # Give fixture signal handlers a chance to reap detached children.
-            proc.terminate()
+            if os.name == "posix":
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGTERM)
+            else:
+                proc.terminate()
             try:
                 proc.communicate(timeout=40)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                if os.name == "posix":
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+                proc.communicate(timeout=10)
             print(f"::error title=Admission {suite}::Timeout after {timeout}s", flush=True)
             raise SystemExit(f"timed out {cmd}") from None
     if proc.returncode:
@@ -159,7 +181,7 @@ def main():
     command = ["cargo","test","--locked","--bin","agent-bridge","--","--color","never"]
     output=execute(command, timeout=1000, suite="rust")
     rust=rust_cases(output)
-    match(plan["rust"],rust)
+    match_suite(plan["rust"],rust,"rust")
     passed={"rust":sorted(rust)}
     print("PASS rust",len(rust),flush=True)
     for suite,params in RUN.items():
@@ -177,11 +199,11 @@ def main():
         output=execute([sys.executable,"-B","tests/"+params[0],*params[1:]],
                        timeout=900 if suite=="screens" else 180, suite=suite)
         cases=checks+[k for line in output.splitlines() if line.startswith("PASS ") for k in line.split()[1:]]
-        match(plan[suite],cases)
+        match_suite(plan[suite],cases,suite)
         passed[suite]=sorted(cases)
         print("PASS",suite,*cases,flush=True)
     if not args.host_only:
-        match(plan.keys(),passed.keys())
+        match_suite(plan.keys(),passed.keys(),"suites")
     print("PASS", "host-only" if args.host_only else "desktop",sum(map(len,passed.values())),"checks")
     if args.summary:
         with args.summary.open("a") as summary:

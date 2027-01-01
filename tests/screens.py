@@ -12152,29 +12152,43 @@ async def isolated_screens(mode):
     # Each app owns the native library's process-wide disconnect signal.
     # A separate browser context alone would still cancel the other phone.
     child=await asyncio.create_subprocess_exec(sys.executable,"-B",__file__,"--"+mode,
-        stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT)
+        stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.STDOUT,
+        start_new_session=os.name == "posix")
+    passed=[]
+    tail=[]
     try:
-        output,_=await child.communicate()
-        status=child.returncode
-        child_lines=output.decode(errors="replace").splitlines()
+        # Stream the child output instead of retaining a whole browser trace in
+        # the parent. Keep only public PASS lines and a short failure tail.
+        while line:=await child.stdout.readline():
+            text=line.decode(errors="replace").rstrip("\r\n")
+            if text.startswith("PASS "):
+                passed.append(text)
+            tail.append(text)
+            if len(tail)>10:
+                del tail[0]
+        status=await child.wait()
         if status:
             # ci/admission.py keeps only the final lines of a failed suite.
             # Emit a compact child tail so the actual assertion survives the
             # public annotation instead of leaving only this wrapper error.
-            child_tail=child_lines[-10:]
             print("ISOLATED_SCREENS_CHILD_TAIL "+mode,file=sys.stderr)
-            print("\n".join(child_tail),file=sys.stderr)
+            print("\n".join(tail),file=sys.stderr)
         else:
             # ci/admission.py validates the complete coverage set from the
             # parent stdout. Preserve the child suite's PASS identifiers while
             # keeping ordinary browser output private to the isolated process.
-            for line in child_lines:
-                if line.startswith("PASS "):print(line)
+            for line in passed:
+                print(line)
         assert status==0,f"{mode} screens exited with {status}"
     finally:
         if child.returncode is None:
-            try:child.terminate()
-            except ProcessLookupError:pass
+            try:
+                if os.name == "posix":
+                    os.killpg(child.pid, signal.SIGTERM)
+                else:
+                    child.terminate()
+            except ProcessLookupError:
+                pass
             await child.wait()
 
 

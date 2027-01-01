@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import pty
+import signal
 import struct
 import sys
 import termios
@@ -26,7 +27,10 @@ async def run(*args, error=None):
         return out
     finally:
         if proc.returncode is None:
-            proc.kill()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             await proc.wait()
 
 
@@ -58,8 +62,18 @@ async def terminal(*args, error=None):
         loop.remove_reader(master)
         os.close(master)
         if proc.returncode is None:
-            proc.terminate()
-            await asyncio.wait_for(proc.wait(), 5)
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(proc.wait(), 5)
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
 
 
 @asynccontextmanager

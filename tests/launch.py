@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import signal
 import subprocess
 import tempfile
 import urllib.request
@@ -34,7 +35,8 @@ def check(root, binary, mode, fallback=False):
     if fallback:
         env.pop("AB_PROJECT")
         project=home
-    service = subprocess.Popen(command, env=env, cwd=root, stderr=subprocess.PIPE, text=True)
+    service = subprocess.Popen(command, env=env, cwd=root, stderr=subprocess.PIPE, text=True,
+                               start_new_session=os.name == "posix")
     try:
         assert "ready" in service.stderr.readline()
         url, token = service.stderr.readline().strip().split(" ")[1].split("#")
@@ -55,7 +57,13 @@ def check(root, binary, mode, fallback=False):
         print("PASS", mode, "launch, project path, network, loopback UI and shutdown")
     finally:
         if service.poll() is None:
-            service.terminate()
+            if os.name == "posix":
+                try:
+                    os.killpg(service.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                service.terminate()
             service.wait(10)
 
 
