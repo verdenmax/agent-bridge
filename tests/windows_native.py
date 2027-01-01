@@ -94,11 +94,19 @@ trust_level = "trusted"
             assert reply["seq"]==1 and reply["response"]["ok"]
         finally:
             worker.stdin.close()
-            await asyncio.wait_for(worker.wait(),10)
+            try:
+                await asyncio.wait_for(worker.wait(),10)
+            except asyncio.TimeoutError:
+                worker.kill()
+                await worker.wait()
         # Hold the original server. Another process must not replace its pipe.
         other=await asyncio.create_subprocess_exec(BIN,"--state",str(state),"serve","--project",str(project),env=env,
                                                    stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.PIPE)
-        _,err=await asyncio.wait_for(other.communicate(),10)
+        try:
+            _,err=await asyncio.wait_for(other.communicate(),10)
+        except asyncio.TimeoutError:
+            other.kill()
+            _,err=await other.communicate()
         assert other.returncode and b"another bridge" in err,err
         host_identity=await b.call("identity")
         log,=(await b.call("library"))["items"]

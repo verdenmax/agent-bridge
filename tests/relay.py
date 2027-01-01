@@ -422,7 +422,11 @@ async def test(root):
         assert phone_a.target["to"]["id"] != phone_b.target["to"]["id"]
         await screens(owner, await desktop("ui"))
         server.terminate()
-        assert await asyncio.wait_for(server.wait(), 8) == 0
+        try:
+            assert await asyncio.wait_for(server.wait(), 8) == 0
+        except asyncio.TimeoutError:
+            await stop_child(server)
+            raise
         assert await existing.call("list") == []
         # The advertised root matches the pin in both cases. The leaf must
         # still identify the ticket's IP and have been issued by that root.
